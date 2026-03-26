@@ -1,0 +1,752 @@
+//! Backfill orchestration — coordinates the analysis of historical commits.
+//!
+//! Walks commit ranges, batches them for LLM analysis, and writes results
+//! back as git notes.
+//! See spec Section 6 (Layer C: Backfill Engine).
+
+use std::path::PathBuf;
+
+use chrono::{DateTime, Utc};
+use tracing::warn;
+
+use crate::atom::LoryAtom;
+use crate::config::DEFAULT_MODEL;
+use crate::git::parser::GitParser;
+
+use super::llm::LlmProvider;
+use super::prompt::{self, DEFAULT_MAX_DIFF_LINES};
+
+/// Progress callback type for backfill operations.
+pub type ProgressCallback<'a> =
+    dyn Fn(usize, &BackfillCandidate, Option<&LoryAtom>) + Send + Sync + 'a;
+
+/// Configuration for a backfill run. See spec Section 6.4.
+///
+/// Note: `dry_run` is handled at the CLI level (calling `engine.dry_run()`
+/// instead of `engine.run()`), not as a config flag.
+#[derive(Debug)]
+pub struct BackfillConfig {
+    /// Optional commit range (e.g., "HEAD~10..HEAD")
+    pub range: Option<String>,
+    /// Maximum commits to process (default: 10). See spec Section 6.4.
+    pub limit: u32,
+    /// LLM model identifier
+    pub model: String,
+    /// Maximum diff lines before truncation (default: 500)
+    pub max_diff_lines: usize,
+    /// Delay between LLM API calls in milliseconds
+    pub rate_limit_ms: u64,
+}
+
+impl Default for BackfillConfig {
+    fn default() -> Self {
+        Self {
+            range: None,
+            limit: 10,
+            model: DEFAULT_MODEL.to_string(),
+            max_diff_lines: DEFAULT_MAX_DIFF_LINES,
+            rate_limit_ms: 500,
+        }
+    }
+}
+
+/// Result of a backfill run.
+#[derive(Debug)]
+pub struct BackfillResult {
+    /// Atoms successfully generated and written as notes
+    pub atoms: Vec<LoryAtom>,
+    /// Number of commits skipped (already annotated or no meaningful diff)
+    pub skipped: usize,
+    /// Number of commits processed
+    pub processed: usize,
+}
+
+/// A commit identified as a backfill candidate.
+#[derive(Debug, Clone)]
+pub struct BackfillCandidate {
+    pub commit_hash: String,
+    pub timestamp: DateTime<Utc>,
+    pub author: String,
+    pub message_summary: String,
+    pub diff_lines: usize,
+    pub skip_reason: Option<String>,
+}
+
+/// The backfill engine orchestrates LLM analysis of historical commits.
+pub struct BackfillEngine {
+    repo_path: PathBuf,
+    index_path: PathBuf,
+    config: BackfillConfig,
+}
+
+impl BackfillEngine {
+    /// Create a new engine with the given configuration.
+    #[must_use]
+    pub fn new(repo_path: PathBuf, index_path: PathBuf, config: BackfillConfig) -> Self {
+        Self {
+            repo_path,
+            index_path,
+            config,
+        }
+    }
+
+    /// Dry-run: identify candidates without calling LLM or writing notes.
+    pub fn dry_run(&self) -> Result<Vec<BackfillCandidate>, super::BackfillError> {
+        let parser = GitParser::open(&self.repo_path)?;
+        let atoms = parser.walk_all()?;
+
+        let mut candidates = Vec::new();
+        for atom in &atoms {
+            if candidates.len() >= self.config.limit as usize {
+                break;
+            }
+
+            let skip_reason = Self::check_skip_reason(&parser, atom);
+
+            let diff_lines = parser
+                .diff_text_for_commit(&atom.commit_hash)
+                .map(|d| d.lines().count())
+                .unwrap_or(0);
+
+            candidates.push(BackfillCandidate {
+                commit_hash: atom.commit_hash.clone(),
+                timestamp: atom.timestamp,
+                author: format!("{} <{}>", atom.author.name, atom.author.email),
+                message_summary: atom.intent.clone(),
+                diff_lines,
+                skip_reason,
+            });
+        }
+
+        Ok(candidates)
+    }
+
+    /// Run the full backfill pipeline with an LLM provider.
+    ///
+    /// For each eligible commit: format prompt → call LLM → parse → write note.
+    /// Calls `on_progress` after each commit (index, candidate, result atom).
+    pub async fn run<P: LlmProvider>(
+        &self,
+        provider: &P,
+        on_progress: Option<&ProgressCallback<'_>>,
+    ) -> Result<BackfillResult, super::BackfillError> {
+        let candidates = self.dry_run()?;
+        let eligible: Vec<&BackfillCandidate> = candidates
+            .iter()
+            .filter(|c| c.skip_reason.is_none())
+            .collect();
+
+        let mut result = BackfillResult {
+            atoms: Vec::new(),
+            skipped: candidates
+                .iter()
+                .filter(|c| c.skip_reason.is_some())
+                .count(),
+            processed: 0,
+        };
+
+        for (i, candidate) in eligible.iter().enumerate() {
+            result.processed += 1;
+
+            // Get diff in blocking context (git2 is not Send)
+            let repo_path = self.repo_path.clone();
+            let hash = candidate.commit_hash.clone();
+            let max_lines = self.config.max_diff_lines;
+            let diff = tokio::task::spawn_blocking(move || {
+                let parser = GitParser::open(&repo_path)?;
+                let raw_diff = parser.diff_text_for_commit(&hash)?;
+                Ok::<String, super::BackfillError>(prompt::truncate_diff(&raw_diff, max_lines))
+            })
+            .await
+            .map_err(|e| super::BackfillError::Parse {
+                context: candidate.commit_hash.clone(),
+                message: format!("task join error: {e}"),
+            })??;
+
+            // Call LLM with retry on rate limit / retryable errors
+            let llm_result = call_with_retry(provider, candidate, &diff).await;
+
+            match llm_result {
+                Ok(atom) => {
+                    // Write git note
+                    let repo_path = self.repo_path.clone();
+                    let hash = candidate.commit_hash.clone();
+                    let note_content = format_note_content(&atom);
+                    tokio::task::spawn_blocking(move || {
+                        let repo = git2::Repository::discover(&repo_path).map_err(|_| {
+                            crate::git::GitError::RepoNotFound(repo_path.display().to_string())
+                        })?;
+                        crate::git::writer::write_lory_note(&repo, &hash, &note_content)
+                    })
+                    .await
+                    .map_err(|e| super::BackfillError::Parse {
+                        context: candidate.commit_hash.clone(),
+                        message: format!("task join error: {e}"),
+                    })??;
+
+                    if let Some(cb) = on_progress {
+                        cb(i, candidate, Some(&atom));
+                    }
+                    result.atoms.push(atom);
+                }
+                Err(e) => {
+                    warn!(
+                        commit = candidate.commit_hash,
+                        error = %e,
+                        "skipping commit due to LLM error"
+                    );
+                    result.skipped += 1;
+                    if let Some(cb) = on_progress {
+                        cb(i, candidate, None);
+                    }
+                }
+            }
+
+            // Rate limiting between API calls
+            if i + 1 < eligible.len() {
+                tokio::time::sleep(std::time::Duration::from_millis(self.config.rate_limit_ms))
+                    .await;
+            }
+        }
+
+        // Run incremental index sync if we wrote any notes
+        if !result.atoms.is_empty() {
+            let repo_path = self.repo_path.clone();
+            let index_path = self.index_path.clone();
+            let sync_result = tokio::task::spawn_blocking(move || {
+                let parser = GitParser::open(&repo_path)?;
+                let store = crate::index::store::IndexStore::open_or_create(&index_path)?;
+                let mut sync = crate::index::sync::IndexSync::new(parser, store);
+                sync.ensure_current()
+            })
+            .await
+            .map_err(|e| super::BackfillError::Parse {
+                context: "index sync".to_string(),
+                message: format!("task join error: {e}"),
+            })?;
+
+            if let Err(e) = sync_result {
+                warn!(error = %e, "index sync after backfill failed (notes were written successfully)");
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// Check if a commit should be skipped for backfill.
+    fn check_skip_reason(parser: &GitParser, atom: &LoryAtom) -> Option<String> {
+        // Skip if already has meaningful trailer content
+        let has_trailers = !atom.constraints.is_empty()
+            || !atom.rejected.is_empty()
+            || atom.confidence.is_some()
+            || atom.scope_risk.is_some()
+            || atom.reversibility.is_some()
+            || !atom.directives.is_empty()
+            || !atom.tested.is_empty()
+            || !atom.not_tested.is_empty();
+
+        if has_trailers {
+            return Some("already has Lory trailers".to_string());
+        }
+
+        // Skip if already has a git note
+        if let Ok(Some(_)) = parser.read_note(&atom.commit_hash) {
+            return Some("already has git note".to_string());
+        }
+
+        None
+    }
+}
+
+/// Maximum number of retries for rate-limited or retryable LLM errors.
+const MAX_RETRIES: u32 = 3;
+
+/// Call LLM with exponential backoff on rate limit (429) or retryable errors.
+///
+/// Retries up to 3 times with delays of 1s, 2s, 4s before giving up.
+async fn call_with_retry<P: LlmProvider>(
+    provider: &P,
+    candidate: &BackfillCandidate,
+    diff: &str,
+) -> Result<LoryAtom, super::BackfillError> {
+    let mut last_err = None;
+
+    for attempt in 0..=MAX_RETRIES {
+        if attempt > 0 {
+            let delay = std::time::Duration::from_secs(1 << (attempt - 1));
+            warn!(
+                commit = candidate.commit_hash,
+                attempt,
+                delay_secs = delay.as_secs(),
+                "retrying after rate limit / retryable error"
+            );
+            tokio::time::sleep(delay).await;
+        }
+
+        match provider
+            .analyze_commit(
+                &candidate.commit_hash,
+                &candidate.message_summary,
+                diff,
+                &candidate.timestamp.to_rfc3339(),
+                &candidate.author,
+            )
+            .await
+        {
+            Ok(atom) => return Ok(atom),
+            Err(
+                super::BackfillError::RateLimited
+                | super::BackfillError::Llm {
+                    retryable: true, ..
+                },
+            ) if attempt < MAX_RETRIES => {
+                last_err = Some(super::BackfillError::RateLimited);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    Err(last_err.unwrap_or(super::BackfillError::RateLimited))
+}
+
+/// Format a LoryAtom's trailer fields as note content.
+fn format_note_content(atom: &LoryAtom) -> String {
+    let mut lines = Vec::new();
+
+    for c in &atom.constraints {
+        lines.push(format!("Constraint: {c}"));
+    }
+    for r in &atom.rejected {
+        if r.reason.is_empty() {
+            lines.push(format!("Rejected: {}", r.alternative));
+        } else {
+            lines.push(format!("Rejected: {} | {}", r.alternative, r.reason));
+        }
+    }
+    if let Some(c) = atom.confidence {
+        lines.push(format!("Confidence: {c}"));
+    }
+    if let Some(s) = atom.scope_risk {
+        lines.push(format!("Scope-risk: {s}"));
+    }
+    if let Some(r) = atom.reversibility {
+        lines.push(format!("Reversibility: {r}"));
+    }
+    for d in &atom.directives {
+        lines.push(format!("Directive: {d}"));
+    }
+    for t in &atom.tested {
+        lines.push(format!("Tested: {t}"));
+    }
+    for n in &atom.not_tested {
+        lines.push(format!("Not-tested: {n}"));
+    }
+
+    lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atom::{AtomSource, Author, Confidence, ScopeRisk};
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    // ── Test fixtures ────────────────────────────────────────────────
+
+    struct TestRepo {
+        _dir: tempfile::TempDir,
+        repo: git2::Repository,
+    }
+
+    impl TestRepo {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("failed to create tempdir");
+            let repo = git2::Repository::init(dir.path()).expect("failed to init repo");
+            let mut config = repo.config().expect("failed to get config");
+            config.set_str("user.name", "Test Author").unwrap();
+            config.set_str("user.email", "test@example.com").unwrap();
+            Self { _dir: dir, repo }
+        }
+
+        fn path(&self) -> &Path {
+            self.repo.workdir().expect("not a bare repo")
+        }
+
+        fn lory_dir(&self) -> PathBuf {
+            self.path().join(".lory")
+        }
+
+        fn commit(&self, message: &str, files: &[(&str, &str)]) -> String {
+            let mut index = self.repo.index().expect("failed to get index");
+            for (path, contents) in files {
+                let full_path = self.path().join(path);
+                if let Some(parent) = full_path.parent() {
+                    std::fs::create_dir_all(parent).unwrap();
+                }
+                std::fs::write(&full_path, contents).unwrap();
+                index.add_path(Path::new(path)).unwrap();
+            }
+            index.write().unwrap();
+            let tree_oid = index.write_tree().unwrap();
+            let tree = self.repo.find_tree(tree_oid).unwrap();
+            let sig = self.repo.signature().unwrap();
+            let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+            let parents: Vec<&git2::Commit<'_>> = parent.as_ref().map_or(vec![], |c| vec![c]);
+            let oid = self
+                .repo
+                .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+                .unwrap();
+            oid.to_string()
+        }
+
+        fn add_note(&self, commit_hash: &str, note_body: &str) {
+            let oid = git2::Oid::from_str(commit_hash).unwrap();
+            let sig = self.repo.signature().unwrap();
+            self.repo
+                .note(
+                    &sig,
+                    &sig,
+                    Some(crate::git::LORY_NOTES_REF),
+                    oid,
+                    note_body,
+                    false,
+                )
+                .unwrap();
+        }
+    }
+
+    /// Mock LLM provider for testing.
+    struct MockLlmProvider {
+        responses: Mutex<HashMap<String, Result<String, super::super::BackfillError>>>,
+    }
+
+    impl MockLlmProvider {
+        fn new() -> Self {
+            Self {
+                responses: Mutex::new(HashMap::new()),
+            }
+        }
+
+        fn add_response(&self, commit_hash: &str, response: &str) {
+            self.responses
+                .lock()
+                .unwrap()
+                .insert(commit_hash.to_string(), Ok(response.to_string()));
+        }
+
+        fn add_error(&self, commit_hash: &str, err: super::super::BackfillError) {
+            self.responses
+                .lock()
+                .unwrap()
+                .insert(commit_hash.to_string(), Err(err));
+        }
+    }
+
+    impl LlmProvider for MockLlmProvider {
+        async fn analyze_commit(
+            &self,
+            commit_hash: &str,
+            message: &str,
+            _diff: &str,
+            timestamp: &str,
+            author: &str,
+        ) -> Result<LoryAtom, super::super::BackfillError> {
+            let responses = self.responses.lock().unwrap();
+            match responses.get(commit_hash) {
+                Some(Ok(response_text)) => {
+                    let trailers = prompt::parse_llm_response(response_text);
+                    let ts = chrono::DateTime::parse_from_rfc3339(timestamp)
+                        .map(|dt| dt.with_timezone(&chrono::Utc))
+                        .unwrap_or_else(|_| chrono::Utc::now());
+                    let author_parts: Vec<&str> = author.splitn(2, " <").collect();
+                    let author_struct = Author {
+                        name: author_parts.first().unwrap_or(&"").to_string(),
+                        email: author_parts
+                            .get(1)
+                            .map(|e| e.trim_end_matches('>'))
+                            .unwrap_or("")
+                            .to_string(),
+                    };
+                    prompt::trailers_to_atom(
+                        commit_hash,
+                        ts,
+                        author_struct,
+                        vec![],
+                        message,
+                        &trailers,
+                    )
+                }
+                Some(Err(_)) => Err(super::super::BackfillError::Llm {
+                    provider: "mock".to_string(),
+                    status: 500,
+                    message: "mock error".to_string(),
+                    retryable: false,
+                }),
+                None => Err(super::super::BackfillError::Parse {
+                    context: commit_hash.to_string(),
+                    message: "no mock response configured".to_string(),
+                }),
+            }
+        }
+    }
+
+    // ── Tests ────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn backfill_happy_path() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+        let h2 = test_repo.commit("Second commit", &[("b.txt", "bbb")]);
+        let h3 = test_repo.commit("Third commit", &[("c.txt", "ccc")]);
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&h1, "Constraint: Initial setup\nConfidence: low");
+        mock.add_response(&h2, "Constraint: Added feature B\nConfidence: medium");
+        mock.add_response(&h3, "Constraint: Added feature C\nConfidence: high");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 3);
+        assert_eq!(result.skipped, 0);
+        assert_eq!(result.processed, 3);
+
+        // Verify notes were written
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        assert!(parser.read_note(&h1).unwrap().is_some());
+        assert!(parser.read_note(&h2).unwrap().is_some());
+        assert!(parser.read_note(&h3).unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn backfill_skips_existing_trailers() {
+        let test_repo = TestRepo::new();
+        // Commit with Lory trailers already in the message
+        let _h1 = test_repo.commit(
+            "Fix bug\n\nConstraint: Must be fast\nConfidence: high",
+            &[("a.txt", "aaa")],
+        );
+        let h2 = test_repo.commit("Plain commit", &[("b.txt", "bbb")]);
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&h2, "Constraint: Added feature\nConfidence: medium");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 1);
+        assert!(result.skipped >= 1); // h1 skipped
+    }
+
+    #[tokio::test]
+    async fn backfill_skips_existing_notes() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+        let h2 = test_repo.commit("Second commit", &[("b.txt", "bbb")]);
+
+        // Add a note to h1 before backfill
+        test_repo.add_note(&h1, "Constraint: Already annotated");
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&h2, "Constraint: New annotation\nConfidence: low");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 1);
+        assert_eq!(result.atoms[0].commit_hash, h2);
+    }
+
+    #[tokio::test]
+    async fn backfill_respects_limit() {
+        let test_repo = TestRepo::new();
+        let mut hashes = Vec::new();
+        for i in 0..5 {
+            let h = test_repo.commit(&format!("Commit {i}"), &[(&format!("f{i}.txt"), "content")]);
+            hashes.push(h);
+        }
+
+        let mock = MockLlmProvider::new();
+        for h in &hashes {
+            mock.add_response(h, "Constraint: Some constraint\nConfidence: medium");
+        }
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 3,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None).await.unwrap();
+        assert_eq!(result.processed, 3);
+    }
+
+    #[test]
+    fn backfill_dry_run_no_side_effects() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+        let h2 = test_repo.commit("Second commit", &[("b.txt", "bbb")]);
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig::default(),
+        );
+
+        let candidates = engine.dry_run().unwrap();
+        assert_eq!(candidates.len(), 2);
+
+        // Verify no notes were written
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        assert!(parser.read_note(&h1).unwrap().is_none());
+        assert!(parser.read_note(&h2).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn backfill_handles_llm_error() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+        let h2 = test_repo.commit("Second commit", &[("b.txt", "bbb")]);
+
+        let mock = MockLlmProvider::new();
+        mock.add_error(
+            &h2, // newest first, so h2 is processed first
+            super::super::BackfillError::Llm {
+                provider: "mock".to_string(),
+                status: 500,
+                message: "server error".to_string(),
+                retryable: false,
+            },
+        );
+        mock.add_response(&h1, "Constraint: Works fine\nConfidence: high");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None).await.unwrap();
+        // One succeeded, one failed
+        assert_eq!(result.atoms.len(), 1);
+        assert!(result.skipped >= 1);
+    }
+
+    #[tokio::test]
+    async fn backfill_handles_unparseable_response() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+
+        let mock = MockLlmProvider::new();
+        // Response with no valid trailers → parse error
+        mock.add_response(&h1, "This is just garbage text with no trailers");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 0);
+        assert!(result.skipped >= 1);
+    }
+
+    #[tokio::test]
+    async fn backfill_empty_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        let mut config = repo.config().unwrap();
+        config.set_str("user.name", "Test").unwrap();
+        config.set_str("user.email", "test@test.com").unwrap();
+
+        let mock = MockLlmProvider::new();
+        let engine = BackfillEngine::new(
+            dir.path().to_path_buf(),
+            dir.path().join(".lory"),
+            BackfillConfig {
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 0);
+        assert_eq!(result.processed, 0);
+    }
+
+    #[test]
+    fn format_note_content_roundtrip() {
+        let atom = LoryAtom {
+            commit_hash: "abc1234".to_string(),
+            timestamp: Utc::now(),
+            author: Author {
+                name: "Test".to_string(),
+                email: "test@test.com".to_string(),
+            },
+            files_changed: vec![],
+            intent: "Test".to_string(),
+            body: None,
+            constraints: vec!["Must be fast".to_string()],
+            rejected: vec![crate::atom::Rejection {
+                alternative: "Slow option".to_string(),
+                reason: "too slow".to_string(),
+            }],
+            confidence: Some(Confidence::High),
+            scope_risk: Some(ScopeRisk::Narrow),
+            reversibility: None,
+            directives: vec!["Watch perf".to_string()],
+            tested: vec!["Unit tests".to_string()],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: AtomSource::Backfilled,
+        };
+
+        let content = format_note_content(&atom);
+        assert!(content.contains("Constraint: Must be fast"));
+        assert!(content.contains("Rejected: Slow option | too slow"));
+        assert!(content.contains("Confidence: high"));
+        assert!(content.contains("Scope-risk: narrow"));
+        assert!(content.contains("Directive: Watch perf"));
+        assert!(content.contains("Tested: Unit tests"));
+    }
+}

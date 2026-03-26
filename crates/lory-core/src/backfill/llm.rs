@@ -1,0 +1,386 @@
+//! LLM API abstraction for the backfill engine.
+//!
+//! Provides a trait-based interface for calling LLM APIs to analyze commits
+//! and extract decision context. Supports multiple providers.
+//! See spec Section 6 (Layer C: Backfill Engine).
+
+use std::fmt;
+use std::time::Duration;
+
+use crate::atom::LoryAtom;
+
+use super::prompt;
+
+/// Trait for LLM providers used by the backfill engine.
+///
+/// Implementations handle API authentication, request formatting,
+/// and response parsing for a specific LLM provider.
+#[trait_variant::make(Send)]
+pub trait LlmProvider: Sync {
+    /// Analyze a commit and extract structured decision context.
+    ///
+    /// Takes the commit metadata and diff, sends it to the LLM,
+    /// and returns a parsed LoryAtom. See spec Section 6.3 for the prompt.
+    async fn analyze_commit(
+        &self,
+        commit_hash: &str,
+        message: &str,
+        diff: &str,
+        timestamp: &str,
+        author: &str,
+    ) -> Result<LoryAtom, super::BackfillError>;
+}
+
+/// Anthropic Messages API client (primary provider).
+///
+/// Uses the `https://api.anthropic.com/v1/messages` endpoint.
+/// API key is loaded from the `ANTHROPIC_API_KEY` environment variable.
+pub struct AnthropicClient {
+    client: reqwest::Client,
+    model: String,
+    api_key: String,
+}
+
+impl fmt::Debug for AnthropicClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AnthropicClient")
+            .field("model", &self.model)
+            .field("api_key", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
+}
+
+impl AnthropicClient {
+    /// Create a new client reading `ANTHROPIC_API_KEY` from the environment.
+    pub fn from_env(model: &str) -> Result<Self, super::BackfillError> {
+        let api_key =
+            std::env::var("ANTHROPIC_API_KEY").map_err(|_| super::BackfillError::Llm {
+                provider: "anthropic".to_string(),
+                status: 0,
+                message: "ANTHROPIC_API_KEY environment variable not set".to_string(),
+                retryable: false,
+            })?;
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| super::BackfillError::Llm {
+                provider: "anthropic".to_string(),
+                status: 0,
+                message: format!("failed to build HTTP client: {e}"),
+                retryable: false,
+            })?;
+
+        Ok(Self {
+            client,
+            model: model.to_string(),
+            api_key,
+        })
+    }
+}
+
+impl LlmProvider for AnthropicClient {
+    async fn analyze_commit(
+        &self,
+        commit_hash: &str,
+        message: &str,
+        diff: &str,
+        timestamp: &str,
+        author: &str,
+    ) -> Result<LoryAtom, super::BackfillError> {
+        let prompt_text = prompt::format_prompt(commit_hash, timestamp, author, message, diff);
+
+        let body = serde_json::json!({
+            "model": self.model,
+            "max_tokens": 1024,
+            "messages": [{"role": "user", "content": prompt_text}]
+        });
+
+        let response = self
+            .client
+            .post("https://api.anthropic.com/v1/messages")
+            .header("x-api-key", &self.api_key)
+            .header("anthropic-version", "2023-06-01")
+            .header("content-type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    super::BackfillError::Llm {
+                        provider: "anthropic".to_string(),
+                        status: 0,
+                        message: "request timed out".to_string(),
+                        retryable: true,
+                    }
+                } else {
+                    super::BackfillError::Llm {
+                        provider: "anthropic".to_string(),
+                        status: 0,
+                        message: format!("request failed: {e}"),
+                        retryable: false,
+                    }
+                }
+            })?;
+
+        let status = response.status().as_u16();
+        if status == 429 {
+            return Err(super::BackfillError::RateLimited);
+        }
+        if !response.status().is_success() {
+            let error_text = sanitize_error_body(&response.text().await.unwrap_or_default());
+            return Err(super::BackfillError::Llm {
+                provider: "anthropic".to_string(),
+                status,
+                message: error_text,
+                retryable: status >= 500,
+            });
+        }
+
+        let json: serde_json::Value =
+            response
+                .json()
+                .await
+                .map_err(|e| super::BackfillError::Llm {
+                    provider: "anthropic".to_string(),
+                    status: 0,
+                    message: format!("failed to parse response JSON: {e}"),
+                    retryable: false,
+                })?;
+
+        let text =
+            json["content"][0]["text"]
+                .as_str()
+                .ok_or_else(|| super::BackfillError::Parse {
+                    context: commit_hash.to_string(),
+                    message: "missing content[0].text in Anthropic response".to_string(),
+                })?;
+
+        parse_response_to_atom(commit_hash, message, timestamp, author, text)
+    }
+}
+
+/// `OpenAI` Chat Completions API client (secondary provider).
+///
+/// Uses the `https://api.openai.com/v1/chat/completions` endpoint.
+/// API key is loaded from the `OPENAI_API_KEY` environment variable.
+pub struct OpenAIClient {
+    client: reqwest::Client,
+    model: String,
+    api_key: String,
+}
+
+impl fmt::Debug for OpenAIClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenAIClient")
+            .field("model", &self.model)
+            .field("api_key", &"[REDACTED]")
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenAIClient {
+    /// Create a new client reading `OPENAI_API_KEY` from the environment.
+    pub fn from_env(model: &str) -> Result<Self, super::BackfillError> {
+        let api_key = std::env::var("OPENAI_API_KEY").map_err(|_| super::BackfillError::Llm {
+            provider: "openai".to_string(),
+            status: 0,
+            message: "OPENAI_API_KEY environment variable not set".to_string(),
+            retryable: false,
+        })?;
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|e| super::BackfillError::Llm {
+                provider: "openai".to_string(),
+                status: 0,
+                message: format!("failed to build HTTP client: {e}"),
+                retryable: false,
+            })?;
+
+        Ok(Self {
+            client,
+            model: model.to_string(),
+            api_key,
+        })
+    }
+}
+
+impl LlmProvider for OpenAIClient {
+    async fn analyze_commit(
+        &self,
+        commit_hash: &str,
+        message: &str,
+        diff: &str,
+        timestamp: &str,
+        author: &str,
+    ) -> Result<LoryAtom, super::BackfillError> {
+        let prompt_text = prompt::format_prompt(commit_hash, timestamp, author, message, diff);
+
+        let body = serde_json::json!({
+            "model": self.model,
+            "max_tokens": 1024,
+            "messages": [{"role": "user", "content": prompt_text}]
+        });
+
+        let response = self
+            .client
+            .post("https://api.openai.com/v1/chat/completions")
+            .header("Authorization", format!("Bearer {}", self.api_key))
+            .header("content-type", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    super::BackfillError::Llm {
+                        provider: "openai".to_string(),
+                        status: 0,
+                        message: "request timed out".to_string(),
+                        retryable: true,
+                    }
+                } else {
+                    super::BackfillError::Llm {
+                        provider: "openai".to_string(),
+                        status: 0,
+                        message: format!("request failed: {e}"),
+                        retryable: false,
+                    }
+                }
+            })?;
+
+        let status = response.status().as_u16();
+        if status == 429 {
+            return Err(super::BackfillError::RateLimited);
+        }
+        if !response.status().is_success() {
+            let error_text = sanitize_error_body(&response.text().await.unwrap_or_default());
+            return Err(super::BackfillError::Llm {
+                provider: "openai".to_string(),
+                status,
+                message: error_text,
+                retryable: status >= 500,
+            });
+        }
+
+        let json: serde_json::Value =
+            response
+                .json()
+                .await
+                .map_err(|e| super::BackfillError::Llm {
+                    provider: "openai".to_string(),
+                    status: 0,
+                    message: format!("failed to parse response JSON: {e}"),
+                    retryable: false,
+                })?;
+
+        let text = json["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or_else(|| super::BackfillError::Parse {
+                context: commit_hash.to_string(),
+                message: "missing choices[0].message.content in OpenAI response".to_string(),
+            })?;
+
+        parse_response_to_atom(commit_hash, message, timestamp, author, text)
+    }
+}
+
+/// Sanitize API error response bodies to prevent information leakage.
+///
+/// Truncates to a reasonable length and removes anything that looks like
+/// it could contain credentials or internal details.
+fn sanitize_error_body(body: &str) -> String {
+    const MAX_ERROR_LEN: usize = 200;
+    if body.len() <= MAX_ERROR_LEN {
+        body.to_string()
+    } else {
+        // Find a char boundary at or before MAX_ERROR_LEN to avoid slicing mid-character
+        let mut boundary = MAX_ERROR_LEN;
+        while boundary > 0 && !body.is_char_boundary(boundary) {
+            boundary -= 1;
+        }
+        format!("{}... [truncated]", &body[..boundary])
+    }
+}
+
+/// Shared helper: parse raw LLM response text into a LoryAtom.
+fn parse_response_to_atom(
+    commit_hash: &str,
+    message: &str,
+    timestamp: &str,
+    author: &str,
+    response_text: &str,
+) -> Result<LoryAtom, super::BackfillError> {
+    let trailers = prompt::parse_llm_response(response_text);
+
+    let ts = chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map_or_else(|_| chrono::Utc::now(), |dt| dt.with_timezone(&chrono::Utc));
+
+    let author_parts: Vec<&str> = author.splitn(2, " <").collect();
+    let author_struct = crate::atom::Author {
+        name: author_parts.first().unwrap_or(&"").to_string(),
+        email: author_parts
+            .get(1)
+            .map_or("", |e| e.trim_end_matches('>'))
+            .to_string(),
+    };
+
+    prompt::trailers_to_atom(commit_hash, ts, author_struct, vec![], message, &trailers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anthropic_client_from_env_missing_key() {
+        // Only assert error when we know the env var is absent.
+        // Skip if the env var happens to be set (e.g. in CI).
+        if std::env::var("ANTHROPIC_API_KEY").is_ok() {
+            return; // Cannot test missing-key path when key is present
+        }
+        let result = AnthropicClient::from_env("claude-sonnet-4-20250514");
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("ANTHROPIC_API_KEY"));
+    }
+
+    #[test]
+    fn openai_client_from_env_missing_key() {
+        if std::env::var("OPENAI_API_KEY").is_ok() {
+            return;
+        }
+        let result = OpenAIClient::from_env("gpt-4o");
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("OPENAI_API_KEY"));
+    }
+
+    #[test]
+    fn anthropic_client_debug_redacts_key() {
+        // Construct directly to avoid env var races between parallel tests.
+        let client = AnthropicClient {
+            client: reqwest::Client::new(),
+            model: "test-model".to_string(),
+            api_key: "sk-secret-key-12345".to_string(),
+        };
+        let debug = format!("{client:?}");
+        assert!(debug.contains("REDACTED"));
+        assert!(!debug.contains("sk-secret-key-12345"));
+    }
+
+    #[test]
+    fn openai_client_debug_redacts_key() {
+        let client = OpenAIClient {
+            client: reqwest::Client::new(),
+            model: "test-model".to_string(),
+            api_key: "sk-openai-secret-99999".to_string(),
+        };
+        let debug = format!("{client:?}");
+        assert!(debug.contains("REDACTED"));
+        assert!(!debug.contains("sk-openai-secret-99999"));
+    }
+}

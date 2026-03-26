@@ -1,0 +1,354 @@
+use assert_cmd::Command;
+use predicates::prelude::*;
+use std::path::Path;
+use tempfile::TempDir;
+
+mod common;
+use common::FixtureRepo;
+
+// ---------------------------------------------------------------------------
+// Helper
+// ---------------------------------------------------------------------------
+
+/// Build a `lory` command whose working directory is the fixture repo root.
+fn lory_cmd(repo: &FixtureRepo) -> Command {
+    let mut cmd = Command::cargo_bin("lory").unwrap();
+    cmd.current_dir(repo.path());
+    cmd
+}
+
+/// Build a `lory` command in an arbitrary directory.
+fn lory_cmd_at(dir: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("lory").unwrap();
+    cmd.current_dir(dir);
+    cmd
+}
+
+// ---------------------------------------------------------------------------
+// 1. lory init creates .lory directory structure
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_init_creates_dotlory() {
+    let tmp = TempDir::new().unwrap();
+
+    // Set up a bare git repo (no fixture, just `git init`).
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("git init failed");
+
+    lory_cmd_at(tmp.path()).arg("init").assert().success();
+
+    assert!(
+        tmp.path().join(".lory/index.db").exists(),
+        ".lory/index.db should exist after init"
+    );
+    assert!(
+        tmp.path().join(".lory/manifest.json").exists(),
+        ".lory/manifest.json should exist after init"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 2. lory init is idempotent
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_init_idempotent() {
+    let tmp = TempDir::new().unwrap();
+
+    std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("git init failed");
+
+    // First init
+    lory_cmd_at(tmp.path()).arg("init").assert().success();
+
+    // Second init — should succeed without errors
+    lory_cmd_at(tmp.path()).arg("init").assert().success();
+}
+
+// ---------------------------------------------------------------------------
+// 3. lory commit with trailers
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_commit_with_trailers() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    // Create a new file so there are staged changes for the commit.
+    let new_file = repo.path().join("rate_limiter.rs");
+    std::fs::write(&new_file, "// rate limiter placeholder\n").unwrap();
+
+    std::process::Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(repo.path())
+        .output()
+        .expect("git add failed");
+
+    let json_payload = r#"{"intent":"Add rate limiting","constraints":["Max 100 req/s per client"],"rejected":[{"alternative":"Token bucket","reason":"Too complex"}],"directives":["Review limits quarterly"],"confidence":"high","scope_risk":"narrow","reversibility":"clean"}"#;
+
+    lory_cmd(&repo)
+        .args(["commit", "--from-json", json_payload])
+        .assert()
+        .success();
+
+    // Verify trailers in the latest commit message.
+    let output = std::process::Command::new("git")
+        .args(["log", "-1", "--format=%B"])
+        .current_dir(repo.path())
+        .output()
+        .expect("git log failed");
+
+    let message = String::from_utf8_lossy(&output.stdout);
+
+    assert!(
+        message.contains("Constraint:"),
+        "commit message should contain 'Constraint:' trailer, got:\n{message}"
+    );
+    assert!(
+        message.contains("Rejected:"),
+        "commit message should contain 'Rejected:' trailer, got:\n{message}"
+    );
+    assert!(
+        message.contains("Directive:"),
+        "commit message should contain 'Directive:' trailer, got:\n{message}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 4. lory context finds committed lory
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_context_finds_committed_lory() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo)
+        .args(["context", "src/"])
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty().not());
+}
+
+// ---------------------------------------------------------------------------
+// 5. lory context --format json
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_context_json_format() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    let output = lory_cmd(&repo)
+        .args(["context", "src/", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8(output).expect("stdout should be valid UTF-8");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).expect("output should be valid JSON");
+
+    assert!(
+        parsed.is_array(),
+        "JSON output should be an array, got: {parsed}"
+    );
+    assert!(
+        !parsed.as_array().unwrap().is_empty(),
+        "JSON array should be non-empty"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 6. lory context --format compact
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_context_compact_format() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo)
+        .args(["context", "src/", "--format", "compact"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("C:"));
+}
+
+// ---------------------------------------------------------------------------
+// 7. lory constraints filters correctly
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_constraints_filters_correctly() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    let output = lory_cmd(&repo)
+        .args(["constraints", "src/", "--format", "compact"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8(output).expect("stdout should be valid UTF-8");
+
+    assert!(
+        text.contains("C:"),
+        "constraints output should contain 'C:' lines, got:\n{text}"
+    );
+    assert!(
+        !text.contains("R:"),
+        "constraints output should NOT contain 'R:' (rejections), got:\n{text}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 8. lory rejected filters correctly
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_rejected_filters_correctly() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo)
+        .args(["rejected", "src/"])
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty().not());
+}
+
+// ---------------------------------------------------------------------------
+// 9. lory directives filters correctly
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_directives_filters_correctly() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo)
+        .args(["directives", "src/"])
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty().not());
+}
+
+// ---------------------------------------------------------------------------
+// 10. lory validate passes enriched commit
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_validate_reports_on_commits() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    // Validate exits 1 when any commit fails, but should still report results.
+    // The minimal fixture has 1 lory + 1 plain commit, so expect a mix.
+    let output = lory_cmd(&repo)
+        .args(["validate", "--count", "2"])
+        .assert()
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8(output).expect("stdout should be valid UTF-8");
+    assert!(
+        text.contains("\u{2713}") || text.contains("\u{2717}"),
+        "validate should show ✓ or ✗ markers, got:\n{text}"
+    );
+    assert!(
+        text.contains("Summary:"),
+        "validate should show a summary line, got:\n{text}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 11. lory validate --format json
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_validate_json_format() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    // validate may exit 1 when plain commits fail, but JSON is still valid
+    let output = lory_cmd(&repo)
+        .args(["validate", "--count", "2", "--format", "json"])
+        .assert()
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8(output).expect("stdout should be valid UTF-8");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).expect("output should be valid JSON");
+
+    assert!(
+        parsed.get("commits").is_some(),
+        "JSON should have a 'commits' key, got: {parsed}"
+    );
+    assert!(parsed["commits"].is_array(), "'commits' should be an array");
+    assert!(
+        parsed.get("summary").is_some(),
+        "JSON should have a 'summary' key, got: {parsed}"
+    );
+    assert!(
+        parsed["summary"].is_object(),
+        "'summary' should be an object"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 12. lory stale on fresh commits
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_stale_on_fresh_commit() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo).args(["stale"]).assert().success();
+}
+
+// ---------------------------------------------------------------------------
+// 13. lory coverage reports stats
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_coverage_reports_stats() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo)
+        .args(["coverage"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("coverage:").or(predicate::str::contains("Coverage")));
+}
+
+// ---------------------------------------------------------------------------
+// 14. --no-index flag works
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_no_index_flag_works() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo)
+        .args(["--no-index", "context", "src/"])
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty().not());
+}
+
+// ---------------------------------------------------------------------------
+// 15. lory doctor runs successfully
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_doctor_runs_successfully() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo).args(["doctor"]).assert().success();
+}

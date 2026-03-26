@@ -1,0 +1,239 @@
+# Getting Started with Lory — Agent Developer Guide
+
+The fastest way to enable lory in your project is `lory init`. This appends a
+section to your `AGENTS.md` that teaches any AI coding agent how to use lory —
+no MCP server, no configuration files, no background process required.
+
+## Setup
+
+```bash
+lory init
+```
+
+This creates a `.lory/` directory (SQLite index + manifest) and appends a lory
+section to `AGENTS.md` wrapped in `<!-- lory:begin -->` / `<!-- lory:end -->`
+markers. Running `lory init` again updates the section in place (idempotent).
+
+## What the AGENTS.md Section Looks Like
+
+After running `lory init`, your `AGENTS.md` will contain:
+
+```markdown
+<!-- lory:begin -->
+## Using Lory
+
+This repository uses Lory for structured decision records.
+
+### Quick Reference
+
+lory context <path>        # Full decision context for a file/directory
+lory constraints <path>    # Active constraints affecting this code
+lory rejected <path>       # Previously rejected alternatives
+lory directives <path>     # Forward-looking warnings from past authors
+lory stale                 # Detect outdated assumptions
+lory validate --count 5    # Check recent commits for proper format
+
+### Before Modifying Code
+
+1. Run `lory context <path>` to understand why the code is shaped this way.
+2. Run `lory rejected <path>` to avoid re-exploring dead ends.
+
+### Commit Format
+
+Every commit must explain WHY, not WHAT. Use Lory trailers:
+
+    Prevent silent session drops during long-running LLM calls
+
+    The backfill engine was silently dropping connections after 30s,
+    causing partial annotations. Increased timeout and added retry logic.
+
+    Constraint: Must not exceed API rate limits during retry
+    Rejected: Global timeout increase | would mask other timeout bugs
+    Confidence: high
+    Scope-risk: narrow
+    Reversibility: clean
+    Directive: If adding new HTTP calls, inherit the retry config
+    Tested: Unit tests with mock timeout, manual 60s backfill run
+    Not-tested: Behavior under concurrent backfill sessions
+
+### Critical Rules
+
+- NEVER commit without trailers. Run `lory validate --count 1` to check.
+- ALWAYS check `lory context` before modifying unfamiliar code.
+- The first line of the commit message must explain WHY the change was made.
+<!-- lory:end -->
+```
+
+## Agent Workflow
+
+When an AI coding agent enters a lory-enabled repository, it should follow
+this workflow:
+
+1. **Read `AGENTS.md`** — learn the commit format and available lory commands.
+2. **Before modifying code** — run `lory context <path>` to understand why the
+   code looks the way it does, and `lory rejected <path>` to avoid re-exploring
+   dead ends.
+3. **When committing** — use `lory commit --from-json <json>` to create a
+   Lory-enriched commit with structured trailers, or format trailers manually.
+4. **After committing** — run `lory validate --count 1` to check format quality.
+
+### Creating Commits
+
+Use `lory commit --from-json` to create a Lory-enriched commit with structured
+decision context:
+
+```bash
+lory commit --from-json '{
+  "intent": "Prevent silent session drops during long-running operations",
+  "body": "The auth service returns inconsistent status codes on token refresh...",
+  "constraints": [
+    "Auth service does not support token introspection",
+    "Must not add latency to non-expired-token paths"
+  ],
+  "rejected": [
+    {"alternative": "Extend token TTL to 24h", "reason": "security policy violation"},
+    {"alternative": "Background refresh on timer", "reason": "race condition with concurrent requests"}
+  ],
+  "confidence": "high",
+  "scope_risk": "narrow",
+  "reversibility": "clean",
+  "directives": [
+    "Error handling is intentionally broad (all 4xx) — verify upstream before narrowing"
+  ],
+  "tested": ["Single expired token refresh (unit)"],
+  "not_tested": ["Auth service cold-start > 500ms behavior"]
+}'
+```
+
+### Periodic Checks
+
+- **Coverage gaps**: `lory coverage src/` — find files with little or no
+  decision context.
+- **Stale assumptions**: `lory stale` — flag constraints that may be outdated.
+- **Validation**: `lory validate` — check recent commits for Lory format quality.
+
+## Token Budget
+
+All query commands accept `--max-tokens <N>` to limit output size. Lory scores
+atoms by relevance, returns the highest-scoring ones first, and truncates at
+the budget. Use this when context window space is limited:
+
+```bash
+lory context src/auth/ --max-tokens 2000
+```
+
+## Output Formats
+
+Three formats are available via `--format`:
+
+| Format    | Flag              | Use case                          |
+|-----------|-------------------|-----------------------------------|
+| `human`   | `--format human`  | Default, readable text            |
+| `json`    | `--format json`   | Structured data for parsing       |
+| `compact` | `--format compact`| Minimal text for agent context    |
+
+The `compact` format is optimized for agent context windows:
+
+```
+[2024-03-15 a1b2c3d] Prevent silent session drops
+  C: Auth service does not support token introspection
+  C: Must not add latency to non-expired-token paths
+  R: Extend token TTL to 24h → security policy violation
+  R: Background refresh on timer → race condition
+  D: Error handling intentionally broad (all 4xx) — verify upstream before narrowing
+  confidence=high scope-risk=narrow reversibility=clean
+```
+
+## Advanced: MCP Server
+
+For agents that support the [Model Context Protocol](https://modelcontextprotocol.io),
+lory provides a dedicated MCP server with tool-based access. This is optional —
+AGENTS.md covers the common case. The MCP server is useful when agents need:
+
+- Token-budget-aware queries with structured JSON responses
+- Programmatic tool invocation instead of shell commands
+- Deeper integration (e.g., coverage maps, stale detection as tool calls)
+
+### Claude Code
+
+Add to your Claude Code MCP configuration (`.claude/settings.json` or project
+settings):
+
+```json
+{
+  "mcpServers": {
+    "lory": {
+      "command": "lory",
+      "args": ["mcp", "--transport", "stdio"]
+    }
+  }
+}
+```
+
+This exposes the following MCP tools:
+
+| Tool               | Description                                              |
+|--------------------|----------------------------------------------------------|
+| `lory_context`     | Full decision context for a code path                    |
+| `lory_constraints` | Active constraints only                                  |
+| `lory_rejected`    | Previously rejected alternatives with reasons            |
+| `lory_directives`  | Forward-looking warnings for a path                      |
+| `lory_stale`       | Find potentially outdated constraints                    |
+| `lory_coverage`    | Knowledge coverage map                                   |
+| `lory_commit`      | Create a lory-enriched commit from structured JSON       |
+| `lory_validate`    | Check recent commits for format quality                  |
+
+Each tool accepts a `path` parameter (relative to repo root) and returns
+structured decision context. See `docs/lory-spec.md` Section 9.2 for full
+input schemas.
+
+### Cursor
+
+```bash
+lory init --cursorrules
+```
+
+This generates a `.cursorrules` snippet that instructs Cursor to query lory
+before modifying files. Cursor also reads `AGENTS.md`, so `lory init` alone
+is sufficient for basic integration.
+
+## manifest.json Reference
+
+The `.lory/manifest.json` file carries the trailer vocabulary and command
+reference in a structured format. It is generated by `lory init` and is useful
+for agents that want to programmatically discover available commands and custom
+trailers. However, `AGENTS.md` is the primary discovery mechanism — most agents
+will read `AGENTS.md` rather than parsing `manifest.json`.
+
+```json
+{
+  "version": "1.0.0",
+  "tool": "lory",
+  "description": "Institutional knowledge protocol for this repository",
+  "commands": {
+    "context": "lory context <path> — full decision context for a code region",
+    "constraints": "lory constraints <path> — active constraints",
+    "rejected": "lory rejected <path> — previously rejected alternatives",
+    "directives": "lory directives <path> — forward-looking warnings",
+    "coverage": "lory coverage [path] — knowledge coverage map",
+    "stale": "lory stale [--older-than <days>] — flag outdated assumptions",
+    "commit": "lory commit --from-json <json> — create lory-enriched commit",
+    "validate": "lory validate [--count <n>] — check recent commits"
+  },
+  "trailer_vocabulary": {
+    "Constraint": "Rules that shaped a decision",
+    "Rejected": "Alternatives dismissed (format: alt | reason)",
+    "Confidence": "low / medium / high",
+    "Scope-risk": "narrow / moderate / wide",
+    "Reversibility": "clean / migration-needed / irreversible",
+    "Directive": "Instructions for future modifiers",
+    "Tested": "What was verified",
+    "Not-tested": "What was not verified",
+    "Related": "Related commit hash"
+  },
+  "custom_trailers": {}
+}
+```
+
+The `custom_trailers` field contains any project-specific trailers added via
+`lory init --custom-trailer "Key: description"`.

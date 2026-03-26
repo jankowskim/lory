@@ -1,0 +1,37 @@
+[package]
+name = "lory-core"
+description = "Core library for lory — structured decision records from git commits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default = ["backfill"]
+backfill = ["dep:reqwest", "dep:tokio", "dep:trait-variant"]
+
+[dependencies]
+# Git repository access (libgit2 bindings)
+git2 = "0.20"
+# Embedded SQLite database
+rusqlite = { version = "0.39", features = ["bundled"] }
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+# TOML config parsing
+toml = { workspace = true }
+# Date/time handling
+chrono = { workspace = true }
+# Error handling
+thiserror = { workspace = true }
+# Structured logging
+tracing = { workspace = true }
+# HTTP client for LLM API calls (backfill engine, optional)
+reqwest = { version = "0.13", features = ["json"], optional = true }
+# Async runtime (needed by backfill, optional)
+tokio = { workspace = true, optional = true }
+# Async trait support (backfill, optional)
+trait-variant = { version = "0.1", optional = true }
+
+[dev-dependencies]
+tempfile = "3"

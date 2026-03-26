@@ -1,0 +1,356 @@
+//! Commit message builder — constructs structured commit messages with Lory trailers.
+//!
+//! Accepts intent, constraints, alternatives, and directives, then formats
+//! them into a valid Lory-enriched commit message.
+//! See spec Section 4 (Layer A: Git Trailer Protocol).
+
+use crate::atom::{Confidence, Rejection, Reversibility, ScopeRisk};
+use crate::trailer::{Trailer, format_trailers};
+
+/// Builder for constructing Lory-enriched commit messages.
+///
+/// Provides a fluent API for setting each field of a commit message
+/// with proper Lory trailer formatting. See spec Section 4.2.
+#[derive(Debug, Default)]
+#[must_use]
+pub struct CommitBuilder {
+    intent: Option<String>,
+    body: Option<String>,
+    constraints: Vec<String>,
+    rejected: Vec<Rejection>,
+    confidence: Option<Confidence>,
+    scope_risk: Option<ScopeRisk>,
+    reversibility: Option<Reversibility>,
+    directives: Vec<String>,
+    tested: Vec<String>,
+    not_tested: Vec<String>,
+    related: Vec<String>,
+}
+
+impl CommitBuilder {
+    /// Create a new empty commit builder.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the intent (subject line — WHY this change was made).
+    pub fn intent(mut self, intent: impl Into<String>) -> Self {
+        self.intent = Some(intent.into());
+        self
+    }
+
+    /// Set the optional body text.
+    pub fn body(mut self, body: impl Into<String>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    /// Add a constraint trailer.
+    pub fn constraint(mut self, constraint: impl Into<String>) -> Self {
+        self.constraints.push(constraint.into());
+        self
+    }
+
+    /// Add a rejected alternative with reason.
+    pub fn rejected(mut self, alternative: impl Into<String>, reason: impl Into<String>) -> Self {
+        self.rejected.push(Rejection {
+            alternative: alternative.into(),
+            reason: reason.into(),
+        });
+        self
+    }
+
+    /// Set the confidence level.
+    pub fn confidence(mut self, confidence: Confidence) -> Self {
+        self.confidence = Some(confidence);
+        self
+    }
+
+    /// Set the scope risk level.
+    pub fn scope_risk(mut self, scope_risk: ScopeRisk) -> Self {
+        self.scope_risk = Some(scope_risk);
+        self
+    }
+
+    /// Set the reversibility level.
+    pub fn reversibility(mut self, reversibility: Reversibility) -> Self {
+        self.reversibility = Some(reversibility);
+        self
+    }
+
+    /// Add a directive trailer.
+    pub fn directive(mut self, directive: impl Into<String>) -> Self {
+        self.directives.push(directive.into());
+        self
+    }
+
+    /// Add a tested record.
+    pub fn tested(mut self, tested: impl Into<String>) -> Self {
+        self.tested.push(tested.into());
+        self
+    }
+
+    /// Add a not-tested record.
+    pub fn not_tested(mut self, not_tested: impl Into<String>) -> Self {
+        self.not_tested.push(not_tested.into());
+        self
+    }
+
+    /// Add a related commit hash.
+    pub fn related(mut self, commit_hash: impl Into<String>) -> Self {
+        self.related.push(commit_hash.into());
+        self
+    }
+
+    /// Build the complete commit message string with trailers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommitBuilderError::MissingIntent`] if intent was not set.
+    pub fn build(self) -> Result<String, CommitBuilderError> {
+        let intent = self.intent.ok_or(CommitBuilderError::MissingIntent)?;
+
+        let mut message = intent;
+
+        if let Some(body) = &self.body {
+            message.push_str("\n\n");
+            message.push_str(body);
+        }
+
+        let mut trailers = Vec::new();
+
+        for c in &self.constraints {
+            trailers.push(Trailer {
+                key: "Constraint".to_string(),
+                value: c.clone(),
+            });
+        }
+
+        for r in &self.rejected {
+            let value = if r.reason.is_empty() {
+                r.alternative.clone()
+            } else {
+                format!("{} | {}", r.alternative, r.reason)
+            };
+            trailers.push(Trailer {
+                key: "Rejected".to_string(),
+                value,
+            });
+        }
+
+        if let Some(c) = &self.confidence {
+            trailers.push(Trailer {
+                key: "Confidence".to_string(),
+                value: c.to_string(),
+            });
+        }
+
+        if let Some(s) = &self.scope_risk {
+            trailers.push(Trailer {
+                key: "Scope-risk".to_string(),
+                value: s.to_string(),
+            });
+        }
+
+        if let Some(r) = &self.reversibility {
+            trailers.push(Trailer {
+                key: "Reversibility".to_string(),
+                value: r.to_string(),
+            });
+        }
+
+        for d in &self.directives {
+            trailers.push(Trailer {
+                key: "Directive".to_string(),
+                value: d.clone(),
+            });
+        }
+
+        for t in &self.tested {
+            trailers.push(Trailer {
+                key: "Tested".to_string(),
+                value: t.clone(),
+            });
+        }
+
+        for n in &self.not_tested {
+            trailers.push(Trailer {
+                key: "Not-tested".to_string(),
+                value: n.clone(),
+            });
+        }
+
+        for r in &self.related {
+            trailers.push(Trailer {
+                key: "Related".to_string(),
+                value: r.clone(),
+            });
+        }
+
+        if !trailers.is_empty() {
+            message.push_str("\n\n");
+            message.push_str(format_trailers(&trailers).trim_end());
+        }
+
+        Ok(message)
+    }
+}
+
+/// Errors from the commit builder.
+#[derive(Debug, thiserror::Error)]
+pub enum CommitBuilderError {
+    #[error("intent (subject line) is required")]
+    MissingIntent,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atom::{Confidence, Reversibility, ScopeRisk};
+
+    #[test]
+    fn build_minimal_commit() {
+        let msg = CommitBuilder::new()
+            .intent("Fix auth token refresh")
+            .build()
+            .unwrap();
+        assert_eq!(msg, "Fix auth token refresh");
+    }
+
+    #[test]
+    fn build_requires_intent() {
+        let result = CommitBuilder::new().build();
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn build_with_body() {
+        let msg = CommitBuilder::new()
+            .intent("Fix bug")
+            .body("Detailed explanation.")
+            .build()
+            .unwrap();
+        assert!(msg.contains("Fix bug\n\nDetailed explanation."));
+    }
+
+    #[test]
+    fn build_with_constraints() {
+        let msg = CommitBuilder::new()
+            .intent("Fix bug")
+            .constraint("Must not break API")
+            .constraint("Must be backwards compatible")
+            .build()
+            .unwrap();
+        assert!(msg.contains("Constraint: Must not break API"));
+        assert!(msg.contains("Constraint: Must be backwards compatible"));
+    }
+
+    #[test]
+    fn build_with_rejected() {
+        let msg = CommitBuilder::new()
+            .intent("Fix bug")
+            .rejected("Cache everything", "memory constraints")
+            .build()
+            .unwrap();
+        assert!(msg.contains("Rejected: Cache everything | memory constraints"));
+    }
+
+    #[test]
+    fn build_with_rejected_no_reason() {
+        let msg = CommitBuilder::new()
+            .intent("Fix bug")
+            .rejected("Alternative approach", "")
+            .build()
+            .unwrap();
+        assert!(msg.contains("Rejected: Alternative approach"));
+        assert!(!msg.contains(" | "));
+    }
+
+    #[test]
+    fn build_with_all_fields() {
+        let msg = CommitBuilder::new()
+            .intent("Prevent silent session drops")
+            .body("The auth service returns inconsistent status codes.")
+            .constraint("Auth service does not support token introspection")
+            .rejected("Extend token TTL to 24h", "security policy violation")
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .reversibility(Reversibility::Clean)
+            .directive("Error handling intentionally broad")
+            .tested("Single expired token refresh (unit)")
+            .not_tested("Auth service cold-start > 500ms behavior")
+            .related("b2c3d4e")
+            .build()
+            .unwrap();
+
+        assert!(msg.starts_with("Prevent silent session drops"));
+        assert!(msg.contains("inconsistent status codes"));
+        assert!(msg.contains("Constraint: Auth service does not support token introspection"));
+        assert!(msg.contains("Rejected: Extend token TTL to 24h | security policy violation"));
+        assert!(msg.contains("Confidence: high"));
+        assert!(msg.contains("Scope-risk: narrow"));
+        assert!(msg.contains("Reversibility: clean"));
+        assert!(msg.contains("Directive: Error handling intentionally broad"));
+        assert!(msg.contains("Tested: Single expired token refresh (unit)"));
+        assert!(msg.contains("Not-tested: Auth service cold-start > 500ms behavior"));
+        assert!(msg.contains("Related: b2c3d4e"));
+    }
+
+    #[test]
+    fn build_roundtrip_with_parse() {
+        let msg = CommitBuilder::new()
+            .intent("Fix performance issue")
+            .body("Some body text.")
+            .constraint("Must be fast")
+            .rejected("Cache everything", "memory constraints")
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .build()
+            .unwrap();
+
+        let atom = crate::trailer::message_to_atom(
+            &msg,
+            "abc123",
+            chrono::Utc::now(),
+            crate::atom::Author {
+                name: "Test".to_string(),
+                email: "test@test.com".to_string(),
+            },
+            vec![],
+            crate::atom::AtomSource::Trailer,
+        );
+
+        assert_eq!(atom.intent, "Fix performance issue");
+        assert_eq!(atom.body.as_deref(), Some("Some body text."));
+        assert_eq!(atom.constraints, vec!["Must be fast"]);
+        assert_eq!(atom.rejected.len(), 1);
+        assert_eq!(atom.confidence, Some(Confidence::High));
+        assert_eq!(atom.scope_risk, Some(ScopeRisk::Narrow));
+    }
+
+    #[test]
+    fn builder_fluent_api_sets_fields() {
+        let builder = CommitBuilder::new()
+            .intent("test")
+            .body("body")
+            .constraint("c1")
+            .directive("d1")
+            .tested("t1")
+            .not_tested("nt1")
+            .related("abc1234");
+
+        // Verify the builder has the fields set (by building and checking output)
+        let msg = builder.build().unwrap();
+        assert!(msg.contains("Constraint: c1"));
+        assert!(msg.contains("Directive: d1"));
+        assert!(msg.contains("Tested: t1"));
+        assert!(msg.contains("Not-tested: nt1"));
+        assert!(msg.contains("Related: abc1234"));
+    }
+
+    #[test]
+    fn default_builder_is_empty() {
+        let builder = CommitBuilder::default();
+        assert!(builder.build().is_err());
+    }
+}

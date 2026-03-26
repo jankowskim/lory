@@ -1,0 +1,81 @@
+//! Diff review engine for constraint enforcement.
+//!
+//! Checks a git diff against the decision context index and reports
+//! constraint violations, re-implemented rejections, and relevant directives.
+//!
+//! The matching algorithm is heuristic-based (keyword extraction + overlap
+//! scoring), following the same approach as [`crate::stale::detector`].
+
+pub mod checker;
+
+use serde::Serialize;
+
+/// Severity of a review finding.
+///
+/// Derived `PartialOrd`/`Ord` in declaration order: `Warning` (0) < `Violation` (1).
+/// Descending sort puts violations first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum ReviewSeverity {
+    /// Informational: a directive applies to a modified file.
+    Warning,
+    /// The diff may violate a known constraint or re-implement a rejected approach.
+    Violation,
+}
+
+/// The specific type of finding with its source record data.
+#[derive(Debug, Clone, Serialize)]
+pub enum FindingKind {
+    /// Diff contradicts a known constraint.
+    ConstraintViolation {
+        content: String,
+        commit_hash: String,
+        timestamp: String,
+        matched_keywords: Vec<String>,
+    },
+    /// Diff re-implements a previously rejected alternative.
+    RejectionReimplemented {
+        alternative: String,
+        reason: String,
+        commit_hash: String,
+        timestamp: String,
+        matched_keywords: Vec<String>,
+    },
+    /// A directive applies to a file in the diff.
+    DirectiveRelevant {
+        content: String,
+        commit_hash: String,
+        timestamp: String,
+    },
+}
+
+/// A single finding from the review process.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewFinding {
+    /// What kind of finding this is.
+    pub kind: FindingKind,
+    /// Severity level.
+    pub severity: ReviewSeverity,
+    /// The file path in the diff that triggered this finding.
+    pub diff_path: String,
+    /// Keyword overlap score in \[0.0, 1.0\].
+    pub match_score: f64,
+    /// Human-readable explanation.
+    pub explanation: String,
+}
+
+/// The full report produced by a review run.
+#[derive(Debug, Serialize)]
+pub struct ReviewReport {
+    /// Base ref used for the diff.
+    pub base_ref: String,
+    /// Head ref (or "staged" / "HEAD").
+    pub head_ref: String,
+    /// List of files in the diff.
+    pub changed_files: Vec<String>,
+    /// All findings, sorted by severity desc then match_score desc.
+    pub findings: Vec<ReviewFinding>,
+    /// Count of findings with severity `Violation`.
+    pub violation_count: usize,
+    /// Count of findings with severity `Warning`.
+    pub warning_count: usize,
+}

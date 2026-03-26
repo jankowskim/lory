@@ -1,0 +1,856 @@
+//! Query engine — executes path-scoped queries against the local index.
+//!
+//! [`QueryEngine`] is the main entry point for all query operations. It
+//! coordinates index lookup, relevance scoring, and token-budget trimming
+//! to produce ranked, budget-aware results.
+//!
+//! See spec Section 7 (Layer D: Agent Adapter) and Section 11 (Relevance Scoring).
+//!
+//! # Architecture
+//!
+//! ```text
+//! QueryEngine
+//!   ├── IndexStore::query_by_path()     — retrieve matching atoms
+//!   ├── scoring::score_atom()           — rank by relevance
+//!   └── budget::trim_to_budget()        — fit within token budget
+//! ```
+//!
+//! # Usage
+//!
+//! ```no_run
+//! use lory_core::query::engine::{QueryEngine, QueryOpts, QueryResult};
+//! use lory_core::index::store::IndexStore;
+//! use lory_core::config::LoryConfig;
+//! use std::path::Path;
+//!
+//! let store = IndexStore::open_or_create(Path::new(".lory")).unwrap();
+//! let config = LoryConfig::default();
+//! let engine = QueryEngine::new(store, config);
+//!
+//! let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+//! println!("Matched {} atoms ({} omitted)", result.atoms.len(), result.omitted_count);
+//! ```
+
+use crate::atom::LoryAtom;
+use crate::config::LoryConfig;
+use crate::index::IndexError;
+use crate::index::store::IndexStore;
+
+// ── Query engine ─────────────────────────────────────────────────────────
+
+/// The central query coordinator.
+///
+/// Owns an [`IndexStore`] and a [`LoryConfig`], and exposes high-level
+/// query methods that handle scoring, filtering, and budget trimming
+/// internally.
+///
+/// All query methods accept a `path` argument which uses the same
+/// component-boundary matching semantics as [`IndexStore::query_by_path`]:
+///
+/// - `"src/auth/"` or `"src/auth"` — matches files under `src/auth/`
+/// - `"src/auth/mod.rs"` — exact file match
+pub struct QueryEngine {
+    store: IndexStore,
+    config: LoryConfig,
+}
+
+impl QueryEngine {
+    /// Create a new query engine backed by the given store and config.
+    pub fn new(store: IndexStore, config: LoryConfig) -> Self {
+        Self { store, config }
+    }
+
+    /// Borrow the underlying index store.
+    pub fn store(&self) -> &IndexStore {
+        &self.store
+    }
+
+    /// Borrow the configuration.
+    pub fn config(&self) -> &LoryConfig {
+        &self.config
+    }
+
+    /// Full context query: retrieve all atom types, scored and budget-trimmed.
+    ///
+    /// This is the primary query method powering `lory context <path>`.
+    ///
+    /// # Algorithm
+    ///
+    /// 1. Retrieve all atoms matching `path` from the index.
+    /// 2. Score each atom using [`scoring::score_atom`](super::scoring::score_atom)
+    ///    with the configured [`ScoringWeights`](crate::config::ScoringWeights).
+    /// 3. Sort by score descending (highest relevance first).
+    /// 4. Apply `--since` filter if `opts.since` is set.
+    /// 5. Trim to token budget via [`budget::trim_to_budget`](super::budget::trim_to_budget).
+    /// 6. If atoms were omitted, append a budget summary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IndexError`] if the underlying SQLite query fails.
+    pub fn context(&self, path: &str, opts: &QueryOpts) -> Result<QueryResult, IndexError> {
+        let now = chrono::Utc::now();
+        let query_paths = vec![path.to_string()];
+
+        // 1. Retrieve all matching atoms
+        let mut atoms = self.store.query_by_path(path)?;
+
+        // 2. Apply --since filter
+        if let Some(since) = opts.since {
+            atoms.retain(|a| a.timestamp >= since);
+        }
+
+        let total_matched = atoms.len();
+
+        // 3. Score each atom
+        let mut scored: Vec<ScoredAtom> = atoms
+            .into_iter()
+            .map(|atom| {
+                let score =
+                    super::scoring::score_atom(&atom, &query_paths, now, &self.config.scoring);
+                ScoredAtom { atom, score }
+            })
+            .collect();
+
+        // 4. Sort by score descending
+        scored.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        // 5. Trim to token budget
+        let budget = opts
+            .max_tokens
+            .unwrap_or(self.config.query.default_max_tokens);
+        let budget_result = super::budget::trim_to_budget(scored, budget);
+
+        Ok(QueryResult {
+            atoms: budget_result.included,
+            omitted_count: budget_result.omitted_count,
+            total_matched,
+            budget_summary: budget_result.summary,
+        })
+    }
+
+    /// Query constraints only.
+    ///
+    /// Returns constraint records matching `path`, optionally including
+    /// stale constraints (those older than `stale.staleness_threshold_days`).
+    ///
+    /// When `include_stale` is `false`, constraints from atoms whose
+    /// timestamp is older than the staleness threshold are filtered out.
+    pub fn constraints(
+        &self,
+        path: &str,
+        include_stale: bool,
+    ) -> Result<Vec<ConstraintResult>, IndexError> {
+        let records = self.store.query_constraints(path)?;
+        let threshold_days = self.config.stale.staleness_threshold_days;
+        let now = chrono::Utc::now();
+
+        let results = records
+            .into_iter()
+            .map(|record| {
+                let is_stale = is_timestamp_stale(&record.timestamp, now, threshold_days);
+                ConstraintResult { record, is_stale }
+            })
+            .filter(|cr| include_stale || !cr.is_stale)
+            .collect();
+
+        Ok(results)
+    }
+
+    /// Query rejected alternatives only.
+    ///
+    /// Returns rejection records matching `path`. If `keyword` is provided,
+    /// filters to rejections whose alternative or reason contains the keyword
+    /// (case-insensitive substring match).
+    pub fn rejected(
+        &self,
+        path: &str,
+        keyword: Option<&str>,
+    ) -> Result<Vec<RejectionResult>, IndexError> {
+        let records = self.store.query_rejections(path)?;
+
+        let results: Vec<RejectionResult> = records
+            .into_iter()
+            .filter(|r| {
+                if let Some(kw) = keyword {
+                    let kw_lower = kw.to_lowercase();
+                    r.alternative.to_lowercase().contains(&kw_lower)
+                        || r.reason.to_lowercase().contains(&kw_lower)
+                } else {
+                    true
+                }
+            })
+            .map(|record| RejectionResult { record })
+            .collect();
+
+        Ok(results)
+    }
+
+    /// Query directives only.
+    ///
+    /// Returns forward-looking instructions for future modifiers of files
+    /// matching `path`.
+    pub fn directives(&self, path: &str) -> Result<Vec<DirectiveResult>, IndexError> {
+        let records = self.store.query_directives(path)?;
+        Ok(records
+            .into_iter()
+            .map(|record| DirectiveResult { record })
+            .collect())
+    }
+
+    /// Knowledge coverage map.
+    ///
+    /// Analyzes which files under `path` have associated lory atoms and
+    /// which do not. Reports the number of atoms and the most recent
+    /// atom timestamp for each covered file.
+    ///
+    /// Note: `uncovered` is currently empty because without access to the
+    /// git working tree, we can only report files the index knows about.
+    /// Future versions may compare against `git ls-files`.
+    pub fn coverage(&self, path: &str) -> Result<CoverageReport, IndexError> {
+        let rows = self.store.query_file_coverage(path)?;
+
+        let covered: Vec<FileCoverage> = rows
+            .into_iter()
+            .map(|row| {
+                let latest = chrono::DateTime::parse_from_rfc3339(&row.latest_timestamp)
+                    .map(|dt| dt.with_timezone(&chrono::Utc))
+                    .unwrap_or(chrono::DateTime::UNIX_EPOCH);
+                FileCoverage {
+                    path: row.file_path,
+                    atom_count: row.atom_count,
+                    latest_atom: latest,
+                }
+            })
+            .collect();
+
+        let total_files = covered.len();
+        let coverage_pct = if total_files == 0 {
+            0.0
+        } else {
+            100.0 // all known files are covered by definition
+        };
+
+        Ok(CoverageReport {
+            covered,
+            uncovered: Vec::new(),
+            total_files,
+            coverage_pct,
+        })
+    }
+}
+
+/// Check if an RFC 3339 timestamp string is older than `threshold_days`.
+fn is_timestamp_stale(
+    timestamp: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    threshold_days: u64,
+) -> bool {
+    let Ok(ts) = chrono::DateTime::parse_from_rfc3339(timestamp) else {
+        return false;
+    };
+    let age = now.signed_duration_since(ts.with_timezone(&chrono::Utc));
+    age.num_days() > i64::try_from(threshold_days).unwrap_or(i64::MAX)
+}
+
+// ── Query options and result types ───────────────────────────────────────
+
+/// Options for the [`QueryEngine::context`] query.
+#[derive(Debug, Clone)]
+pub struct QueryOpts {
+    /// Maximum token budget for output (overrides config default).
+    /// `None` uses `config.query.default_max_tokens`.
+    pub max_tokens: Option<u32>,
+    /// Only include atoms after this date.
+    pub since: Option<chrono::DateTime<chrono::Utc>>,
+    /// Output format (human, json, compact). See spec Section 7.3.
+    pub format: super::OutputFormat,
+}
+
+impl Default for QueryOpts {
+    fn default() -> Self {
+        Self {
+            max_tokens: None,
+            since: None,
+            format: super::OutputFormat::Human,
+        }
+    }
+}
+
+/// Result of a full context query.
+#[derive(Debug)]
+pub struct QueryResult {
+    /// Matching atoms, ranked by relevance score (highest first).
+    pub atoms: Vec<ScoredAtom>,
+    /// Number of atoms omitted due to token budget.
+    pub omitted_count: usize,
+    /// Total atoms matched before budget trimming.
+    pub total_matched: usize,
+    /// Human-readable summary of omitted atoms, if any.
+    /// Example: "3 additional atoms omitted (2 constraints, 1 directive)"
+    pub budget_summary: Option<String>,
+}
+
+/// A [`LoryAtom`] annotated with its computed relevance score.
+#[derive(Debug)]
+pub struct ScoredAtom {
+    pub atom: LoryAtom,
+    /// Relevance score in `[0.0, 1.0]`. See spec Section 11.1.
+    pub score: f64,
+}
+
+/// Result record for a constraint query.
+#[derive(Debug, Clone)]
+pub struct ConstraintResult {
+    /// The constraint record from the index.
+    pub record: crate::index::store::ConstraintRecord,
+    /// Whether this constraint is considered stale.
+    pub is_stale: bool,
+}
+
+/// Result record for a rejection query.
+#[derive(Debug, Clone)]
+pub struct RejectionResult {
+    /// The rejection record from the index.
+    pub record: crate::index::store::RejectionRecord,
+}
+
+/// Result record for a directive query.
+#[derive(Debug, Clone)]
+pub struct DirectiveResult {
+    /// The directive record from the index.
+    pub record: crate::index::store::DirectiveRecord,
+}
+
+/// Coverage report for a path.
+#[derive(Debug)]
+pub struct CoverageReport {
+    /// Files that have at least one associated lory atom.
+    pub covered: Vec<FileCoverage>,
+    /// Files under the queried path with no lory atoms.
+    pub uncovered: Vec<String>,
+    /// Total files analyzed.
+    pub total_files: usize,
+    /// Percentage of files with at least one atom (0.0–100.0).
+    pub coverage_pct: f64,
+}
+
+/// Coverage data for a single file.
+#[derive(Debug)]
+pub struct FileCoverage {
+    /// File path.
+    pub path: String,
+    /// Number of lory atoms associated with this file.
+    pub atom_count: usize,
+    /// Timestamp of the most recent atom touching this file.
+    pub latest_atom: chrono::DateTime<chrono::Utc>,
+}
+
+// ── Coverage display ─────────────────────────────────────────────────────
+
+/// Width of the visual progress bar in characters.
+const BAR_WIDTH: usize = 10;
+
+impl std::fmt::Display for CoverageReport {
+    /// Render the coverage report as a visual bar chart.
+    ///
+    /// ```text
+    /// src/auth/           ████████░░ 12 atoms (well documented)
+    /// src/auth/token.rs   ██████████ 8 atoms
+    /// src/api/            ██░░░░░░░░ 2 atoms (sparse)
+    /// src/utils/          ░░░░░░░░░░ 0 atoms (no lory)
+    /// ```
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let max_atoms = self
+            .covered
+            .iter()
+            .map(|fc| fc.atom_count)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+
+        // Find longest path for alignment
+        let max_path_len = self
+            .covered
+            .iter()
+            .map(|fc| fc.path.len())
+            .chain(self.uncovered.iter().map(String::len))
+            .max()
+            .unwrap_or(0);
+        let pad = max_path_len + 2;
+
+        // Covered files
+        for fc in &self.covered {
+            let filled = (fc.atom_count * BAR_WIDTH).div_ceil(max_atoms);
+            let filled = filled.min(BAR_WIDTH);
+            let empty = BAR_WIDTH - filled;
+            let bar: String = "█".repeat(filled) + &"░".repeat(empty);
+            let label = coverage_label(fc.atom_count, max_atoms);
+            writeln!(
+                f,
+                "{:<pad$}{} {} atoms{}",
+                fc.path,
+                bar,
+                fc.atom_count,
+                label,
+                pad = pad
+            )?;
+        }
+
+        // Uncovered files
+        for path in &self.uncovered {
+            let bar = "░".repeat(BAR_WIDTH);
+            writeln!(f, "{path:<pad$}{bar} 0 atoms (no lory)")?;
+        }
+
+        Ok(())
+    }
+}
+
+/// Return a parenthetical label based on atom density.
+fn coverage_label(count: usize, max: usize) -> &'static str {
+    if count == 0 {
+        " (no lory)"
+    } else if max > 0 && count * 4 <= max {
+        " (sparse)"
+    } else if count >= 8 {
+        " (well documented)"
+    } else {
+        ""
+    }
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atom::{
+        AtomSource, Author, Confidence, LoryAtom, Rejection, Reversibility, ScopeRisk,
+    };
+    use chrono::Utc;
+    use std::path::PathBuf;
+
+    // ── Helpers ──────────────────────────────────────────────────────
+
+    fn test_engine_with_store() -> (QueryEngine, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let lory_dir = dir.path().join(".lory");
+        let store = IndexStore::open_or_create(&lory_dir).unwrap();
+        let config = LoryConfig::default();
+        (QueryEngine::new(store, config), dir)
+    }
+
+    fn make_atom(hash: &str, files: &[&str], days_ago: i64) -> LoryAtom {
+        let now = Utc::now();
+        let ts = now - chrono::Duration::days(days_ago);
+        LoryAtom {
+            commit_hash: hash.to_string(),
+            timestamp: ts,
+            author: Author {
+                name: "Alice".to_string(),
+                email: "alice@example.com".to_string(),
+            },
+            files_changed: files.iter().map(|f| PathBuf::from(f)).collect(),
+            intent: format!("Test commit {hash}"),
+            body: None,
+            constraints: vec![],
+            rejected: vec![],
+            confidence: None,
+            scope_risk: None,
+            reversibility: None,
+            directives: vec![],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: AtomSource::Trailer,
+        }
+    }
+
+    fn make_rich_atom(hash: &str, files: &[&str], days_ago: i64) -> LoryAtom {
+        let mut atom = make_atom(hash, files, days_ago);
+        atom.constraints = vec!["Must not break API".to_string()];
+        atom.rejected = vec![Rejection {
+            alternative: "Use token extension".to_string(),
+            reason: "security policy".to_string(),
+        }];
+        atom.directives = vec!["Verify upstream before narrowing".to_string()];
+        atom.confidence = Some(Confidence::High);
+        atom.scope_risk = Some(ScopeRisk::Narrow);
+        atom.reversibility = Some(Reversibility::Clean);
+        atom
+    }
+
+    // ── context() ────────────────────────────────────────────────────
+
+    #[test]
+    fn context_returns_scored_atoms_sorted_by_relevance() {
+        let (mut engine, _dir) = test_engine_with_store();
+        // Insert atoms with different profiles
+        let a = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        let b = make_atom("bbb2222bbb2222", &["src/auth/login.rs"], 200);
+        let c = make_atom("ccc3333ccc3333", &["tests/unrelated.rs"], 10);
+        engine.store.insert_atom(&a).unwrap();
+        engine.store.insert_atom(&b).unwrap();
+        engine.store.insert_atom(&c).unwrap();
+
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        // Should have 2 atoms matching src/auth/ (a and b), not c
+        assert_eq!(result.total_matched, 2);
+        // Scores should be descending
+        for i in 1..result.atoms.len() {
+            assert!(
+                result.atoms[i - 1].score >= result.atoms[i].score,
+                "atoms not sorted by score at index {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn context_respects_token_budget() {
+        let (mut engine, _dir) = test_engine_with_store();
+        // Insert several atoms
+        for i in 0..10 {
+            let hash = format!("aaa{i:08}aaa");
+            let atom = make_rich_atom(&hash, &["src/auth/mod.rs"], i);
+            engine.store.insert_atom(&atom).unwrap();
+        }
+
+        let opts = QueryOpts {
+            max_tokens: Some(20),
+            ..Default::default()
+        };
+        let result = engine.context("src/auth/", &opts).unwrap();
+        assert!(result.atoms.len() < 10, "budget should have excluded some");
+        assert!(result.omitted_count > 0);
+        assert_eq!(
+            result.atoms.len() + result.omitted_count,
+            result.total_matched
+        );
+    }
+
+    #[test]
+    fn context_budget_summary_mentions_omitted_count() {
+        let (mut engine, _dir) = test_engine_with_store();
+        for i in 0..5 {
+            let hash = format!("aaa{i:08}aaa");
+            let mut atom = make_atom(&hash, &["src/auth/mod.rs"], i);
+            atom.constraints = vec!["A constraint".to_string()];
+            engine.store.insert_atom(&atom).unwrap();
+        }
+
+        let opts = QueryOpts {
+            max_tokens: Some(10),
+            ..Default::default()
+        };
+        let result = engine.context("src/auth/", &opts).unwrap();
+        if result.omitted_count > 0 {
+            if let Some(ref summary) = result.budget_summary {
+                assert!(summary.contains(&result.omitted_count.to_string()));
+            }
+        }
+    }
+
+    #[test]
+    fn context_since_filter_excludes_old_atoms() {
+        let (mut engine, _dir) = test_engine_with_store();
+        let old = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 400);
+        let recent = make_atom("bbb2222bbb2222", &["src/auth/login.rs"], 10);
+        engine.store.insert_atom(&old).unwrap();
+        engine.store.insert_atom(&recent).unwrap();
+
+        let since = Utc::now() - chrono::Duration::days(30);
+        let opts = QueryOpts {
+            since: Some(since),
+            ..Default::default()
+        };
+        let result = engine.context("src/auth/", &opts).unwrap();
+        assert_eq!(result.total_matched, 1);
+        assert_eq!(result.atoms[0].atom.commit_hash, "bbb2222bbb2222");
+    }
+
+    #[test]
+    fn context_empty_path_returns_empty() {
+        let (engine, _dir) = test_engine_with_store();
+        let result = engine
+            .context("nonexistent/", &QueryOpts::default())
+            .unwrap();
+        assert!(result.atoms.is_empty());
+        assert_eq!(result.total_matched, 0);
+        assert_eq!(result.omitted_count, 0);
+    }
+
+    #[test]
+    fn context_no_budget_includes_all_atoms() {
+        let (mut engine, _dir) = test_engine_with_store();
+        for i in 0..5 {
+            let hash = format!("aaa{i:08}aaa");
+            engine
+                .store
+                .insert_atom(&make_atom(&hash, &["src/auth/mod.rs"], i))
+                .unwrap();
+        }
+
+        // default budget is 4000 tokens — large enough for 5 small atoms
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        assert_eq!(result.total_matched, 5);
+        assert_eq!(result.omitted_count, 0);
+    }
+
+    // ── constraints() ────────────────────────────────────────────────
+
+    #[test]
+    fn constraints_excludes_stale_by_default() {
+        let (mut engine, _dir) = test_engine_with_store();
+        // Atom from 200 days ago (> default 180 threshold)
+        let mut atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 200);
+        atom.constraints = vec!["Old constraint".to_string()];
+        engine.store.insert_atom(&atom).unwrap();
+
+        // Recent atom
+        let mut recent = make_atom("bbb2222bbb2222", &["src/auth/login.rs"], 5);
+        recent.constraints = vec!["Fresh constraint".to_string()];
+        engine.store.insert_atom(&recent).unwrap();
+
+        let results = engine.constraints("src/auth/", false).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].record.content, "Fresh constraint");
+        assert!(!results[0].is_stale);
+    }
+
+    #[test]
+    fn constraints_includes_stale_when_requested() {
+        let (mut engine, _dir) = test_engine_with_store();
+        let mut atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 200);
+        atom.constraints = vec!["Old constraint".to_string()];
+        engine.store.insert_atom(&atom).unwrap();
+
+        let results = engine.constraints("src/auth/", true).unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].is_stale);
+    }
+
+    // ── rejected() ───────────────────────────────────────────────────
+
+    #[test]
+    fn rejected_returns_all_when_no_keyword() {
+        let (mut engine, _dir) = test_engine_with_store();
+        let mut atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        atom.rejected = vec![
+            Rejection {
+                alternative: "Use token extension".to_string(),
+                reason: "security risk".to_string(),
+            },
+            Rejection {
+                alternative: "Background refresh".to_string(),
+                reason: "race condition".to_string(),
+            },
+        ];
+        engine.store.insert_atom(&atom).unwrap();
+
+        let results = engine.rejected("src/auth/", None).unwrap();
+        assert_eq!(results.len(), 2);
+    }
+
+    #[test]
+    fn rejected_filters_by_keyword() {
+        let (mut engine, _dir) = test_engine_with_store();
+        let mut atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        atom.rejected = vec![
+            Rejection {
+                alternative: "Use token extension".to_string(),
+                reason: "security risk".to_string(),
+            },
+            Rejection {
+                alternative: "Background refresh".to_string(),
+                reason: "race condition".to_string(),
+            },
+        ];
+        engine.store.insert_atom(&atom).unwrap();
+
+        let results = engine.rejected("src/auth/", Some("token")).unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].record.alternative.contains("token"));
+    }
+
+    #[test]
+    fn rejected_keyword_is_case_insensitive() {
+        let (mut engine, _dir) = test_engine_with_store();
+        let mut atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        atom.rejected = vec![Rejection {
+            alternative: "Use TOKEN extension".to_string(),
+            reason: "security".to_string(),
+        }];
+        engine.store.insert_atom(&atom).unwrap();
+
+        let results = engine.rejected("src/auth/", Some("token")).unwrap();
+        assert_eq!(results.len(), 1);
+    }
+
+    // ── directives() ─────────────────────────────────────────────────
+
+    #[test]
+    fn directives_returns_matching_records() {
+        let (mut engine, _dir) = test_engine_with_store();
+        let mut atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        atom.directives = vec!["Verify upstream before narrowing".to_string()];
+        engine.store.insert_atom(&atom).unwrap();
+
+        let results = engine.directives("src/auth/").unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].record.content.contains("Verify upstream"));
+    }
+
+    #[test]
+    fn directives_excludes_non_matching_paths() {
+        let (mut engine, _dir) = test_engine_with_store();
+        let mut atom = make_atom("aaa1111aaa1111", &["src/db/pool.rs"], 5);
+        atom.directives = vec!["DB directive".to_string()];
+        engine.store.insert_atom(&atom).unwrap();
+
+        let results = engine.directives("src/auth/").unwrap();
+        assert!(results.is_empty());
+    }
+
+    // ── coverage() ───────────────────────────────────────────────────
+
+    #[test]
+    fn coverage_reports_covered_files() {
+        let (mut engine, _dir) = test_engine_with_store();
+        engine
+            .store
+            .insert_atom(&make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5))
+            .unwrap();
+        engine
+            .store
+            .insert_atom(&make_atom(
+                "bbb2222bbb2222",
+                &["src/auth/mod.rs", "src/auth/login.rs"],
+                10,
+            ))
+            .unwrap();
+
+        let report = engine.coverage("src/auth/").unwrap();
+        assert_eq!(report.covered.len(), 2); // mod.rs and login.rs
+        // mod.rs should have 2 atoms (both commits touch it)
+        let mod_rs = report
+            .covered
+            .iter()
+            .find(|f| f.path == "src/auth/mod.rs")
+            .unwrap();
+        assert_eq!(mod_rs.atom_count, 2);
+        // login.rs should have 1 atom
+        let login_rs = report
+            .covered
+            .iter()
+            .find(|f| f.path == "src/auth/login.rs")
+            .unwrap();
+        assert_eq!(login_rs.atom_count, 1);
+    }
+
+    #[test]
+    fn coverage_pct_all_covered() {
+        let (mut engine, _dir) = test_engine_with_store();
+        engine
+            .store
+            .insert_atom(&make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5))
+            .unwrap();
+
+        let report = engine.coverage("src/auth/").unwrap();
+        assert_eq!(report.total_files, 1);
+        assert!((report.coverage_pct - 100.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn coverage_empty_returns_zero() {
+        let (engine, _dir) = test_engine_with_store();
+        let report = engine.coverage("nonexistent/").unwrap();
+        assert!(report.covered.is_empty());
+        assert_eq!(report.total_files, 0);
+        assert!((report.coverage_pct).abs() < f64::EPSILON);
+    }
+
+    // ── coverage display ─────────────────────────────────────────────
+
+    #[test]
+    fn coverage_display_contains_bar_and_counts() {
+        let report = CoverageReport {
+            covered: vec![
+                FileCoverage {
+                    path: "src/auth/".to_string(),
+                    atom_count: 12,
+                    latest_atom: Utc::now(),
+                },
+                FileCoverage {
+                    path: "src/api/".to_string(),
+                    atom_count: 2,
+                    latest_atom: Utc::now(),
+                },
+            ],
+            uncovered: vec!["src/utils/".to_string()],
+            total_files: 3,
+            coverage_pct: 66.7,
+        };
+
+        let output = format!("{report}");
+        // Should contain bar characters and counts
+        assert!(output.contains("█"), "should contain filled bar chars");
+        assert!(output.contains("░"), "should contain empty bar chars");
+        assert!(output.contains("12 atoms"), "should show 12 atoms");
+        assert!(output.contains("2 atoms"), "should show 2 atoms");
+        assert!(
+            output.contains("0 atoms"),
+            "should show 0 atoms for uncovered"
+        );
+        assert!(output.contains("no lory"), "uncovered should say 'no lory'");
+    }
+
+    #[test]
+    fn coverage_display_well_documented_label() {
+        let report = CoverageReport {
+            covered: vec![FileCoverage {
+                path: "src/auth/".to_string(),
+                atom_count: 10,
+                latest_atom: Utc::now(),
+            }],
+            uncovered: vec![],
+            total_files: 1,
+            coverage_pct: 100.0,
+        };
+        let output = format!("{report}");
+        assert!(
+            output.contains("well documented"),
+            "should label well-documented files: {output}"
+        );
+    }
+
+    #[test]
+    fn coverage_display_sparse_label() {
+        let report = CoverageReport {
+            covered: vec![
+                FileCoverage {
+                    path: "src/auth/".to_string(),
+                    atom_count: 12,
+                    latest_atom: Utc::now(),
+                },
+                FileCoverage {
+                    path: "src/api/".to_string(),
+                    atom_count: 2,
+                    latest_atom: Utc::now(),
+                },
+            ],
+            uncovered: vec![],
+            total_files: 2,
+            coverage_pct: 100.0,
+        };
+        let output = format!("{report}");
+        assert!(
+            output.contains("sparse"),
+            "low-count files should be labeled sparse: {output}"
+        );
+    }
+}

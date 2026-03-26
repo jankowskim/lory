@@ -1,0 +1,144 @@
+//! `lory stale` — detect stale assumptions and outdated constraints.
+//!
+//! Runs the stale detection algorithm to identify decisions that may need
+//! revisiting based on subsequent code changes.
+//! See spec Section 8: `lory stale` and Section 10 (Stale Detection Algorithm).
+
+use std::fmt::Write;
+
+use clap::Args as ClapArgs;
+
+use super::Format;
+
+#[derive(Debug, ClapArgs)]
+pub struct Args {
+    /// Limit stale detection to specific paths
+    pub paths: Vec<String>,
+
+    /// Only flag constraints older than this many days
+    #[arg(long)]
+    pub older_than: Option<u32>,
+
+    /// Staleness threshold (0.0 to 1.0)
+    #[arg(long, default_value = "0.5")]
+    pub threshold: f64,
+
+    /// Output format
+    #[arg(long, value_enum, default_value_t = Format::Human)]
+    pub format: Format,
+}
+
+pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
+    let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
+
+    // Get atoms — either filtered by path or all
+    let atoms = if args.paths.is_empty() {
+        engine.store().all_atoms()?
+    } else {
+        let query_paths = super::normalize_query_paths(&args.paths, &repo_root);
+        let mut all = Vec::new();
+        for path in &query_paths {
+            all.extend(engine.store().query_by_path(path)?);
+        }
+        all
+    };
+
+    // Apply --older-than filter
+    let atoms = if let Some(days) = args.older_than {
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(i64::from(days));
+        atoms.into_iter().filter(|a| a.timestamp < cutoff).collect()
+    } else {
+        atoms
+    };
+
+    // Open the git repo for code drift analysis
+    let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
+    let repo = git2::Repository::discover(&cwd).map_err(lory_core::git::GitError::Git2)?;
+
+    let findings = lory_core::stale::detector::detect_stale(&repo, &atoms, &engine.config().stale);
+
+    // Apply score threshold filter
+    let findings: Vec<_> = findings
+        .into_iter()
+        .filter(|f| f.score >= args.threshold)
+        .collect();
+
+    if findings.is_empty() {
+        match args.format {
+            Format::Json => println!("[]"),
+            _ => println!("No stale constraints found."),
+        }
+        return Ok(());
+    }
+
+    match args.format {
+        Format::Json => {
+            let json_findings: Vec<_> = findings
+                .iter()
+                .map(|f| {
+                    serde_json::json!({
+                        "commit_hash": f.atom.commit_hash,
+                        "timestamp": f.atom.timestamp.to_rfc3339(),
+                        "intent": f.atom.intent,
+                        "score": f.score,
+                        "reason": match &f.reason {
+                            lory_core::stale::StaleReason::TimeBased { days_old } =>
+                                serde_json::json!({"type": "time_based", "days_old": days_old}),
+                            lory_core::stale::StaleReason::Contradicted { by_commit } =>
+                                serde_json::json!({"type": "contradicted", "by_commit": by_commit}),
+                            lory_core::stale::StaleReason::CodeDrift { drift_ratio } =>
+                                serde_json::json!({"type": "code_drift", "drift_ratio": drift_ratio}),
+                        },
+                        "explanation": f.explanation,
+                    })
+                })
+                .collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json_findings)
+                    .unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"))
+            );
+        }
+        Format::Human | Format::Compact => {
+            let mut out = String::new();
+            for f in &findings {
+                format_finding_human(&mut out, f);
+                out.push('\n');
+            }
+            print!("{}", out.trim_end());
+            println!();
+        }
+    }
+
+    Ok(())
+}
+
+fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding) {
+    let short_hash = &f.atom.commit_hash[..7.min(f.atom.commit_hash.len())];
+    let date = f.atom.timestamp.format("%Y-%m-%d");
+
+    let label = match &f.reason {
+        lory_core::stale::StaleReason::Contradicted { .. } => "CONTRADICTED",
+        lory_core::stale::StaleReason::TimeBased { .. }
+        | lory_core::stale::StaleReason::CodeDrift { .. } => "STALE",
+    };
+
+    let _ = writeln!(
+        out,
+        "\u{26a0} {label} ({:.2}): Constraint from {short_hash} ({date})",
+        f.score
+    );
+    let _ = writeln!(out, "  \"{}\"", f.atom.intent);
+    let _ = writeln!(out, "  Reason: {}", f.explanation);
+
+    let recommendation = match &f.reason {
+        lory_core::stale::StaleReason::Contradicted { .. } => {
+            "Review whether the original concern was resolved"
+        }
+        lory_core::stale::StaleReason::TimeBased { .. }
+        | lory_core::stale::StaleReason::CodeDrift { .. } => {
+            "Verify if this constraint still applies"
+        }
+    };
+    let _ = writeln!(out, "  Recommendation: {recommendation}");
+}

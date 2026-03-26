@@ -1,0 +1,158 @@
+//! `lory validate` — check recent commits against the Lory trailer protocol.
+//!
+//! Walks the last N commits, runs format and quality checks on each,
+//! and produces a per-commit report with a summary.
+//! See spec Section 8.2: `lory validate`.
+
+use clap::Args as ClapArgs;
+
+use lory_core::author::validator::{
+    CommitValidation, ValidationStatus, ValidationSummary, validate_commit,
+};
+use lory_core::git::parser::GitParser;
+
+use super::Format;
+
+#[derive(Debug, ClapArgs)]
+pub struct Args {
+    /// Number of recent commits to validate
+    #[arg(long, default_value = "5")]
+    pub count: usize,
+
+    /// Enable strict mode (quality checks in addition to format checks)
+    #[arg(long)]
+    pub strict: bool,
+
+    /// Output format
+    #[arg(long, value_enum, default_value = "human")]
+    pub format: Format,
+}
+
+pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
+    let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
+    let parser = GitParser::open(&cwd)?;
+
+    // Walk all commits and take the first N
+    let all_atoms = parser.walk_all()?;
+    let atoms: Vec<_> = all_atoms.into_iter().take(args.count).collect();
+
+    if atoms.is_empty() {
+        eprintln!("No commits found.");
+        return Ok(());
+    }
+
+    // Validate each commit
+    let validations: Vec<CommitValidation> = atoms
+        .iter()
+        .map(|atom| validate_commit(atom, args.strict))
+        .collect();
+
+    let summary = ValidationSummary::from_validations(&validations, args.strict);
+
+    match args.format {
+        Format::Json => print_json(&validations, &summary, args.strict),
+        _ => print_human(&validations, &summary, args.strict),
+    }
+
+    // Exit code: 1 if any failures (or warnings in strict mode)
+    let has_failures = validations
+        .iter()
+        .any(|v| v.status(args.strict) == ValidationStatus::Fail);
+
+    if has_failures {
+        std::process::exit(1);
+    }
+
+    Ok(())
+}
+
+fn print_human(validations: &[CommitValidation], summary: &ValidationSummary, strict: bool) {
+    eprintln!(
+        "Validating last {} commit{}...\n",
+        validations.len(),
+        if validations.len() == 1 { "" } else { "s" }
+    );
+
+    for v in validations {
+        let hash_short = &v.commit_hash[..7.min(v.commit_hash.len())];
+        let status = v.status(strict);
+        let symbol = match status {
+            ValidationStatus::Pass => "\u{2713}",    // ✓
+            ValidationStatus::Warning => "\u{26a0}", // ⚠
+            ValidationStatus::Fail => "\u{2717}",    // ✗
+        };
+
+        println!(
+            "{symbol} {hash_short} \"{}\" \u{2014} {}/{} checks passed",
+            v.intent,
+            v.passed_count(),
+            v.total_count()
+        );
+
+        // Print failed rules
+        for rule in &v.rules {
+            if !rule.passed {
+                if let Some(ref msg) = rule.message {
+                    println!("  - {msg}");
+                }
+            }
+        }
+    }
+
+    println!(
+        "\nSummary: {} passed, {} warnings, {} failed (out of {} commits checked)",
+        summary.passed, summary.warnings, summary.failed, summary.total
+    );
+}
+
+fn print_json(validations: &[CommitValidation], summary: &ValidationSummary, strict: bool) {
+    let commits: Vec<serde_json::Value> = validations
+        .iter()
+        .map(|v| {
+            let status = match v.status(strict) {
+                ValidationStatus::Pass => "pass",
+                ValidationStatus::Warning => "warning",
+                ValidationStatus::Fail => "fail",
+            };
+            let rules: Vec<serde_json::Value> = v
+                .rules
+                .iter()
+                .map(|r| {
+                    let mut obj = serde_json::json!({
+                        "rule_id": r.rule_id,
+                        "passed": r.passed,
+                    });
+                    if let Some(ref msg) = r.message {
+                        obj["message"] = serde_json::Value::String(msg.clone());
+                    }
+                    obj
+                })
+                .collect();
+
+            serde_json::json!({
+                "hash": &v.commit_hash[..7.min(v.commit_hash.len())],
+                "intent": v.intent,
+                "status": status,
+                "is_lory_commit": v.is_lory_commit,
+                "passed": v.passed_count(),
+                "total": v.total_count(),
+                "rules": rules,
+            })
+        })
+        .collect();
+
+    let output = serde_json::json!({
+        "commits": commits,
+        "summary": {
+            "passed": summary.passed,
+            "warnings": summary.warnings,
+            "failed": summary.failed,
+            "total": summary.total,
+        }
+    });
+
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&output).unwrap_or_default()
+    );
+}

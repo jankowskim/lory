@@ -1,0 +1,1413 @@
+//! SQLite-backed index store for LoryAtom records.
+//!
+//! [`IndexStore`] owns a `rusqlite::Connection` and provides the full CRUD
+//! surface for the local Lory index (spec Section 5.1). It manages:
+//!
+//! - **atoms** — core commit-level decision records
+//! - **`atom_files`** — per-atom changed file paths (enables path-scoped queries)
+//! - **constraints / rejections / directives** — structured trailer data
+//! - **`test_records` / `related_commits` / extensions** — supplementary records
+//! - **`sync_state`** — singleton row tracking the last indexed commit
+//!
+//! # Security
+//!
+//! **All SQL queries MUST use parameterized queries (rusqlite `?` placeholders).**
+//! Never use string formatting/interpolation to build SQL. User-supplied paths
+//! and commit hashes are passed directly from CLI arguments and MCP inputs.
+//!
+//! # Usage
+//!
+//! ```no_run
+//! use std::path::Path;
+//! use lory_core::index::store::IndexStore;
+//!
+//! let mut store = IndexStore::open_or_create(Path::new(".lory")).unwrap();
+//! let count = store.atom_count().unwrap();
+//! println!("Index contains {count} atoms");
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use rusqlite::OptionalExtension;
+
+use crate::atom::{AtomSource, Author, Confidence, LoryAtom, Rejection, Reversibility, ScopeRisk};
+
+/// Query result for constraint records joined with their parent atom metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConstraintRecord {
+    pub content: String,
+    pub commit_hash: String,
+    pub timestamp: String,
+    pub confidence: Option<String>,
+}
+
+/// Query result for rejection records joined with their parent atom metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RejectionRecord {
+    pub alternative: String,
+    pub reason: String,
+    pub commit_hash: String,
+    pub timestamp: String,
+}
+
+/// Query result for directive records joined with their parent atom metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectiveRecord {
+    pub content: String,
+    pub commit_hash: String,
+    pub timestamp: String,
+}
+
+/// Query result for file coverage analysis.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileCoverageRow {
+    pub file_path: String,
+    pub atom_count: usize,
+    pub latest_timestamp: String,
+}
+
+/// Sync state persisted as a singleton row in the `sync_state` table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncState {
+    pub last_commit: String,
+    pub last_sync: String,
+    pub total_atoms: usize,
+}
+
+// ── Schema SQL ───────────────────────────────────────────────────────────
+
+/// SQL statements to create the full Lory index schema (migration v1).
+///
+/// See spec Section 5.1 for the complete schema definition.
+const SCHEMA_SQL: &str = r"
+CREATE TABLE IF NOT EXISTS atoms (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    commit_hash     TEXT NOT NULL UNIQUE,
+    timestamp       TEXT NOT NULL,
+    author_name     TEXT NOT NULL,
+    author_email    TEXT NOT NULL,
+    intent          TEXT NOT NULL,
+    body            TEXT,
+    confidence      TEXT,
+    scope_risk      TEXT,
+    reversibility   TEXT,
+    source          TEXT NOT NULL DEFAULT 'trailer',
+    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS atom_files (
+    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    file_path   TEXT NOT NULL,
+    PRIMARY KEY (atom_id, file_path)
+);
+CREATE INDEX IF NOT EXISTS idx_atom_files_path ON atom_files(file_path);
+
+CREATE TABLE IF NOT EXISTS constraints (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    content     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rejections (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    alternative TEXT NOT NULL,
+    reason      TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS directives (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    content     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS test_records (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    content     TEXT NOT NULL,
+    is_tested   BOOLEAN NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS related_commits (
+    atom_id         INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    related_hash    TEXT NOT NULL,
+    PRIMARY KEY (atom_id, related_hash)
+);
+
+CREATE TABLE IF NOT EXISTS extensions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    key         TEXT NOT NULL,
+    value       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    id              INTEGER PRIMARY KEY CHECK (id = 1),
+    last_commit     TEXT NOT NULL,
+    last_sync       TEXT NOT NULL,
+    total_atoms     INTEGER NOT NULL DEFAULT 0
+);
+
+-- Indices on atom_id for child table JOINs and load queries.
+-- (atom_files and related_commits already have atom_id in their PKs.)
+CREATE INDEX IF NOT EXISTS idx_constraints_atom_id ON constraints(atom_id);
+CREATE INDEX IF NOT EXISTS idx_rejections_atom_id ON rejections(atom_id);
+CREATE INDEX IF NOT EXISTS idx_directives_atom_id ON directives(atom_id);
+CREATE INDEX IF NOT EXISTS idx_test_records_atom_id ON test_records(atom_id);
+CREATE INDEX IF NOT EXISTS idx_extensions_atom_id ON extensions(atom_id);
+";
+
+/// All table names for DROP operations.
+const ALL_TABLES: &[&str] = &[
+    "extensions",
+    "related_commits",
+    "test_records",
+    "directives",
+    "rejections",
+    "constraints",
+    "atom_files",
+    "sync_state",
+    "atoms",
+];
+
+// ── AtomStore trait ──────────────────────────────────────────────────────
+
+/// Trait abstracting index storage operations.
+///
+/// Enables the query engine to work against both the real [`IndexStore`]
+/// and test doubles (e.g., in-memory stores).
+pub trait AtomStore {
+    /// Query atoms by file path prefix (for path-scoped queries).
+    ///
+    /// # Security
+    ///
+    /// Implementations MUST use parameterized queries. The `path_prefix`
+    /// comes from user input and could contain SQL injection payloads.
+    fn query_by_path(&self, path_prefix: &str) -> Result<Vec<LoryAtom>, super::IndexError>;
+}
+
+// ── IndexStore ───────────────────────────────────────────────────────────
+
+/// SQLite-backed store for the local Lory index.
+///
+/// Owns a `rusqlite::Connection` opened in WAL mode with foreign keys
+/// enabled. Created via [`IndexStore::open_or_create`] which runs
+/// schema creation automatically.
+pub struct IndexStore {
+    conn: rusqlite::Connection,
+}
+
+impl IndexStore {
+    /// Open or create the Lory index database at `lory_dir/index.db`.
+    ///
+    /// Creates the `.lory/` directory if it doesn't exist. Runs schema
+    /// creation with `CREATE TABLE IF NOT EXISTS` on every open (idempotent).
+    ///
+    /// The connection is configured with:
+    /// - `PRAGMA journal_mode = WAL` (concurrent readers)
+    /// - `PRAGMA foreign_keys = ON` (enforce FK constraints)
+    /// - `PRAGMA synchronous = NORMAL` (faster writes, safe with WAL)
+    /// - `PRAGMA busy_timeout = 5000` (5s retry on lock contention)
+    pub fn open_or_create(lory_dir: &Path) -> Result<Self, super::IndexError> {
+        std::fs::create_dir_all(lory_dir).map_err(|e| {
+            super::IndexError::Io(format!("cannot create {}: {e}", lory_dir.display()))
+        })?;
+
+        let db_path = lory_dir.join("index.db");
+        let conn = rusqlite::Connection::open(&db_path)?;
+
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA foreign_keys = ON;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;",
+        )?;
+
+        conn.execute_batch(SCHEMA_SQL)?;
+
+        Ok(Self { conn })
+    }
+
+    /// Open an in-memory index (no file on disk).
+    ///
+    /// Useful for `--no-index` mode where we scan git into a transient store
+    /// that is discarded when the process exits.
+    pub fn open_in_memory() -> Result<Self, super::IndexError> {
+        let conn = rusqlite::Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch(SCHEMA_SQL)?;
+        Ok(Self { conn })
+    }
+
+    /// Insert a single [`LoryAtom`] into the index.
+    ///
+    /// If a row with the same `commit_hash` already exists, this is a
+    /// no-op (INSERT OR IGNORE).
+    pub fn insert_atom(&mut self, atom: &LoryAtom) -> Result<(), super::IndexError> {
+        let tx = self.conn.transaction()?;
+        Self::insert_atom_in_tx(&tx, atom)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Bulk-insert multiple [`LoryAtom`] records in a single transaction.
+    ///
+    /// Atoms whose `commit_hash` already exists are silently skipped.
+    pub fn insert_atoms(&mut self, atoms: &[LoryAtom]) -> Result<(), super::IndexError> {
+        let tx = self.conn.transaction()?;
+        for atom in atoms {
+            Self::insert_atom_in_tx(&tx, atom)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Bulk-insert atoms and update sync state in a single transaction.
+    ///
+    /// This ensures the sync state is always consistent with the indexed
+    /// atoms, even if the process crashes mid-operation.
+    pub fn insert_atoms_and_update_sync(
+        &mut self,
+        atoms: &[LoryAtom],
+        state: &SyncState,
+    ) -> Result<(), super::IndexError> {
+        let tx = self.conn.transaction()?;
+        for atom in atoms {
+            Self::insert_atom_in_tx(&tx, atom)?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO sync_state (id, last_commit, last_sync, total_atoms)
+             VALUES (1, ?1, ?2, ?3)",
+            (
+                &state.last_commit,
+                &state.last_sync,
+                i64_from_usize(state.total_atoms),
+            ),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Read the current sync state from the `sync_state` singleton row.
+    ///
+    /// Returns `Ok(None)` if no sync has ever been performed.
+    pub fn get_sync_state(&self) -> Result<Option<SyncState>, super::IndexError> {
+        let result = self
+            .conn
+            .query_row(
+                "SELECT last_commit, last_sync, total_atoms FROM sync_state WHERE id = 1",
+                [],
+                |row| {
+                    Ok(SyncState {
+                        last_commit: row.get(0)?,
+                        last_sync: row.get(1)?,
+                        total_atoms: usize_from_i64(row.get::<_, i64>(2)?),
+                    })
+                },
+            )
+            .optional()?;
+        Ok(result)
+    }
+
+    /// Update (upsert) the sync state after a successful index operation.
+    pub fn update_sync_state(&mut self, state: &SyncState) -> Result<(), super::IndexError> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO sync_state (id, last_commit, last_sync, total_atoms)
+             VALUES (1, ?1, ?2, ?3)",
+            (
+                &state.last_commit,
+                &state.last_sync,
+                i64_from_usize(state.total_atoms),
+            ),
+        )?;
+        Ok(())
+    }
+
+    /// Query all atoms whose changed files match a path.
+    ///
+    /// Path matching uses component-boundary semantics:
+    /// - `"src/auth/"` — files under the `src/auth/` directory
+    /// - `"src/auth"` — same (trailing `/` is implicit for directories)
+    /// - `"src/auth/mod.rs"` — exact file match
+    ///
+    /// This ensures `"src/auth"` never matches `"src/authorize.rs"`.
+    /// Results are ordered by `timestamp DESC` (newest first).
+    pub fn query_by_path(&self, path: &str) -> Result<Vec<LoryAtom>, super::IndexError> {
+        let atom_rows = self.query_atom_rows_by_path(path)?;
+        let mut atoms = Vec::with_capacity(atom_rows.len());
+        for row in &atom_rows {
+            atoms.push(self.load_full_atom(row)?);
+        }
+        Ok(atoms)
+    }
+
+    /// Build a WHERE clause and bind it for a path query.
+    fn query_atom_rows_by_path(&self, path: &str) -> Result<Vec<AtomRow>, super::IndexError> {
+        let (where_clause, param) = path_where_clause(path);
+        let sql = format!(
+            "SELECT DISTINCT a.id, a.commit_hash, a.timestamp, a.author_name,
+                    a.author_email, a.intent, a.body, a.confidence, a.scope_risk,
+                    a.reversibility, a.source
+             FROM atoms a
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map([param.as_str()], Self::map_atom_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    fn map_atom_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AtomRow> {
+        Ok(AtomRow {
+            id: row.get(0)?,
+            commit_hash: row.get(1)?,
+            timestamp: row.get(2)?,
+            author_name: row.get(3)?,
+            author_email: row.get(4)?,
+            intent: row.get(5)?,
+            body: row.get(6)?,
+            confidence: row.get(7)?,
+            scope_risk: row.get(8)?,
+            reversibility: row.get(9)?,
+            source: row.get(10)?,
+        })
+    }
+
+    /// Retrieve all atoms in the index, ordered by `timestamp DESC`.
+    ///
+    /// Used by stale detection when no path filter is specified.
+    pub fn all_atoms(&self) -> Result<Vec<LoryAtom>, super::IndexError> {
+        let sql = "SELECT id, commit_hash, timestamp, author_name,
+                          author_email, intent, body, confidence, scope_risk,
+                          reversibility, source
+                   FROM atoms
+                   ORDER BY timestamp DESC";
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt
+            .query_map([], Self::map_atom_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut atoms = Vec::with_capacity(rows.len());
+        for row in &rows {
+            atoms.push(self.load_full_atom(row)?);
+        }
+        Ok(atoms)
+    }
+
+    /// Query constraints that apply to files matching a path.
+    ///
+    /// Uses the same component-boundary semantics as [`IndexStore::query_by_path`].
+    pub fn query_constraints(
+        &self,
+        path: &str,
+    ) -> Result<Vec<ConstraintRecord>, super::IndexError> {
+        let (where_clause, param) = path_where_clause(path);
+        let sql = format!(
+            "SELECT DISTINCT c.content, a.commit_hash, a.timestamp, a.confidence
+             FROM constraints c
+             JOIN atoms a ON c.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+
+        let records = stmt
+            .query_map([param.as_str()], |row| {
+                Ok(ConstraintRecord {
+                    content: row.get(0)?,
+                    commit_hash: row.get(1)?,
+                    timestamp: row.get(2)?,
+                    confidence: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(records)
+    }
+
+    /// Query rejections that apply to files matching a path.
+    pub fn query_rejections(&self, path: &str) -> Result<Vec<RejectionRecord>, super::IndexError> {
+        let (where_clause, param) = path_where_clause(path);
+        let sql = format!(
+            "SELECT DISTINCT r.alternative, r.reason, a.commit_hash, a.timestamp
+             FROM rejections r
+             JOIN atoms a ON r.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+
+        let records = stmt
+            .query_map([param.as_str()], |row| {
+                Ok(RejectionRecord {
+                    alternative: row.get(0)?,
+                    reason: row.get(1)?,
+                    commit_hash: row.get(2)?,
+                    timestamp: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(records)
+    }
+
+    /// Query directives that apply to files matching a path.
+    pub fn query_directives(&self, path: &str) -> Result<Vec<DirectiveRecord>, super::IndexError> {
+        let (where_clause, param) = path_where_clause(path);
+        let sql = format!(
+            "SELECT DISTINCT d.content, a.commit_hash, a.timestamp
+             FROM directives d
+             JOIN atoms a ON d.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+
+        let records = stmt
+            .query_map([param.as_str()], |row| {
+                Ok(DirectiveRecord {
+                    content: row.get(0)?,
+                    commit_hash: row.get(1)?,
+                    timestamp: row.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(records)
+    }
+
+    /// Return the total number of atoms in the index.
+    pub fn atom_count(&self) -> Result<usize, super::IndexError> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM atoms", [], |row| row.get(0))?;
+        Ok(usize_from_i64(count))
+    }
+
+    /// Query file coverage: for each file under `path`, return the number
+    /// of atoms and the most recent atom timestamp.
+    ///
+    /// Uses the same component-boundary matching as [`IndexStore::query_by_path`].
+    pub fn query_file_coverage(
+        &self,
+        path: &str,
+    ) -> Result<Vec<FileCoverageRow>, super::IndexError> {
+        let (where_clause, param) = path_where_clause(path);
+        let sql = format!(
+            "SELECT af.file_path, COUNT(DISTINCT a.id) as atom_count,
+                    MAX(a.timestamp) as latest
+             FROM atom_files af
+             JOIN atoms a ON af.atom_id = a.id
+             WHERE {where_clause}
+             GROUP BY af.file_path
+             ORDER BY af.file_path"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map([param.as_str()], |row| {
+                Ok(FileCoverageRow {
+                    file_path: row.get(0)?,
+                    atom_count: usize_from_i64(row.get::<_, i64>(1)?),
+                    latest_timestamp: row.get(2)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Drop all tables and rebuild from scratch.
+    pub fn drop_and_rebuild(&mut self) -> Result<(), super::IndexError> {
+        // Drop indices first, then tables in FK-safe order.
+        self.conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_atom_files_path;
+             DROP INDEX IF EXISTS idx_constraints_atom_id;
+             DROP INDEX IF EXISTS idx_rejections_atom_id;
+             DROP INDEX IF EXISTS idx_directives_atom_id;
+             DROP INDEX IF EXISTS idx_test_records_atom_id;
+             DROP INDEX IF EXISTS idx_extensions_atom_id;",
+        )?;
+        for table in ALL_TABLES {
+            self.conn
+                .execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
+        }
+        self.conn.execute_batch(SCHEMA_SQL)?;
+        Ok(())
+    }
+
+    // ── Internal helpers ─────────────────────────────────────────────
+
+    /// Insert a single atom within an existing transaction.
+    fn insert_atom_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        atom: &LoryAtom,
+    ) -> Result<(), super::IndexError> {
+        let timestamp = atom.timestamp.to_rfc3339();
+        let confidence = atom.confidence.map(|c| c.to_string());
+        let scope_risk = atom.scope_risk.map(|s| s.to_string());
+        let reversibility = atom.reversibility.map(|r| r.to_string());
+        let source = match atom.source {
+            AtomSource::Trailer => "trailer",
+            AtomSource::GitNote => "git_note",
+            AtomSource::Backfilled => "backfilled",
+        };
+
+        // INSERT OR IGNORE: skip duplicates silently.
+        let changed = tx.execute(
+            "INSERT OR IGNORE INTO atoms
+                (commit_hash, timestamp, author_name, author_email, intent,
+                 body, confidence, scope_risk, reversibility, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            (
+                &atom.commit_hash,
+                &timestamp,
+                &atom.author.name,
+                &atom.author.email,
+                &atom.intent,
+                &atom.body,
+                &confidence,
+                &scope_risk,
+                &reversibility,
+                source,
+            ),
+        )?;
+
+        // If the row already existed, skip all child inserts.
+        if changed == 0 {
+            return Ok(());
+        }
+
+        let atom_id = tx.last_insert_rowid();
+
+        // atom_files
+        for file in &atom.files_changed {
+            tx.execute(
+                "INSERT INTO atom_files (atom_id, file_path) VALUES (?1, ?2)",
+                (atom_id, file.to_string_lossy().as_ref()),
+            )?;
+        }
+
+        // constraints
+        for content in &atom.constraints {
+            tx.execute(
+                "INSERT INTO constraints (atom_id, content) VALUES (?1, ?2)",
+                (atom_id, content),
+            )?;
+        }
+
+        // rejections
+        for rej in &atom.rejected {
+            tx.execute(
+                "INSERT INTO rejections (atom_id, alternative, reason) VALUES (?1, ?2, ?3)",
+                (atom_id, &rej.alternative, &rej.reason),
+            )?;
+        }
+
+        // directives
+        for content in &atom.directives {
+            tx.execute(
+                "INSERT INTO directives (atom_id, content) VALUES (?1, ?2)",
+                (atom_id, content),
+            )?;
+        }
+
+        // test_records (tested)
+        for content in &atom.tested {
+            tx.execute(
+                "INSERT INTO test_records (atom_id, content, is_tested) VALUES (?1, ?2, 1)",
+                (atom_id, content),
+            )?;
+        }
+
+        // test_records (not_tested)
+        for content in &atom.not_tested {
+            tx.execute(
+                "INSERT INTO test_records (atom_id, content, is_tested) VALUES (?1, ?2, 0)",
+                (atom_id, content),
+            )?;
+        }
+
+        // related_commits
+        for hash in &atom.related {
+            tx.execute(
+                "INSERT OR IGNORE INTO related_commits (atom_id, related_hash) VALUES (?1, ?2)",
+                (atom_id, hash),
+            )?;
+        }
+
+        // extensions
+        for (key, value) in &atom.extensions {
+            tx.execute(
+                "INSERT INTO extensions (atom_id, key, value) VALUES (?1, ?2, ?3)",
+                (atom_id, key, value),
+            )?;
+        }
+
+        Ok(())
+    }
+
+    /// Load a full `LoryAtom` from an `AtomRow` by querying all child tables.
+    fn load_full_atom(&self, row: &AtomRow) -> Result<LoryAtom, super::IndexError> {
+        let files = self.load_files(row.id)?;
+        let constraints = self.load_strings(row.id, "constraints", "content")?;
+        let rejections = self.load_rejections(row.id)?;
+        let directives = self.load_strings(row.id, "directives", "content")?;
+        let tested = self.load_test_records(row.id, true)?;
+        let not_tested = self.load_test_records(row.id, false)?;
+        let related = self.load_related(row.id)?;
+        let extensions = self.load_extensions(row.id)?;
+
+        let timestamp = match chrono::DateTime::parse_from_rfc3339(&row.timestamp) {
+            Ok(dt) => dt.with_timezone(&chrono::Utc),
+            Err(e) => {
+                tracing::warn!(
+                    "invalid timestamp {:?} for commit {}: {e}; using epoch",
+                    row.timestamp,
+                    row.commit_hash
+                );
+                chrono::DateTime::UNIX_EPOCH
+            }
+        };
+
+        let confidence = row
+            .confidence
+            .as_deref()
+            .and_then(|s| Confidence::from_str(s).ok());
+        let scope_risk = row
+            .scope_risk
+            .as_deref()
+            .and_then(|s| ScopeRisk::from_str(s).ok());
+        let reversibility = row
+            .reversibility
+            .as_deref()
+            .and_then(|s| Reversibility::from_str(s).ok());
+        let source = match row.source.as_str() {
+            "git_note" => AtomSource::GitNote,
+            "backfilled" => AtomSource::Backfilled,
+            _ => AtomSource::Trailer,
+        };
+
+        Ok(LoryAtom {
+            commit_hash: row.commit_hash.clone(),
+            timestamp,
+            author: Author {
+                name: row.author_name.clone(),
+                email: row.author_email.clone(),
+            },
+            files_changed: files,
+            intent: row.intent.clone(),
+            body: row.body.clone(),
+            constraints,
+            rejected: rejections,
+            confidence,
+            scope_risk,
+            reversibility,
+            directives,
+            tested,
+            not_tested,
+            related,
+            extensions,
+            source,
+        })
+    }
+
+    fn load_files(&self, atom_id: i64) -> Result<Vec<PathBuf>, super::IndexError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT file_path FROM atom_files WHERE atom_id = ?1")?;
+        let rows = stmt
+            .query_map([atom_id], |row| {
+                let p: String = row.get(0)?;
+                Ok(PathBuf::from(p))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    fn load_strings(
+        &self,
+        atom_id: i64,
+        table: &str,
+        column: &str,
+    ) -> Result<Vec<String>, super::IndexError> {
+        // table and column are compile-time constants, not user input.
+        let sql = format!("SELECT {column} FROM {table} WHERE atom_id = ?1");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map([atom_id], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(rows)
+    }
+
+    fn load_rejections(&self, atom_id: i64) -> Result<Vec<Rejection>, super::IndexError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT alternative, reason FROM rejections WHERE atom_id = ?1")?;
+        let rows = stmt
+            .query_map([atom_id], |row| {
+                Ok(Rejection {
+                    alternative: row.get(0)?,
+                    reason: row.get(1)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    fn load_test_records(
+        &self,
+        atom_id: i64,
+        is_tested: bool,
+    ) -> Result<Vec<String>, super::IndexError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT content FROM test_records WHERE atom_id = ?1 AND is_tested = ?2",
+        )?;
+        let rows = stmt
+            .query_map([atom_id, i64::from(is_tested)], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(rows)
+    }
+
+    fn load_related(&self, atom_id: i64) -> Result<Vec<String>, super::IndexError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT related_hash FROM related_commits WHERE atom_id = ?1")?;
+        let rows = stmt
+            .query_map([atom_id], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(rows)
+    }
+
+    fn load_extensions(&self, atom_id: i64) -> Result<Vec<(String, String)>, super::IndexError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT key, value FROM extensions WHERE atom_id = ?1")?;
+        let rows = stmt
+            .query_map([atom_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<(String, String)>, _>>()?;
+        Ok(rows)
+    }
+}
+
+impl AtomStore for IndexStore {
+    fn query_by_path(&self, path_prefix: &str) -> Result<Vec<LoryAtom>, super::IndexError> {
+        self.query_by_path(path_prefix)
+    }
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────
+
+/// Intermediate row from the `atoms` table.
+struct AtomRow {
+    id: i64,
+    commit_hash: String,
+    timestamp: String,
+    author_name: String,
+    author_email: String,
+    intent: String,
+    body: Option<String>,
+    confidence: Option<String>,
+    scope_risk: Option<String>,
+    reversibility: Option<String>,
+    source: String,
+}
+
+/// Escape LIKE wildcards (`%`, `_`, `\`) in user input.
+///
+/// Uses `\` as the escape character (paired with `ESCAPE '\'` in SQL).
+fn escape_like_raw(path: &str) -> String {
+    let mut escaped = String::with_capacity(path.len() + 8);
+    for ch in path.chars() {
+        match ch {
+            '%' => escaped.push_str("\\%"),
+            '_' => escaped.push_str("\\_"),
+            '\\' => escaped.push_str("\\\\"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+/// Build a LIKE pattern for path-prefix matching.
+///
+/// Ensures component-boundary correctness:
+/// - `"src/auth/"` → `"src/auth/%"` (directory children only)
+/// - `"src/auth"`  → `"src/auth/%"` (treat as directory, append `/`)
+/// - `"src/auth/mod.rs"` has a `.` so it's treated as a file → exact match
+///
+/// This prevents `"src/auth"` from matching `"src/authorize.rs"` via
+/// naive `LIKE 'src/auth%'`.
+fn escape_like_path(path: &str) -> LikePattern {
+    let escaped = escape_like_raw(path);
+    // If it ends with `/`, it's explicitly a directory prefix.
+    if escaped.ends_with('/') {
+        return LikePattern::Prefix(format!("{escaped}%"));
+    }
+    // If it contains a `.` in the last component, treat as exact file match.
+    let last_component = escaped.rsplit('/').next().unwrap_or(&escaped);
+    if last_component.contains('.') {
+        return LikePattern::Exact(escaped);
+    }
+    // Otherwise treat as a directory: match children under `path/`.
+    LikePattern::Prefix(format!("{escaped}/%"))
+}
+
+/// The LIKE pattern produced by [`escape_like_path`].
+enum LikePattern {
+    /// Match files with this exact path.
+    Exact(String),
+    /// Match files whose path starts with this prefix.
+    Prefix(String),
+}
+
+/// Safe `usize` → `i64` conversion (saturates to `i64::MAX` on overflow).
+fn i64_from_usize(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// Safe `i64` → `usize` conversion (clamps negatives to 0).
+fn usize_from_i64(n: i64) -> usize {
+    usize::try_from(n).unwrap_or(0)
+}
+
+/// Build a SQL WHERE clause fragment and its parameter for path matching.
+///
+/// Returns `(where_clause, param)` where `where_clause` is a constant SQL
+/// fragment (not user input) and `param` is the parameterized value.
+fn path_where_clause(path: &str) -> (&'static str, String) {
+    match escape_like_path(path) {
+        LikePattern::Exact(exact) => ("af.file_path = ?1", exact),
+        LikePattern::Prefix(pattern) => ("af.file_path LIKE ?1 ESCAPE '\\'", pattern),
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// Tests
+// ═══════════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── Helper: build a test atom ────────────────────────────────────
+
+    fn test_atom(commit_hash: &str, files: &[&str]) -> LoryAtom {
+        LoryAtom {
+            commit_hash: commit_hash.to_string(),
+            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            author: Author {
+                name: "Test Author".to_string(),
+                email: "test@example.com".to_string(),
+            },
+            files_changed: files.iter().map(PathBuf::from).collect(),
+            intent: format!("Test commit {commit_hash}"),
+            body: None,
+            constraints: vec![],
+            rejected: vec![],
+            confidence: None,
+            scope_risk: None,
+            reversibility: None,
+            directives: vec![],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: AtomSource::Trailer,
+        }
+    }
+
+    fn full_test_atom() -> LoryAtom {
+        LoryAtom {
+            commit_hash: "a1b2c3d4e5f6".to_string(),
+            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            author: Author {
+                name: "Alice".to_string(),
+                email: "alice@example.com".to_string(),
+            },
+            files_changed: vec![
+                PathBuf::from("src/auth/interceptor.rs"),
+                PathBuf::from("src/auth/refresh.rs"),
+            ],
+            intent: "Prevent silent session drops".to_string(),
+            body: Some("The auth service returns inconsistent status codes.".to_string()),
+            constraints: vec![
+                "Auth service does not support token introspection".to_string(),
+                "Must not add latency to non-expired-token paths".to_string(),
+            ],
+            rejected: vec![Rejection {
+                alternative: "Extend token TTL to 24h".to_string(),
+                reason: "security policy violation".to_string(),
+            }],
+            confidence: Some(Confidence::High),
+            scope_risk: Some(ScopeRisk::Narrow),
+            reversibility: Some(Reversibility::Clean),
+            directives: vec![
+                "Error handling intentionally broad — verify upstream before narrowing".to_string(),
+            ],
+            tested: vec!["Single expired token refresh (unit)".to_string()],
+            not_tested: vec!["Auth service cold-start > 500ms behavior".to_string()],
+            related: vec!["b2c3d4e".to_string()],
+            extensions: vec![("Custom-Key".to_string(), "custom value".to_string())],
+            source: AtomSource::Trailer,
+        }
+    }
+
+    // ── Test: open_or_create ─────────────────────────────────────────
+
+    #[test]
+    fn open_or_create_in_temp_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let lory_dir = dir.path().join(".lory");
+
+        let store = IndexStore::open_or_create(&lory_dir);
+        assert!(store.is_ok(), "should create index in temp dir");
+        assert!(lory_dir.join("index.db").exists());
+    }
+
+    #[test]
+    fn open_existing_index_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let lory_dir = dir.path().join(".lory");
+
+        let _store1 = IndexStore::open_or_create(&lory_dir).unwrap();
+        drop(_store1);
+        let _store2 = IndexStore::open_or_create(&lory_dir).unwrap();
+    }
+
+    // ── Test: insert_atom + atom_count ───────────────────────────────
+
+    #[test]
+    fn insert_atom_increments_count() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        assert_eq!(store.atom_count().unwrap(), 0);
+        store
+            .insert_atom(&test_atom("abc123def456", &["src/main.rs"]))
+            .unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn insert_full_atom_populates_all_tables() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let atom = full_test_atom();
+        store.insert_atom(&atom).unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+
+        let constraints = store.query_constraints("src/auth/").unwrap();
+        assert_eq!(constraints.len(), 2);
+
+        let rejections = store.query_rejections("src/auth/").unwrap();
+        assert_eq!(rejections.len(), 1);
+        assert_eq!(rejections[0].alternative, "Extend token TTL to 24h");
+
+        let directives = store.query_directives("src/auth/").unwrap();
+        assert_eq!(directives.len(), 1);
+    }
+
+    #[test]
+    fn insert_full_atom_roundtrip() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let atom = full_test_atom();
+        store.insert_atom(&atom).unwrap();
+
+        let results = store.query_by_path("src/auth/").unwrap();
+        assert_eq!(results.len(), 1);
+
+        let loaded = &results[0];
+        assert_eq!(loaded.commit_hash, atom.commit_hash);
+        assert_eq!(loaded.intent, atom.intent);
+        assert_eq!(loaded.body, atom.body);
+        assert_eq!(loaded.constraints, atom.constraints);
+        assert_eq!(loaded.rejected, atom.rejected);
+        assert_eq!(loaded.confidence, atom.confidence);
+        assert_eq!(loaded.scope_risk, atom.scope_risk);
+        assert_eq!(loaded.reversibility, atom.reversibility);
+        assert_eq!(loaded.directives, atom.directives);
+        assert_eq!(loaded.tested, atom.tested);
+        assert_eq!(loaded.not_tested, atom.not_tested);
+        assert_eq!(loaded.related, atom.related);
+        assert_eq!(loaded.extensions, atom.extensions);
+        assert_eq!(loaded.source, atom.source);
+    }
+
+    #[test]
+    fn insert_duplicate_commit_hash_is_noop() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let atom = test_atom("abc123def456", &["src/main.rs"]);
+        store.insert_atom(&atom).unwrap();
+        store.insert_atom(&atom).unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+    }
+
+    // ── Test: insert_atoms (bulk) ────────────────────────────────────
+
+    #[test]
+    fn insert_atoms_bulk() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let atoms = vec![
+            test_atom("aaa1111aaa1111", &["src/a.rs"]),
+            test_atom("bbb2222bbb2222", &["src/b.rs"]),
+            test_atom("ccc3333ccc3333", &["src/c.rs"]),
+        ];
+        store.insert_atoms(&atoms).unwrap();
+        assert_eq!(store.atom_count().unwrap(), 3);
+    }
+
+    #[test]
+    fn insert_atoms_skips_duplicates() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/a.rs"]))
+            .unwrap();
+
+        let atoms = vec![
+            test_atom("aaa1111aaa1111", &["src/a.rs"]),
+            test_atom("bbb2222bbb2222", &["src/b.rs"]),
+        ];
+        store.insert_atoms(&atoms).unwrap();
+        assert_eq!(store.atom_count().unwrap(), 2);
+    }
+
+    // ── Test: query_by_path ──────────────────────────────────────────
+
+    #[test]
+    fn query_by_path_prefix() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]))
+            .unwrap();
+        store
+            .insert_atom(&test_atom("bbb2222bbb2222", &["src/auth/login.rs"]))
+            .unwrap();
+        store
+            .insert_atom(&test_atom("ccc3333ccc3333", &["src/db/pool.rs"]))
+            .unwrap();
+
+        let results = store.query_by_path("src/auth/").unwrap();
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|a| a.commit_hash != "ccc3333ccc3333"));
+    }
+
+    #[test]
+    fn query_by_path_no_partial_directory_match() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]))
+            .unwrap();
+        store
+            .insert_atom(&test_atom("bbb2222bbb2222", &["src/authorize.rs"]))
+            .unwrap();
+
+        let results = store.query_by_path("src/auth/").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
+    }
+
+    #[test]
+    fn query_by_path_returns_timestamp_order() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let mut atom_old = test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]);
+        atom_old.timestamp = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+
+        let mut atom_new = test_atom("bbb2222bbb2222", &["src/auth/login.rs"]);
+        atom_new.timestamp = chrono::DateTime::parse_from_rfc3339("2024-06-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+
+        store.insert_atom(&atom_old).unwrap();
+        store.insert_atom(&atom_new).unwrap();
+
+        let results = store.query_by_path("src/auth/").unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].commit_hash, "bbb2222bbb2222");
+        assert_eq!(results[1].commit_hash, "aaa1111aaa1111");
+    }
+
+    #[test]
+    fn query_by_path_no_match_returns_empty() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/main.rs"]))
+            .unwrap();
+
+        let results = store.query_by_path("nonexistent/").unwrap();
+        assert!(results.is_empty());
+    }
+
+    // ── Test: query_constraints / rejections / directives ────────────
+
+    #[test]
+    fn query_constraints_returns_metadata() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store.insert_atom(&full_test_atom()).unwrap();
+
+        let constraints = store.query_constraints("src/auth/").unwrap();
+        assert_eq!(constraints.len(), 2);
+        assert_eq!(constraints[0].commit_hash, "a1b2c3d4e5f6");
+        assert_eq!(constraints[0].confidence.as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn query_constraints_excludes_non_matching_paths() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let mut atom = full_test_atom();
+        atom.files_changed = vec![PathBuf::from("src/db/pool.rs")];
+        store.insert_atom(&atom).unwrap();
+
+        let constraints = store.query_constraints("src/auth/").unwrap();
+        assert!(constraints.is_empty());
+    }
+
+    // ── Test: sync_state ─────────────────────────────────────────────
+
+    #[test]
+    fn fresh_index_has_no_sync_state() {
+        let store = IndexStore::open_in_memory().unwrap();
+        assert_eq!(store.get_sync_state().unwrap(), None);
+    }
+
+    #[test]
+    fn sync_state_roundtrip() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let state = SyncState {
+            last_commit: "abc123def456".to_string(),
+            last_sync: "2024-03-15T10:30:00Z".to_string(),
+            total_atoms: 42,
+        };
+        store.update_sync_state(&state).unwrap();
+
+        let retrieved = store.get_sync_state().unwrap().unwrap();
+        assert_eq!(retrieved, state);
+    }
+
+    #[test]
+    fn sync_state_upsert_overwrites() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let state1 = SyncState {
+            last_commit: "aaa111".to_string(),
+            last_sync: "2024-01-01T00:00:00Z".to_string(),
+            total_atoms: 10,
+        };
+        store.update_sync_state(&state1).unwrap();
+
+        let state2 = SyncState {
+            last_commit: "bbb222".to_string(),
+            last_sync: "2024-06-01T00:00:00Z".to_string(),
+            total_atoms: 20,
+        };
+        store.update_sync_state(&state2).unwrap();
+
+        let retrieved = store.get_sync_state().unwrap().unwrap();
+        assert_eq!(retrieved, state2);
+    }
+
+    // ── Test: drop_and_rebuild ───────────────────────────────────────
+
+    #[test]
+    fn drop_and_rebuild_clears_everything() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("abc123def456", &["src/main.rs"]))
+            .unwrap();
+        store
+            .update_sync_state(&SyncState {
+                last_commit: "abc123def456".to_string(),
+                last_sync: "2024-03-15T10:30:00Z".to_string(),
+                total_atoms: 1,
+            })
+            .unwrap();
+
+        store.drop_and_rebuild().unwrap();
+
+        assert_eq!(store.atom_count().unwrap(), 0);
+        assert_eq!(store.get_sync_state().unwrap(), None);
+    }
+
+    #[test]
+    fn drop_and_rebuild_schema_is_usable() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("abc123def456", &["src/main.rs"]))
+            .unwrap();
+        store.drop_and_rebuild().unwrap();
+
+        store
+            .insert_atom(&test_atom("def456abc123", &["src/lib.rs"]))
+            .unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+    }
+
+    // ── Test: SQL injection safety ───────────────────────────────────
+
+    #[test]
+    fn query_by_path_sql_injection_safe() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("abc123def456", &["src/main.rs"]))
+            .unwrap();
+
+        let payloads = [
+            "'; DROP TABLE atoms; --",
+            "src/' OR '1'='1",
+            "src/%' UNION SELECT * FROM sync_state --",
+        ];
+
+        for payload in &payloads {
+            let results = store.query_by_path(payload).unwrap();
+            assert!(
+                results.is_empty(),
+                "SQL injection payload should return empty results: {payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn query_by_path_escapes_like_wildcards() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/100%/file.rs"]))
+            .unwrap();
+        store
+            .insert_atom(&test_atom("bbb2222bbb2222", &["src/other/file.rs"]))
+            .unwrap();
+
+        let results = store.query_by_path("src/100%/").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
+    }
+
+    // ── Test: escape_like_path helper ───────────────────────────────
+
+    #[test]
+    fn escape_like_path_directory_with_trailing_slash() {
+        assert!(matches!(
+            escape_like_path("src/auth/"),
+            LikePattern::Prefix(p) if p == "src/auth/%"
+        ));
+    }
+
+    #[test]
+    fn escape_like_path_directory_without_trailing_slash() {
+        // No trailing slash + no dot in last component → directory
+        assert!(matches!(
+            escape_like_path("src/auth"),
+            LikePattern::Prefix(p) if p == "src/auth/%"
+        ));
+    }
+
+    #[test]
+    fn escape_like_path_exact_file() {
+        // Has a dot → exact file match
+        assert!(matches!(
+            escape_like_path("src/auth/mod.rs"),
+            LikePattern::Exact(p) if p == "src/auth/mod.rs"
+        ));
+    }
+
+    #[test]
+    fn escape_like_path_escapes_wildcards() {
+        assert!(matches!(
+            escape_like_path("src/100%/"),
+            LikePattern::Prefix(p) if p == "src/100\\%/%"
+        ));
+        assert!(matches!(
+            escape_like_path("src/_temp/"),
+            LikePattern::Prefix(p) if p == "src/\\_temp/%"
+        ));
+    }
+
+    // ── Test: path-boundary correctness ──────────────────────────────
+
+    /// `query_by_path("src/auth")` (no trailing slash) must NOT match
+    /// `src/authorize.rs`. This was a real bug — naive LIKE 'src/auth%'
+    /// matches across component boundaries.
+    #[test]
+    fn query_by_path_without_slash_respects_component_boundary() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]))
+            .unwrap();
+        store
+            .insert_atom(&test_atom("bbb2222bbb2222", &["src/authorize.rs"]))
+            .unwrap();
+
+        // Without trailing slash — should still only match src/auth/ children
+        let results = store.query_by_path("src/auth").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
+    }
+
+    /// Exact file path query matches only that file.
+    #[test]
+    fn query_by_path_exact_file() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]))
+            .unwrap();
+        store
+            .insert_atom(&test_atom("bbb2222bbb2222", &["src/auth/login.rs"]))
+            .unwrap();
+
+        let results = store.query_by_path("src/auth/mod.rs").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
+    }
+
+    /// Atom with empty files_changed inserts without error but isn't
+    /// reachable via path queries.
+    #[test]
+    fn insert_atom_with_empty_files() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let atom = test_atom("aaa1111aaa1111", &[]);
+        store.insert_atom(&atom).unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+
+        // Not reachable via any path query (no atom_files rows).
+        let results = store.query_by_path("").unwrap();
+        assert!(results.is_empty());
+    }
+
+    // ── Test: file-based open_or_create ──────────────────────────────
+
+    #[test]
+    fn open_or_create_creates_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let lory_dir = dir.path().join("deep").join("nested").join(".lory");
+
+        let store = IndexStore::open_or_create(&lory_dir);
+        assert!(store.is_ok());
+        assert!(lory_dir.join("index.db").exists());
+    }
+}

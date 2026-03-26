@@ -1,0 +1,123 @@
+# Lory
+
+**Lory** is a Rust CLI tool that turns git commit messages into structured decision records for AI coding agents. It reads, indexes, and serves the reasoning behind code changes — the constraints, rejected alternatives, and forward-looking directives that are normally lost after a commit — so that AI agents (and humans) can make better-informed modifications to the codebase.
+
+## Quick Start
+
+```bash
+# Build from source (requires Rust 1.85+, 2024 edition)
+cargo build --workspace
+
+# Initialize lory in your repository
+cd your-project
+lory init
+```
+
+That's it. AI coding agents like Claude Code, Cursor, and Codex will automatically read the `AGENTS.md` section and start using lory — no MCP server, no configuration, no background process needed.
+
+## How It Works
+
+`lory init` does two things:
+
+1. Creates a `.lory/` directory with a SQLite index and `manifest.json`
+2. Appends a lory section to your `AGENTS.md` (creating it if needed)
+
+The `AGENTS.md` section teaches agents the commit format, which lory commands to run before modifying code, and how to create lory-enriched commits. Since every major AI coding agent reads `AGENTS.md` (Claude Code, Cursor, Codex, Windsurf), this works out of the box.
+
+## Agent Integration
+
+### AGENTS.md (default)
+
+`lory init` appends instructions to `AGENTS.md` wrapped in `<!-- lory:begin -->` / `<!-- lory:end -->` markers. Agents read the file, learn the commit format, and call lory CLI commands. This is idempotent — running `lory init` again updates the section in place.
+
+Works with any agent that supports AGENTS.md. No configuration needed.
+
+### Advanced: MCP Server
+
+For agents that support the [Model Context Protocol](https://modelcontextprotocol.io), `lory-mcp` provides tool-based access with token-budget-aware queries and structured JSON output. This is useful for deeper integration but is not required — AGENTS.md covers the common case.
+
+Add to your Claude Code MCP configuration:
+
+```json
+{
+  "mcpServers": {
+    "lory": {
+      "command": "lory",
+      "args": ["mcp", "--transport", "stdio"]
+    }
+  }
+}
+```
+
+This exposes tools like `lory_context`, `lory_constraints`, `lory_rejected`, `lory_directives`, `lory_stale`, `lory_coverage`, `lory_commit`, and `lory_validate`.
+
+See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the full agent developer guide.
+
+## Architecture
+
+Lory is organized as a Cargo workspace with three crates:
+
+| Crate | Type | Purpose |
+|-------|------|---------|
+| **`lory-core`** | Library | All business logic: git parsing, SQLite indexing, query engine, relevance scoring, backfill engine, stale detection |
+| **`lory-cli`** | Binary (`lory`) | CLI interface using clap v4. Thin adapter over `lory-core` |
+| **`lory-mcp`** | Binary (`lory-mcp`) | MCP server for advanced agent integration. Thin adapter over `lory-core` |
+
+Both binaries are thin adapters — all business logic lives in `lory-core`.
+
+## Commands
+
+| Command | Description |
+|---------|-------------|
+| `lory init` | Initialize lory in a repository (creates `.lory/`, appends to `AGENTS.md`) |
+| `lory context <path>` | Query full decision context for a code region |
+| `lory constraints <path>` | List active constraints |
+| `lory rejected <path>` | Show previously rejected alternatives |
+| `lory directives <path>` | Show forward-looking warnings |
+| `lory coverage [path]` | Report knowledge coverage statistics |
+| `lory stale [--older-than <days>]` | Detect outdated assumptions |
+| `lory commit --from-json <json>` | Create a lory-enriched commit |
+| `lory validate [--count <n>]` | Check recent commits against the protocol |
+| `lory backfill [--dry-run]` | Backfill existing commits via LLM |
+| `lory doctor` | Diagnose installation health |
+| `lory completions <shell>` | Generate shell completions (bash/zsh/fish) |
+
+### Global Flags
+
+- `--quiet` — suppress non-essential output
+- `--color <auto|always|never>` — control color output
+- `--verbose` — enable verbose logging
+- `--no-index` — skip persistent index, query git directly
+
+## Build & Run
+
+Requires Rust 1.85+ (2024 edition).
+
+```bash
+# Build all crates
+cargo build --workspace
+
+# Run the CLI
+cargo run -p lory-cli -- --help
+
+# Run tests
+cargo test --workspace
+
+# Check formatting and lints
+cargo fmt --check
+cargo clippy -- -D warnings
+
+# Release build (with LTO and stripping)
+cargo build --release --workspace
+```
+
+## Documentation
+
+- [Technical Specification](docs/lory-spec.md) — full project spec
+- [Agent Developer Guide](docs/AGENT_GUIDE.md) — integration guide for AI agents
+- [Trailer Protocol Reference](docs/PROTOCOL.md) — git trailer format reference
+- [Changelog](CHANGELOG.md) — version history
+
+## License
+
+[MIT](LICENSE)

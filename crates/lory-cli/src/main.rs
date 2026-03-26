@@ -1,0 +1,107 @@
+//! lory CLI — the command-line interface for querying and authoring decision records.
+//!
+//! This binary is a thin adapter over `lory-core`. All business logic lives in
+//! the library crate; this crate handles argument parsing and output formatting.
+//! See spec Section 8 (CLI Interface) for the full command reference.
+
+use clap::{Parser, Subcommand};
+
+mod commands;
+
+/// Lory — structured decision records from git commits
+#[derive(Debug, Parser)]
+#[command(name = "lory")]
+#[command(version, about, long_about = None)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Commands,
+
+    /// Enable verbose logging
+    #[arg(long, global = true)]
+    pub verbose: bool,
+
+    /// Skip index, query git directly (slower)
+    #[arg(long, global = true)]
+    pub no_index: bool,
+
+    /// Suppress non-essential output (status messages, hints)
+    #[arg(long, global = true)]
+    pub quiet: bool,
+
+    /// Control color output
+    #[arg(long, value_enum, global = true, default_value_t = ColorChoice::Auto)]
+    pub color: ColorChoice,
+}
+
+/// Color output mode.
+#[derive(Debug, Clone, Copy, Default, clap::ValueEnum)]
+pub enum ColorChoice {
+    /// Enable color when connected to a terminal
+    #[default]
+    Auto,
+    /// Always enable color
+    Always,
+    /// Never enable color
+    Never,
+}
+
+/// Top-level CLI commands. See spec Section 8 for full descriptions.
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Query decision context for given file paths
+    Context(commands::context::Args),
+    /// List active constraints affecting given paths
+    Constraints(commands::constraints::Args),
+    /// Show rejected alternatives for given paths
+    Rejected(commands::rejected::Args),
+    /// Show forward-looking directives for given paths
+    Directives(commands::directives::Args),
+    /// Report lory coverage statistics for the repository
+    Coverage(commands::coverage::Args),
+    /// Detect stale assumptions and outdated constraints
+    Stale(commands::stale::Args),
+    /// Review changes against decision context and report violations
+    Review(commands::review::Args),
+    /// Author a Lory-enriched commit
+    Commit(commands::commit::Args),
+    /// Validate a commit message against the Lory trailer protocol
+    Validate(commands::validate::Args),
+    /// Backfill existing commits with decision context via LLM
+    Backfill(commands::backfill::Args),
+    /// Initialize lory in the current repository (creates .lory/, appends to AGENTS.md)
+    Init(commands::init::Args),
+    /// Check the health of the Lory installation
+    Doctor(commands::doctor::Args),
+    /// Generate shell completions for bash, zsh, or fish
+    Completions(commands::completions::Args),
+}
+
+fn main() {
+    let cli = Cli::parse();
+
+    if let Err(e) = run(&cli) {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: &Cli) -> Result<(), lory_core::LoryError> {
+    match cli.command {
+        Commands::Context(ref args) => commands::context::run(args, cli.no_index),
+        Commands::Constraints(ref args) => commands::constraints::run(args, cli.no_index),
+        Commands::Rejected(ref args) => commands::rejected::run(args, cli.no_index),
+        Commands::Directives(ref args) => commands::directives::run(args, cli.no_index),
+        Commands::Coverage(ref args) => commands::coverage::run(args, cli.no_index),
+        Commands::Stale(ref args) => commands::stale::run(args, cli.no_index),
+        Commands::Review(ref args) => commands::review::run(args, cli.no_index),
+        Commands::Commit(ref args) => commands::commit::run(args),
+        Commands::Validate(ref args) => commands::validate::run(args),
+        Commands::Backfill(ref args) => commands::backfill::run(args),
+        Commands::Init(ref args) => commands::init::run(args, cli.quiet),
+        Commands::Doctor(ref args) => commands::doctor::run(args),
+        Commands::Completions(ref args) => {
+            commands::completions::run(args);
+            Ok(())
+        }
+    }
+}

@@ -1,0 +1,317 @@
+//! Integration tests for the lory CLI binary.
+//!
+//! Uses `assert_cmd` to invoke the `lory` binary and verify output.
+//! See spec Section 8 (CLI Interface) for expected behavior.
+
+use assert_cmd::Command;
+use predicates::prelude::*;
+
+// ---------------------------------------------------------------------------
+// Help & version
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cli_help_exits_zero() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("structured decision records"));
+}
+
+#[test]
+fn cli_version_exits_zero() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .arg("--version")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn cli_help_lists_all_subcommands() {
+    let output = Command::cargo_bin("lory")
+        .unwrap()
+        .arg("--help")
+        .assert()
+        .success();
+
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    for cmd in &[
+        "context",
+        "constraints",
+        "rejected",
+        "directives",
+        "coverage",
+        "stale",
+        "commit",
+        "validate",
+        "backfill",
+        "init",
+        "completions",
+    ] {
+        assert!(
+            stdout.contains(cmd),
+            "Expected --help to list '{cmd}' subcommand"
+        );
+    }
+}
+
+#[test]
+fn cli_unknown_subcommand_fails() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .arg("nonexistent")
+        .assert()
+        .failure();
+}
+
+// ---------------------------------------------------------------------------
+// `lory context` — spec Section 8.2
+// ---------------------------------------------------------------------------
+
+#[test]
+fn context_with_path_exits_successfully() {
+    // We run inside the repo root so git discovery works.
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", "src/"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn context_nonexistent_path_returns_empty_not_error() {
+    // Querying a path that doesn't exist should NOT be a hard error —
+    // it simply has no lory atoms to return.
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", "nonexistent/path"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No lory context found"));
+}
+
+#[test]
+fn context_format_json_returns_valid_json() {
+    let output = Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", ".", "--format", "json"])
+        .assert()
+        .success();
+
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    // Should be valid JSON — either an array of atoms or an empty array
+    let parsed: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("Expected valid JSON, got error: {e}\nOutput: {stdout}"));
+    assert!(parsed.is_array(), "JSON output should be an array");
+}
+
+#[test]
+fn context_format_compact_returns_compact_output() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", ".", "--format", "compact"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn context_accepts_max_tokens_flag() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", ".", "--max-tokens", "2000"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn context_accepts_since_flag() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", ".", "--since", "2024-01-01"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn context_requires_at_least_one_path() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .arg("context")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("PATHS"));
+}
+
+// ---------------------------------------------------------------------------
+// Global flags
+// ---------------------------------------------------------------------------
+
+#[test]
+fn global_verbose_flag_accepted() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["--verbose", "context", "."])
+        .assert()
+        .success();
+}
+
+#[test]
+fn global_no_index_flag_accepted() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["--no-index", "context", "."])
+        .assert()
+        .success();
+}
+
+// ---------------------------------------------------------------------------
+// Outside a git repo — helpful error
+// ---------------------------------------------------------------------------
+
+#[test]
+fn outside_git_repo_shows_helpful_error() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", "."])
+        .current_dir(tmp.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("error"));
+}
+
+// ---------------------------------------------------------------------------
+// JSON format for nonexistent path returns empty array
+// ---------------------------------------------------------------------------
+
+#[test]
+fn context_nonexistent_path_json_returns_empty_array() {
+    let output = Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", "nonexistent/path", "--format", "json"])
+        .assert()
+        .success();
+
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert_eq!(stdout.trim(), "[]");
+}
+
+// ---------------------------------------------------------------------------
+// Human format shows commit hashes for real repo
+// ---------------------------------------------------------------------------
+
+#[test]
+fn context_human_format_shows_structure() {
+    // Running against the real repo root — should find at least some atoms
+    let output = Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", ".", "--format", "human"])
+        .assert()
+        .success();
+
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    // Human format uses ═══ separators
+    if !stdout.contains("No lory context") {
+        assert!(
+            stdout.contains("═══"),
+            "Human format should contain ═══ separators, got:\n{stdout}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Invalid --since date shows error
+// ---------------------------------------------------------------------------
+
+#[test]
+fn context_invalid_since_date_shows_error() {
+    Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", ".", "--since", "not-a-date"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("invalid --since date"));
+}
+
+// ---------------------------------------------------------------------------
+// Path with ".." segments resolves correctly
+// ---------------------------------------------------------------------------
+
+#[test]
+fn context_path_with_dotdot_resolves() {
+    // From a subdirectory, "../" should correctly resolve to the parent.
+    // Run from crates/lory-cli/src/, query "../src/main.rs" which is
+    // crates/lory-cli/src/main.rs.
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let subdir = repo_root.join("crates/lory-cli/src");
+
+    let output = Command::cargo_bin("lory")
+        .unwrap()
+        .current_dir(&subdir)
+        .args(["context", "../src/main.rs", "--format", "compact"])
+        .assert()
+        .success();
+
+    // The test verifies that ".." path resolution succeeds (exit 0).
+    // If atoms exist, compact format contains "[date hash]" prefixes;
+    // if not, "No lory context" is also a valid result.
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    if !stdout.contains("No lory context") {
+        assert!(
+            stdout.contains('['),
+            "Compact format should contain [date hash] prefix, got:\n{stdout}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Output does not contain raw ANSI escape sequences
+// ---------------------------------------------------------------------------
+
+#[test]
+fn context_output_does_not_contain_esc_byte() {
+    // Verify that no ESC (0x1B) bytes appear in human/compact output.
+    // Even if commit messages contain them, they should be stripped.
+    let output = Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", ".", "--format", "human"])
+        .assert()
+        .success();
+
+    let stdout = output.get_output().stdout.clone();
+    assert!(
+        !stdout.contains(&0x1Bu8),
+        "Output must not contain ESC (0x1B) bytes"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Compact format structure
+// ---------------------------------------------------------------------------
+
+#[test]
+fn context_compact_format_shows_structure() {
+    let output = Command::cargo_bin("lory")
+        .unwrap()
+        .args(["context", ".", "--format", "compact"])
+        .assert()
+        .success();
+
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    // Compact format uses [date hash] prefix
+    if !stdout.contains("No lory context") {
+        assert!(
+            stdout.contains('[') && stdout.contains(']'),
+            "Compact format should contain [date hash] prefix, got:\n{stdout}"
+        );
+    }
+}

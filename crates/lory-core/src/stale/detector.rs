@@ -1,0 +1,810 @@
+//! Stale detection heuristics.
+//!
+//! Implements the staleness scoring algorithm from spec Section 10.1.
+//! Three heuristics are evaluated independently; the final staleness score
+//! for an atom is the **maximum** of all individual scores.
+//!
+//! # Algorithm overview
+//!
+//! ```text
+//! for each atom in atoms:
+//!     scores = []
+//!     scores.push(time_based_score(atom, config.staleness_threshold_days))
+//!     if let Some(commit) = contradiction_score(atom, newer_atoms):
+//!         scores.push((1.0, Contradicted { by_commit: commit }))
+//!     scores.push(code_drift_score(repo, atom, config.drift_threshold))
+//!     final_score = max(scores)
+//!     if final_score > 0.0:
+//!         emit StaleFinding { atom, score: final_score, reason, explanation }
+//! ```
+//!
+//! Results are sorted by staleness score descending.
+
+use chrono::Utc;
+
+use crate::atom::LoryAtom;
+use crate::config::StaleConfig;
+use crate::stale::{StaleFinding, StaleReason};
+
+/// Stop words excluded from keyword extraction in contradiction detection.
+const STOP_WORDS: &[&str] = &[
+    "the", "that", "with", "from", "this", "will", "have", "been", "were", "they", "their",
+    "there", "what", "when", "where", "which", "about", "into", "more", "some", "than", "them",
+    "then", "these", "would", "could", "should", "does", "each", "other", "also", "just", "only",
+    "very", "after", "before",
+];
+
+/// Run all stale detection heuristics against a set of atoms.
+///
+/// Returns findings sorted by staleness score descending. Only atoms with a
+/// non-zero staleness score are included.
+#[must_use]
+pub fn detect_stale(
+    repo: &git2::Repository,
+    atoms: &[LoryAtom],
+    config: &StaleConfig,
+) -> Vec<StaleFinding> {
+    let mut findings = Vec::new();
+
+    for (i, atom) in atoms.iter().enumerate() {
+        // Collect (score, reason, explanation) from each heuristic.
+        let mut best_score: f64 = 0.0;
+        let mut best_reason = None;
+        let mut best_explanation = String::new();
+
+        // 1. Time-based
+        let time_score = time_based_score(atom, config.staleness_threshold_days);
+        if time_score > best_score {
+            let days_old = days_since(atom);
+            best_score = time_score;
+            best_reason = Some(StaleReason::TimeBased { days_old });
+            best_explanation = format!(
+                "Constraint is {days_old} days old (threshold: {} days)",
+                config.staleness_threshold_days,
+            );
+        }
+
+        // 2. Contradiction — check against newer atoms
+        let all_newer: Vec<&LoryAtom> = atoms
+            .iter()
+            .enumerate()
+            .filter(|&(j, _)| j != i)
+            .map(|(_, a)| a)
+            .filter(|other| other.timestamp > atom.timestamp)
+            .collect();
+        if let Some((by_commit, detail)) = contradiction_score(atom, &all_newer) {
+            // Contradiction always scores 1.0
+            best_score = 1.0;
+            best_reason = Some(StaleReason::Contradicted {
+                by_commit: by_commit.clone(),
+            });
+            best_explanation = detail;
+        }
+
+        // 3. Code drift — compute ratio once, derive score from it
+        let raw_ratio = code_drift_ratio(repo, atom);
+        let drift = if config.drift_threshold > 0.0 {
+            (raw_ratio / config.drift_threshold).min(1.0)
+        } else {
+            0.0
+        };
+        if drift > best_score {
+            best_score = drift;
+            best_reason = Some(StaleReason::CodeDrift {
+                drift_ratio: raw_ratio,
+            });
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let pct = (raw_ratio * 100.0).round() as u32;
+            let files: Vec<_> = atom
+                .files_changed
+                .iter()
+                .map(|f| f.to_string_lossy().to_string())
+                .collect();
+            best_explanation = format!(
+                "{pct}% of {} has changed since this constraint was written",
+                files.join(", "),
+            );
+        }
+
+        if best_score > 0.0 {
+            if let Some(reason) = best_reason {
+                findings.push(StaleFinding {
+                    atom: atom.clone(),
+                    score: best_score,
+                    reason,
+                    explanation: best_explanation,
+                });
+            }
+        }
+    }
+
+    // Sort by score descending
+    findings.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    findings
+}
+
+/// Compute the number of whole days since the atom's commit timestamp.
+/// Returns 0 for future timestamps.
+fn days_since(atom: &LoryAtom) -> u64 {
+    let now = Utc::now();
+    let duration = now.signed_duration_since(atom.timestamp);
+    let days = duration.num_days();
+    if days < 0 { 0 } else { days as u64 }
+}
+
+/// Time-based staleness: `score = min(1.0, days_since_commit / threshold)`.
+///
+/// See spec Section 10.1 — Time-Based Staleness.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn time_based_score(atom: &LoryAtom, threshold_days: u64) -> f64 {
+    if threshold_days == 0 {
+        return 1.0;
+    }
+    let days = days_since(atom);
+    let score = days as f64 / threshold_days as f64;
+    score.min(1.0)
+}
+
+/// Contradiction detection: check if a rejected alternative was later implemented.
+///
+/// Returns `Some((commit_hash, explanation))` if a contradiction is found,
+/// or `None` otherwise. Score is always 1.0 when detected.
+///
+/// See spec Section 10.1 — Contradiction Detection.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option<(String, String)> {
+    for rejection in &atom.rejected {
+        let keywords = extract_keywords(&rejection.alternative);
+        if keywords.is_empty() {
+            continue;
+        }
+
+        for newer in newer_atoms {
+            // Build the text to search in
+            let mut text = newer.intent.to_lowercase();
+            if let Some(ref body) = newer.body {
+                text.push(' ');
+                text.push_str(&body.to_lowercase());
+            }
+
+            let matched = keywords
+                .iter()
+                .filter(|kw| text.contains(kw.as_str()))
+                .count();
+            let ratio = matched as f64 / keywords.len() as f64;
+
+            if ratio >= 0.5 {
+                let short_hash = &newer.commit_hash[..7.min(newer.commit_hash.len())];
+                let detail = format!(
+                    "Rejected alternative {:?} was contradicted by {} {:?}",
+                    rejection.alternative, short_hash, newer.intent,
+                );
+                return Some((newer.commit_hash.clone(), detail));
+            }
+        }
+    }
+    None
+}
+
+/// Extract significant keywords from a string for contradiction matching.
+///
+/// Filters out words < 4 chars and stop words.
+pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(str::to_lowercase)
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+        .filter(|w| w.len() >= 4)
+        .filter(|w| !STOP_WORDS.contains(&w.as_str()))
+        .collect()
+}
+
+/// Code drift: measure how much the affected files have changed since the atom.
+///
+/// Returns `min(1.0, drift_ratio / threshold)`.
+///
+/// See spec Section 10.1 — Code Drift.
+#[must_use]
+pub fn code_drift_score(repo: &git2::Repository, atom: &LoryAtom, threshold: f64) -> f64 {
+    if atom.files_changed.is_empty() || threshold <= 0.0 {
+        return 0.0;
+    }
+    let ratio = code_drift_ratio(repo, atom);
+    (ratio / threshold).min(1.0)
+}
+
+/// Compute the raw drift ratio for an atom (`changed_lines` / `total_lines`).
+///
+/// Returns 0.0 if there's nothing to compare (no files, or git errors).
+#[allow(clippy::cast_precision_loss)]
+fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom) -> f64 {
+    if atom.files_changed.is_empty() {
+        return 0.0;
+    }
+
+    // Try to find the atom's commit tree
+    let Ok(atom_oid) = git2::Oid::from_str(&atom.commit_hash) else {
+        return 0.0;
+    };
+    let Ok(atom_commit) = repo.find_commit(atom_oid) else {
+        return 0.0;
+    };
+    let Ok(old_tree) = atom_commit.tree() else {
+        return 0.0;
+    };
+
+    // Get HEAD tree
+    let Ok(head_ref) = repo.head() else {
+        return 0.0;
+    };
+    let Ok(head_commit) = head_ref.peel_to_commit() else {
+        return 0.0;
+    };
+    let Ok(new_tree) = head_commit.tree() else {
+        return 0.0;
+    };
+
+    // Compute diff between atom's commit and HEAD, limited to the atom's files
+    let mut opts = git2::DiffOptions::new();
+    for path in &atom.files_changed {
+        opts.pathspec(path);
+    }
+
+    let Ok(diff) = repo.diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut opts)) else {
+        return 0.0;
+    };
+
+    let Ok(stats) = diff.stats() else {
+        return 0.0;
+    };
+
+    let changed_lines = stats.insertions() + stats.deletions();
+
+    // Count total lines in the files at HEAD
+    let mut total_lines: usize = 0;
+    for path in &atom.files_changed {
+        let path_str = path.to_string_lossy();
+        match new_tree.get_path(std::path::Path::new(path_str.as_ref())) {
+            Ok(entry) => {
+                if let Ok(blob) = repo.find_blob(entry.id()) {
+                    if !blob.is_binary() {
+                        #[allow(clippy::naive_bytecount)]
+                        let newlines = blob.content().iter().filter(|&&b| b == b'\n').count();
+                        total_lines += newlines;
+                        // Count last line if not newline-terminated
+                        if !blob.content().is_empty() && blob.content().last() != Some(&b'\n') {
+                            total_lines += 1;
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                // File was deleted — treat as full drift for this file.
+                // Use changed_lines as a proxy (all lines were "removed").
+                total_lines += changed_lines;
+            }
+        }
+    }
+
+    if total_lines == 0 {
+        return 0.0;
+    }
+
+    changed_lines as f64 / total_lines as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atom::{AtomSource, Author, Rejection};
+    use chrono::Duration;
+    use std::path::PathBuf;
+
+    fn make_atom(days_ago: i64, commit_hash: &str) -> LoryAtom {
+        LoryAtom {
+            commit_hash: commit_hash.to_string(),
+            timestamp: Utc::now() - Duration::days(days_ago),
+            author: Author {
+                name: "Test".to_string(),
+                email: "test@example.com".to_string(),
+            },
+            files_changed: vec![PathBuf::from("src/main.rs")],
+            intent: "Test commit".to_string(),
+            body: None,
+            constraints: vec!["Some constraint".to_string()],
+            rejected: vec![],
+            confidence: None,
+            scope_risk: None,
+            reversibility: None,
+            directives: vec![],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: AtomSource::Trailer,
+        }
+    }
+
+    // ── Time-based staleness ──────────────────────────────────────────
+
+    #[test]
+    fn time_based_old_constraint_flagged() {
+        let atom = make_atom(200, "aaa1111aaa1111");
+        let score = time_based_score(&atom, 180);
+        assert!((score - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn time_based_recent_constraint_not_flagged() {
+        let atom = make_atom(30, "bbb2222bbb2222");
+        let score = time_based_score(&atom, 180);
+        assert!(score > 0.1 && score < 0.25, "score was {score}");
+    }
+
+    #[test]
+    fn time_based_exactly_at_threshold() {
+        let atom = make_atom(180, "ccc3333ccc3333");
+        let score = time_based_score(&atom, 180);
+        assert!((score - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn time_based_future_atom_returns_zero() {
+        let atom = make_atom(-10, "ddd4444ddd4444");
+        let score = time_based_score(&atom, 180);
+        assert!((score - 0.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn time_based_zero_threshold_everything_stale() {
+        let atom = make_atom(1, "eee5555eee5555");
+        let score = time_based_score(&atom, 0);
+        assert!((score - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn time_based_huge_threshold_near_zero() {
+        let atom = make_atom(365, "fff6666fff6666");
+        let score = time_based_score(&atom, u64::MAX);
+        assert!(score < 0.001, "score was {score}");
+    }
+
+    // ── Contradiction detection ───────────────────────────────────────
+
+    #[test]
+    fn contradiction_rejected_alt_later_implemented() {
+        let mut atom = make_atom(200, "aaa1111aaa1111");
+        atom.rejected = vec![Rejection {
+            alternative: "Background refresh on timer".to_string(),
+            reason: "race condition".to_string(),
+        }];
+
+        let mut newer = make_atom(50, "bbb2222bbb2222");
+        newer.intent = "Implement background token refresh".to_string();
+
+        let newer_refs = vec![&newer];
+        let result = contradiction_score(&atom, &newer_refs);
+        assert!(result.is_some(), "should detect contradiction");
+        let (commit, _detail) = result.unwrap();
+        assert_eq!(commit, "bbb2222bbb2222");
+    }
+
+    #[test]
+    fn contradiction_no_match_returns_none() {
+        let mut atom = make_atom(200, "aaa1111aaa1111");
+        atom.rejected = vec![Rejection {
+            alternative: "extend token TTL to 24h".to_string(),
+            reason: "security violation".to_string(),
+        }];
+
+        let mut newer = make_atom(50, "bbb2222bbb2222");
+        newer.intent = "Fix database connection pooling".to_string();
+
+        let newer_refs = vec![&newer];
+        let result = contradiction_score(&atom, &newer_refs);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn contradiction_ignores_older_atoms() {
+        let mut atom = make_atom(100, "aaa1111aaa1111");
+        atom.rejected = vec![Rejection {
+            alternative: "Background refresh on timer".to_string(),
+            reason: "race condition".to_string(),
+        }];
+
+        // This atom is older, so it should not be in newer_atoms
+        let mut older = make_atom(200, "bbb2222bbb2222");
+        older.intent = "Implement background token refresh".to_string();
+
+        // newer_atoms is empty (older shouldn't be included)
+        let newer_refs: Vec<&LoryAtom> = vec![];
+        let result = contradiction_score(&atom, &newer_refs);
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn contradiction_stop_words_filtered() {
+        // "Use the simple approach with caching"
+        // stop words: "the", "with" -> filtered
+        // short words: "Use" (3 chars) -> filtered
+        // significant: "simple", "approach", "caching"
+        let keywords = extract_keywords("Use the simple approach with caching");
+        assert_eq!(keywords.len(), 3);
+        assert!(keywords.contains(&"simple".to_string()));
+        assert!(keywords.contains(&"approach".to_string()));
+        assert!(keywords.contains(&"caching".to_string()));
+    }
+
+    #[test]
+    fn contradiction_common_short_words_not_over_matching() {
+        // Rejected alternative with common short words should still
+        // produce meaningful keywords, not match everything.
+        let mut atom = make_atom(200, "aaa1111aaa1111");
+        atom.rejected = vec![Rejection {
+            alternative: "Use the add method".to_string(),
+            reason: "too slow".to_string(),
+        }];
+
+        // "method" is the only keyword (>= 4 chars, not a stop word).
+        // "Use"=3, "the"=stop, "add"=3 → only "method" remains.
+        let mut newer = make_atom(50, "bbb2222bbb2222");
+        newer.intent = "Refactor method dispatch".to_string();
+
+        let newer_refs = vec![&newer];
+        let result = contradiction_score(&atom, &newer_refs);
+        // 1/1 keywords match → flagged. This is correct: "method" is significant.
+        assert!(result.is_some());
+    }
+
+    #[test]
+    fn contradiction_four_char_words_included() {
+        // "auth" is 4 chars and should now be included (>= 4, not > 4)
+        let keywords = extract_keywords("auth token refresh");
+        assert!(keywords.contains(&"auth".to_string()));
+    }
+
+    #[test]
+    fn contradiction_cross_directory_still_flags() {
+        // Rejected alternative later implemented in a different directory
+        // should still flag — contradiction is keyword-based, not path-based.
+        let mut atom = make_atom(200, "aaa1111aaa1111");
+        atom.files_changed = vec![PathBuf::from("src/auth/mod.rs")];
+        atom.rejected = vec![Rejection {
+            alternative: "Background refresh on timer".to_string(),
+            reason: "race condition".to_string(),
+        }];
+
+        let mut newer = make_atom(50, "bbb2222bbb2222");
+        newer.files_changed = vec![PathBuf::from("src/scheduler/refresh.rs")];
+        newer.intent = "Implement background token refresh with timer".to_string();
+
+        let newer_refs = vec![&newer];
+        let result = contradiction_score(&atom, &newer_refs);
+        assert!(
+            result.is_some(),
+            "cross-directory contradiction should flag"
+        );
+    }
+
+    #[test]
+    fn contradiction_multiple_newer_matches_returns_first() {
+        let mut atom = make_atom(200, "aaa1111aaa1111");
+        atom.rejected = vec![Rejection {
+            alternative: "Background refresh on timer".to_string(),
+            reason: "race condition".to_string(),
+        }];
+
+        let mut newer1 = make_atom(100, "bbb2222bbb2222");
+        newer1.intent = "Implement background token refresh".to_string();
+
+        let mut newer2 = make_atom(50, "ccc3333ccc3333");
+        newer2.intent = "Refactor background refresh timer logic".to_string();
+
+        let newer_refs = vec![&newer1, &newer2];
+        let result = contradiction_score(&atom, &newer_refs);
+        assert!(result.is_some());
+        let (commit, _) = result.unwrap();
+        assert_eq!(commit, "bbb2222bbb2222", "should return first match");
+    }
+
+    // ── Code drift (unit-testable parts) ──────────────────────────────
+
+    #[test]
+    fn code_drift_empty_files_changed_returns_zero() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(td.path()).unwrap();
+
+        let mut atom = make_atom(100, "aaa1111aaa1111");
+        atom.files_changed = vec![];
+
+        let score = code_drift_score(&repo, &atom, 0.7);
+        assert!((score - 0.0).abs() < f64::EPSILON);
+    }
+
+    // ── Code drift (integration with real repo) ───────────────────────
+
+    #[test]
+    fn code_drift_significant_changes_flagged() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(td.path()).unwrap();
+
+        let file_path = td.path().join("test.rs");
+        std::fs::write(&file_path, "line1\nline2\nline3\nline4\nline5\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("test.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = git2::Signature::now("Test", "t@t.com").unwrap();
+        let initial_oid = repo
+            .commit(Some("HEAD"), &sig, &sig, "Initial commit", &tree, &[])
+            .unwrap();
+
+        std::fs::write(
+            &file_path,
+            "new1\nnew2\nnew3\nnew4\nnew5\nnew6\nnew7\nnew8\nnew9\nnew10\n",
+        )
+        .unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("test.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let parent = repo.find_commit(initial_oid).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "Big change", &tree, &[&parent])
+            .unwrap();
+
+        let mut atom = make_atom(100, &initial_oid.to_string());
+        atom.files_changed = vec![PathBuf::from("test.rs")];
+
+        let score = code_drift_score(&repo, &atom, 0.7);
+        assert!(score > 0.5, "score was {score}, expected > 0.5");
+    }
+
+    #[test]
+    fn code_drift_minor_changes_low_score() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(td.path()).unwrap();
+
+        let content: String = (1..=20).map(|i| format!("line{i}\n")).collect();
+        let file_path = td.path().join("big.rs");
+        std::fs::write(&file_path, &content).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("big.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = git2::Signature::now("Test", "t@t.com").unwrap();
+        let initial_oid = repo
+            .commit(Some("HEAD"), &sig, &sig, "Initial", &tree, &[])
+            .unwrap();
+
+        let new_content: String = (1..=20)
+            .map(|i| {
+                if i == 1 {
+                    "changed\n".to_string()
+                } else {
+                    format!("line{i}\n")
+                }
+            })
+            .collect();
+        std::fs::write(&file_path, &new_content).unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("big.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let parent = repo.find_commit(initial_oid).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "Small fix", &tree, &[&parent])
+            .unwrap();
+
+        let mut atom = make_atom(100, &initial_oid.to_string());
+        atom.files_changed = vec![PathBuf::from("big.rs")];
+
+        let score = code_drift_score(&repo, &atom, 0.7);
+        assert!(score < 0.3, "score was {score}, expected < 0.3");
+    }
+
+    #[test]
+    fn code_drift_deleted_file_treated_as_full_drift() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(td.path()).unwrap();
+
+        let file_path = td.path().join("gone.rs");
+        std::fs::write(&file_path, "line1\nline2\nline3\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("gone.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = git2::Signature::now("Test", "t@t.com").unwrap();
+        let initial_oid = repo
+            .commit(Some("HEAD"), &sig, &sig, "Add file", &tree, &[])
+            .unwrap();
+
+        std::fs::remove_file(&file_path).unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(std::path::Path::new("gone.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let parent = repo.find_commit(initial_oid).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "Delete file", &tree, &[&parent])
+            .unwrap();
+
+        let mut atom = make_atom(100, &initial_oid.to_string());
+        atom.files_changed = vec![PathBuf::from("gone.rs")];
+
+        let score = code_drift_score(&repo, &atom, 0.7);
+        assert!(
+            score > 0.9,
+            "score was {score}, expected > 0.9 for deleted file"
+        );
+    }
+
+    #[test]
+    fn code_drift_empty_file_no_division_by_zero() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(td.path()).unwrap();
+
+        // Create commit with an empty file
+        let file_path = td.path().join("empty.rs");
+        std::fs::write(&file_path, "").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("empty.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = git2::Signature::now("Test", "t@t.com").unwrap();
+        let initial_oid = repo
+            .commit(Some("HEAD"), &sig, &sig, "Add empty file", &tree, &[])
+            .unwrap();
+
+        let mut atom = make_atom(100, &initial_oid.to_string());
+        atom.files_changed = vec![PathBuf::from("empty.rs")];
+
+        // Should not panic (no division by zero) — total_lines = 0 → returns 0.0
+        let score = code_drift_score(&repo, &atom, 0.7);
+        assert!(score.is_finite(), "score should be finite, not NaN");
+    }
+
+    // ── Combined / integration ────────────────────────────────────────
+
+    #[test]
+    fn combined_multiple_heuristics_takes_max() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(td.path()).unwrap();
+
+        let file_path = td.path().join("test.rs");
+        std::fs::write(&file_path, "a\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("test.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = git2::Signature::now("Test", "t@t.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "Init", &tree, &[])
+            .unwrap();
+
+        // Atom from 90 days ago — time score = 90/180 = 0.5
+        let atom = make_atom(90, "0000000000000000000000000000000000000000");
+        let config = StaleConfig {
+            staleness_threshold_days: 180,
+            drift_threshold: 0.7,
+        };
+
+        let findings = detect_stale(&repo, &[atom], &config);
+        assert_eq!(findings.len(), 1);
+        let score = findings[0].score;
+        assert!(score > 0.4 && score < 0.6, "score was {score}");
+    }
+
+    #[test]
+    fn no_stale_atoms_returns_empty() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(td.path()).unwrap();
+
+        let file_path = td.path().join("test.rs");
+        std::fs::write(&file_path, "a\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("test.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = git2::Signature::now("Test", "t@t.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "Init", &tree, &[])
+            .unwrap();
+
+        let mut atom = make_atom(0, "0000000000000000000000000000000000000000");
+        atom.files_changed = vec![];
+        atom.constraints = vec![];
+
+        let config = StaleConfig {
+            staleness_threshold_days: 180,
+            drift_threshold: 0.7,
+        };
+
+        let findings = detect_stale(&repo, &[atom], &config);
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn results_sorted_by_score_descending() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(td.path()).unwrap();
+
+        let file_path = td.path().join("test.rs");
+        std::fs::write(&file_path, "a\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(std::path::Path::new("test.rs")).unwrap();
+        index.write().unwrap();
+        let tree_id = index.write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = git2::Signature::now("Test", "t@t.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "Init", &tree, &[])
+            .unwrap();
+
+        let config = StaleConfig {
+            staleness_threshold_days: 180,
+            drift_threshold: 0.7,
+        };
+
+        let atom_old = make_atom(200, "1111111111111111111111111111111111111111");
+        let atom_mid = make_atom(90, "2222222222222222222222222222222222222222");
+        let atom_new = make_atom(10, "3333333333333333333333333333333333333333");
+
+        let findings = detect_stale(&repo, &[atom_old, atom_mid, atom_new], &config);
+        assert!(findings.len() >= 2);
+        for w in findings.windows(2) {
+            assert!(
+                w[0].score >= w[1].score,
+                "not sorted: {} < {}",
+                w[0].score,
+                w[1].score,
+            );
+        }
+    }
+
+    // ── Keyword extraction ────────────────────────────────────────────
+
+    #[test]
+    fn extract_keywords_filters_short_and_stop_words() {
+        let kws = extract_keywords("Use the simple approach with caching");
+        assert!(!kws.contains(&"use".to_string())); // 3 chars
+        assert!(!kws.contains(&"the".to_string())); // stop word (also < 4)
+        assert!(!kws.contains(&"with".to_string())); // stop word
+        assert!(kws.contains(&"simple".to_string()));
+        assert!(kws.contains(&"approach".to_string()));
+        assert!(kws.contains(&"caching".to_string()));
+    }
+
+    #[test]
+    fn extract_keywords_empty_on_all_short() {
+        let kws = extract_keywords("go do it");
+        assert!(kws.is_empty());
+    }
+
+    #[test]
+    fn extract_keywords_includes_four_char_words() {
+        let kws = extract_keywords("auth user role");
+        assert!(kws.contains(&"auth".to_string()));
+        assert!(kws.contains(&"user".to_string()));
+        assert!(kws.contains(&"role".to_string()));
+    }
+
+    #[test]
+    fn extract_keywords_handles_unicode() {
+        let kws = extract_keywords("Müller Ñoño café résumé");
+        // All are >= 4 chars after trimming
+        assert!(!kws.is_empty());
+        assert!(kws.contains(&"müller".to_string()));
+        assert!(kws.contains(&"café".to_string()));
+        assert!(kws.contains(&"résumé".to_string()));
+    }
+}

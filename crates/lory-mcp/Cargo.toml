@@ -1,0 +1,37 @@
+[package]
+name = "lory-mcp"
+description = "MCP server for lory — serves decision records to AI coding agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lory-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# Core business logic
+lory-core = { path = "../lory-core" }
+# MCP SDK
+rmcp = { version = "1.2", features = ["server", "transport-io"] }
+# Async runtime
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "io-std"] }
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+# Date handling
+chrono = { workspace = true }
+# Structured logging
+tracing = { workspace = true }
+# CLI argument parsing
+clap = { version = "4", features = ["derive"] }
+# Schema generation for tool parameters (must match rmcp's schemars version)
+schemars = "1"
+# Git repository access (for stale detection code drift)
+git2 = "0.20"
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
+tempfile = "3"

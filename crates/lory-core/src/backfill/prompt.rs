@@ -1,0 +1,436 @@
+//! Prompt templates for LLM-powered backfill analysis.
+//!
+//! Contains the structured prompts sent to LLMs for extracting decision
+//! context from commit diffs and messages.
+//! See spec Section 6.3 for the full prompt template.
+//!
+//! # Security
+//!
+//! User-controlled content (commit messages, diffs) is wrapped in XML
+//! delimiters to mitigate prompt injection attacks. LLM output must be
+//! validated against the expected trailer schema before acceptance.
+
+use std::fmt::Write;
+use std::path::PathBuf;
+use std::str::FromStr;
+
+use chrono::{DateTime, Utc};
+
+use crate::atom::{AtomSource, Author, Confidence, LoryAtom, Reversibility, ScopeRisk};
+use crate::trailer::parse_rejection;
+
+/// The system prompt for LLM backfill analysis.
+///
+/// User-controlled content is wrapped in XML tags to reduce prompt injection risk.
+/// See spec Section 6.3 for the complete template.
+pub const BACKFILL_PROMPT_TEMPLATE: &str = r"You are analyzing a historical git commit to extract decision context.
+
+<commit_metadata>
+COMMIT: {commit_hash}
+DATE: {timestamp}
+AUTHOR: {author}
+</commit_metadata>
+
+<commit_message>
+{original_message}
+</commit_message>
+
+<diff>
+{diff}
+</diff>
+
+Extract structured decision context from this commit. For each field, only include
+it if there is genuine evidence in the diff or message. Do not fabricate.
+
+Respond in exactly this format (omit fields with no evidence):
+
+Constraint: <rule that shaped this change>
+Rejected: <alternative considered> | <why it was rejected>
+Confidence: <low|medium|high>
+Scope-risk: <narrow|moderate|wide>
+Reversibility: <clean|migration-needed|irreversible>
+Directive: <warning or instruction for future modifiers>
+Tested: <what was verified>
+Not-tested: <what was not verified>";
+
+/// Format the backfill prompt with concrete commit data.
+///
+/// Uses single-pass replacement to prevent user-controlled content
+/// (commit messages, diffs) from being interpreted as placeholders.
+#[must_use]
+pub fn format_prompt(
+    commit_hash: &str,
+    timestamp: &str,
+    author: &str,
+    original_message: &str,
+    diff: &str,
+) -> String {
+    // Single-pass replacement avoids double-substitution when user content
+    // contains placeholder strings like "{diff}" or "{commit_hash}".
+    let mut result = String::with_capacity(BACKFILL_PROMPT_TEMPLATE.len() + diff.len());
+    let mut remaining = BACKFILL_PROMPT_TEMPLATE;
+
+    while let Some(start) = remaining.find('{') {
+        result.push_str(&remaining[..start]);
+        if let Some(end) = remaining[start..].find('}') {
+            let placeholder = &remaining[start + 1..start + end];
+            let replacement = match placeholder {
+                "commit_hash" => commit_hash,
+                "timestamp" => timestamp,
+                "author" => author,
+                "original_message" => original_message,
+                "diff" => diff,
+                _ => {
+                    // Unknown placeholder — preserve as-is
+                    result.push('{');
+                    result.push_str(placeholder);
+                    result.push('}');
+                    remaining = &remaining[start + end + 1..];
+                    continue;
+                }
+            };
+            result.push_str(replacement);
+            remaining = &remaining[start + end + 1..];
+        } else {
+            // No closing brace — push rest and break
+            result.push_str(&remaining[start..]);
+            remaining = "";
+            break;
+        }
+    }
+    result.push_str(remaining);
+    result
+}
+
+/// Parse the LLM response (trailer-formatted text) into trailer key-value pairs.
+///
+/// Validates that returned trailers match expected keys and value formats.
+/// Invalid lines are skipped to prevent injection of arbitrary data.
+#[must_use]
+pub fn parse_llm_response(response: &str) -> Vec<(String, String)> {
+    let valid_keys = [
+        "Constraint",
+        "Rejected",
+        "Confidence",
+        "Scope-risk",
+        "Reversibility",
+        "Directive",
+        "Tested",
+        "Not-tested",
+    ];
+
+    response
+        .lines()
+        .filter_map(|line| {
+            let colon_pos = line.find(": ")?;
+            let key = &line[..colon_pos];
+            let value = &line[colon_pos + 2..];
+
+            // Only accept known trailer keys to prevent injection
+            if valid_keys.iter().any(|k| k.eq_ignore_ascii_case(key)) && !value.is_empty() {
+                Some((key.to_string(), value.to_string()))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Default maximum number of diff lines before truncation.
+pub const DEFAULT_MAX_DIFF_LINES: usize = 500;
+
+/// Truncate a diff to at most `max_lines` lines.
+///
+/// Appends `[... truncated N lines]` if truncation occurred.
+/// Truncates at line boundaries (never mid-line).
+#[must_use]
+pub fn truncate_diff(diff: &str, max_lines: usize) -> String {
+    let lines: Vec<&str> = diff.lines().collect();
+    if lines.len() <= max_lines {
+        return diff.to_string();
+    }
+
+    let truncated_count = lines.len() - max_lines;
+    let mut result = lines[..max_lines].join("\n");
+    let _ = write!(result, "\n[... truncated {truncated_count} lines]");
+    result
+}
+
+/// Convert parsed trailer key-value pairs into a [`LoryAtom`].
+///
+/// Bridges `parse_llm_response()` output with the `LoryAtom` struct,
+/// setting `source = AtomSource::Backfilled`.
+///
+/// Invalid enum values (e.g., bad `Confidence`) are silently skipped.
+/// Returns an error if no meaningful fields were extracted.
+pub fn trailers_to_atom(
+    commit_hash: &str,
+    timestamp: DateTime<Utc>,
+    author: Author,
+    files_changed: Vec<PathBuf>,
+    message: &str,
+    trailers: &[(String, String)],
+) -> Result<LoryAtom, super::BackfillError> {
+    let mut constraints = Vec::new();
+    let mut rejected = Vec::new();
+    let mut confidence = None;
+    let mut scope_risk = None;
+    let mut reversibility = None;
+    let mut directives = Vec::new();
+    let mut tested = Vec::new();
+    let mut not_tested = Vec::new();
+
+    for (key, value) in trailers {
+        match key.as_str() {
+            "Constraint" => constraints.push(value.clone()),
+            "Rejected" => rejected.push(parse_rejection(value)),
+            "Confidence" => confidence = Confidence::from_str(value).ok(),
+            "Scope-risk" => scope_risk = ScopeRisk::from_str(value).ok(),
+            "Reversibility" => reversibility = Reversibility::from_str(value).ok(),
+            "Directive" => directives.push(value.clone()),
+            "Tested" => tested.push(value.clone()),
+            "Not-tested" => not_tested.push(value.clone()),
+            _ => {} // Unknown keys already filtered by parse_llm_response
+        }
+    }
+
+    // Require at least one meaningful field
+    let has_content = !constraints.is_empty()
+        || !rejected.is_empty()
+        || confidence.is_some()
+        || scope_risk.is_some()
+        || reversibility.is_some()
+        || !directives.is_empty()
+        || !tested.is_empty()
+        || !not_tested.is_empty();
+
+    if !has_content {
+        return Err(super::BackfillError::Parse {
+            context: commit_hash.to_string(),
+            message: "LLM response contained no meaningful trailer fields".to_string(),
+        });
+    }
+
+    let intent = message.lines().next().unwrap_or("").to_string();
+
+    Ok(LoryAtom {
+        commit_hash: commit_hash.to_string(),
+        timestamp,
+        author,
+        files_changed,
+        intent,
+        body: None,
+        constraints,
+        rejected,
+        confidence,
+        scope_risk,
+        reversibility,
+        directives,
+        tested,
+        not_tested,
+        related: vec![],
+        extensions: vec![],
+        source: AtomSource::Backfilled,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_prompt_substitutes_placeholders() {
+        let prompt = format_prompt("abc123", "2024-01-01", "Alice", "Fix bug", "diff here");
+        assert!(prompt.contains("abc123"));
+        assert!(prompt.contains("Alice"));
+        assert!(prompt.contains("<commit_message>"));
+        assert!(prompt.contains("Fix bug"));
+        assert!(prompt.contains("<diff>"));
+        assert!(prompt.contains("diff here"));
+    }
+
+    #[test]
+    fn format_prompt_no_double_substitution_in_message() {
+        // If the commit message contains a placeholder string, it must NOT be
+        // substituted again when later placeholders are processed.
+        let prompt = format_prompt(
+            "abc123",
+            "2024-01-01",
+            "Alice",
+            "Message mentioning {diff} literally",
+            "actual diff content",
+        );
+        // The message should appear verbatim, NOT have {diff} replaced
+        assert!(prompt.contains("Message mentioning {diff} literally"));
+        // The actual diff should also appear in its proper location
+        assert!(prompt.contains("actual diff content"));
+    }
+
+    #[test]
+    fn format_prompt_no_double_substitution_in_diff() {
+        let prompt = format_prompt(
+            "abc123",
+            "2024-01-01",
+            "Alice",
+            "Normal message",
+            "diff with {commit_hash} in it",
+        );
+        assert!(prompt.contains("diff with {commit_hash} in it"));
+        assert!(prompt.contains("abc123"));
+    }
+
+    #[test]
+    fn parse_llm_response_valid() {
+        let response = "Constraint: Must be fast\nConfidence: high\nRejected: Option A | too slow";
+        let pairs = parse_llm_response(response);
+        assert_eq!(pairs.len(), 3);
+        assert_eq!(
+            pairs[0],
+            ("Constraint".to_string(), "Must be fast".to_string())
+        );
+        assert_eq!(pairs[1], ("Confidence".to_string(), "high".to_string()));
+    }
+
+    #[test]
+    fn parse_llm_response_rejects_unknown_keys() {
+        let response = "Constraint: valid\nEvil-key: injected value\nConfidence: low";
+        let pairs = parse_llm_response(response);
+        assert_eq!(pairs.len(), 2);
+        assert!(pairs.iter().all(|(k, _)| k != "Evil-key"));
+    }
+
+    #[test]
+    fn parse_llm_response_handles_empty_values() {
+        let response = "Constraint: \nConfidence: high";
+        let pairs = parse_llm_response(response);
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].0, "Confidence");
+    }
+
+    #[test]
+    fn parse_llm_response_handles_empty_input() {
+        assert!(parse_llm_response("").is_empty());
+    }
+
+    // ── truncate_diff tests ──────────────────────────────────────────
+
+    #[test]
+    fn truncate_diff_no_truncation() {
+        let diff = "line1\nline2\nline3";
+        assert_eq!(truncate_diff(diff, 5), diff);
+    }
+
+    #[test]
+    fn truncate_diff_at_limit() {
+        let diff = "line1\nline2\nline3";
+        assert_eq!(truncate_diff(diff, 3), diff);
+    }
+
+    #[test]
+    fn truncate_diff_over_limit() {
+        let diff = "line1\nline2\nline3\nline4\nline5";
+        let result = truncate_diff(diff, 2);
+        assert!(result.starts_with("line1\nline2\n"));
+        assert!(result.contains("[... truncated 3 lines]"));
+    }
+
+    #[test]
+    fn truncate_diff_empty() {
+        assert_eq!(truncate_diff("", 500), "");
+    }
+
+    // ── trailers_to_atom tests ───────────────────────────────────────
+
+    fn test_author() -> Author {
+        Author {
+            name: "Alice".to_string(),
+            email: "alice@example.com".to_string(),
+        }
+    }
+
+    #[test]
+    fn trailers_to_atom_happy_path() {
+        let trailers = vec![
+            ("Constraint".to_string(), "Must be fast".to_string()),
+            ("Rejected".to_string(), "Option A | too slow".to_string()),
+            ("Confidence".to_string(), "high".to_string()),
+            ("Scope-risk".to_string(), "narrow".to_string()),
+            ("Reversibility".to_string(), "clean".to_string()),
+            ("Directive".to_string(), "Watch performance".to_string()),
+            ("Tested".to_string(), "Unit tests".to_string()),
+            ("Not-tested".to_string(), "Load tests".to_string()),
+        ];
+        let atom = trailers_to_atom(
+            "abc123def456789012345678901234567890abcd",
+            Utc::now(),
+            test_author(),
+            vec!["src/main.rs".into()],
+            "Fix bug\n\nSome body",
+            &trailers,
+        )
+        .unwrap();
+
+        assert_eq!(atom.intent, "Fix bug");
+        assert_eq!(atom.constraints, vec!["Must be fast"]);
+        assert_eq!(atom.rejected[0].alternative, "Option A");
+        assert_eq!(atom.rejected[0].reason, "too slow");
+        assert_eq!(atom.confidence, Some(Confidence::High));
+        assert_eq!(atom.scope_risk, Some(ScopeRisk::Narrow));
+        assert_eq!(atom.reversibility, Some(Reversibility::Clean));
+        assert_eq!(atom.directives, vec!["Watch performance"]);
+        assert_eq!(atom.tested, vec!["Unit tests"]);
+        assert_eq!(atom.not_tested, vec!["Load tests"]);
+        assert_eq!(atom.source, AtomSource::Backfilled);
+    }
+
+    #[test]
+    fn trailers_to_atom_partial_fields() {
+        let trailers = vec![("Confidence".to_string(), "low".to_string())];
+        let atom = trailers_to_atom(
+            "abc1234",
+            Utc::now(),
+            test_author(),
+            vec![],
+            "Some commit",
+            &trailers,
+        )
+        .unwrap();
+        assert_eq!(atom.confidence, Some(Confidence::Low));
+        assert!(atom.constraints.is_empty());
+    }
+
+    #[test]
+    fn trailers_to_atom_invalid_enum_value() {
+        let trailers = vec![
+            ("Confidence".to_string(), "super-high".to_string()),
+            ("Constraint".to_string(), "Real constraint".to_string()),
+        ];
+        let atom = trailers_to_atom(
+            "abc1234",
+            Utc::now(),
+            test_author(),
+            vec![],
+            "Commit",
+            &trailers,
+        )
+        .unwrap();
+        // Invalid confidence silently skipped
+        assert_eq!(atom.confidence, None);
+        // Valid constraint still present
+        assert_eq!(atom.constraints, vec!["Real constraint"]);
+    }
+
+    #[test]
+    fn trailers_to_atom_empty_trailers() {
+        let trailers: Vec<(String, String)> = vec![];
+        let result = trailers_to_atom(
+            "abc1234",
+            Utc::now(),
+            test_author(),
+            vec![],
+            "Commit",
+            &trailers,
+        );
+        assert!(result.is_err());
+    }
+}
