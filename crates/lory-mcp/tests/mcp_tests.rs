@@ -308,3 +308,65 @@ fn lory_coverage_returns_report() {
     drop(stdin);
     let _ = child.wait();
 }
+
+#[test]
+fn lory_commit_with_uppercase_enums() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // Stage a change for the commit
+    std::fs::write(dir.path().join("src/auth.rs"), "fn auth() { /* v2 */ }").unwrap();
+    Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(dir.path())
+        .output()
+        .expect("git add failed");
+
+    // Call lory_commit with uppercase enum values (should be normalized via to_lowercase)
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Improve auth module","confidence":"High","scope_risk":"Narrow","reversibility":"Clean"}},"id":4}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content");
+    assert!(
+        text.contains("Commit created"),
+        "expected commit success: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_commit_rejects_invalid_enum() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Test","confidence":"super-high"}},"id":5}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    // Should return an error, not a result
+    assert!(
+        response["error"].is_object(),
+        "expected error for invalid enum: {response}"
+    );
+    let err_msg = response["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains("invalid confidence"),
+        "expected confidence error message: {err_msg}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}

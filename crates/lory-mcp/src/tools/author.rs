@@ -9,6 +9,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
 use lory_core::author::builder::CommitBuilder;
+use lory_core::output::sanitize;
 use lory_core::author::validator::{
     CommitValidation, ValidationStatus, ValidationSummary, validate_commit,
 };
@@ -182,7 +183,7 @@ fn format_validation_compact(
         let _ = writeln!(
             out,
             "{status} {hash_short} \"{}\" {}/{}",
-            v.intent,
+            sanitize(&v.intent),
             v.passed_count(),
             v.total_count()
         );

@@ -196,7 +196,7 @@ fn default_max_tokens() -> u32 {
     4000
 }
 fn default_format() -> String {
-    "text".to_string()
+    "human".to_string()
 }
 fn default_staleness_days() -> u64 {
     180

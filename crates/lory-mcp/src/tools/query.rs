@@ -231,37 +231,5 @@ fn format_timestamp_date(ts: &str) -> &str {
     if ts.len() >= 10 { &ts[..10] } else { ts }
 }
 
-/// Strip ASCII control characters except newline and tab.
-fn sanitize(s: &str) -> String {
-    s.chars()
-        .filter(|c| *c == '\n' || *c == '\t' || !c.is_ascii_control())
-        .collect()
-}
-
-/// Truncate output to fit within a token budget.
-const CHARS_PER_TOKEN: u32 = 4;
-
-fn apply_token_budget(output: String, max_tokens: u32) -> String {
-    let max_bytes = (max_tokens * CHARS_PER_TOKEN) as usize;
-    if output.len() <= max_bytes {
-        return output;
-    }
-    let notice = "\n... (output truncated to fit token budget)";
-    let available = max_bytes.saturating_sub(notice.len());
-    // Find a safe UTF-8 boundary at or before `available`
-    let safe_end = floor_char_boundary(&output, available);
-    let cut_point = output[..safe_end].rfind('\n').unwrap_or(safe_end);
-    format!("{}{notice}", &output[..cut_point])
-}
-
-/// Find the largest byte index <= pos that is a valid char boundary.
-fn floor_char_boundary(s: &str, pos: usize) -> usize {
-    if pos >= s.len() {
-        return s.len();
-    }
-    let mut i = pos;
-    while i > 0 && !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
+// Re-use shared output utilities from lory-core.
+use lory_core::output::{apply_token_budget, sanitize};

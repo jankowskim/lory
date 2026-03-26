@@ -31,6 +31,7 @@ pub mod backfill;
 pub mod config;
 pub mod git;
 pub mod index;
+pub mod output;
 pub mod query;
 pub mod review;
 pub mod stale;

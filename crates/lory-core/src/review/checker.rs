@@ -5,12 +5,21 @@
 //! constraint violations and rejection re-implementations.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use crate::git::DiffContent;
 use crate::index::IndexError;
 use crate::query::engine::QueryEngine;
 use crate::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
 use crate::stale::detector::extract_keywords;
+
+/// Tokenize a corpus string into a set of lowercase words for O(1) keyword lookup.
+fn tokenize_corpus(corpus: &str) -> HashSet<&str> {
+    corpus
+        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .filter(|w| w.len() > 2)
+        .collect()
+}
 
 /// Minimum keyword overlap ratio to flag a constraint violation.
 const CONSTRAINT_THRESHOLD: f64 = 0.4;
@@ -41,8 +50,11 @@ pub fn run_review(
     let mut changed_files: Vec<String> = diff.file_diffs.keys().cloned().collect();
     changed_files.sort();
 
+    // Batch-query all record types per path (reduces N+1 to 3 queries per path,
+    // and pre-tokenize each file's corpus for O(1) keyword lookup).
     for (path, added_lines) in &diff.file_diffs {
         let corpus = added_lines.to_lowercase();
+        let corpus_words = tokenize_corpus(&corpus);
 
         // 1. Constraints
         let constraints = engine.constraints(path, true)?;
@@ -53,7 +65,7 @@ pub fn run_review(
             }
             let matched: Vec<_> = keywords
                 .iter()
-                .filter(|kw| corpus.contains(kw.as_str()))
+                .filter(|kw| corpus_words.contains(kw.as_str()))
                 .cloned()
                 .collect();
             let ratio = matched.len() as f64 / keywords.len() as f64;
@@ -65,7 +77,6 @@ pub fn run_review(
                     path,
                 );
                 if cr.is_stale {
-                    // Parse timestamp to compute age
                     if let Ok(ts) = chrono::NaiveDate::parse_from_str(
                         &cr.record.timestamp[..10.min(cr.record.timestamp.len())],
                         "%Y-%m-%d",
@@ -100,7 +111,7 @@ pub fn run_review(
             }
             let matched: Vec<_> = keywords
                 .iter()
-                .filter(|kw| corpus.contains(kw.as_str()))
+                .filter(|kw| corpus_words.contains(kw.as_str()))
                 .cloned()
                 .collect();
             let ratio = matched.len() as f64 / keywords.len() as f64;

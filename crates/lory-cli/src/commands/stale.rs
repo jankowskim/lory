@@ -40,6 +40,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         for path in &query_paths {
             all.extend(engine.store().query_by_path(path)?);
         }
+        all.sort_by(|a, b| a.commit_hash.cmp(&b.commit_hash));
+        all.dedup_by(|a, b| a.commit_hash == b.commit_hash);
         all
     };
 
@@ -96,7 +98,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&json_findings)
-                    .unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"))
+                    .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
             );
         }
         Format::Human | Format::Compact => {

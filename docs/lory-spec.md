@@ -460,7 +460,7 @@ structured annotations stored as git notes.
 ### 6.2 Workflow
 
 ```
-lory backfill [--since <date>] [--path <path>] [--dry-run] [--model <model>]
+lory backfill [--range <range>] [--limit <n>] [--dry-run] [--model <model>] [--provider <provider>]
 ```
 
 1. Walk commits matching the filter criteria.
@@ -665,7 +665,7 @@ The JSON input format:
 #### `lory stale`
 
 ```
-lory stale [--path <path>] [--older-than <days>] [--format <F>]
+lory stale [<paths...>] [--older-than <days>] [--threshold <0.0-1.0>] [--format <F>]
 
 Heuristics applied (see §10 for details):
 1. Time-based: constraints older than threshold
@@ -975,20 +975,12 @@ path_distance_weight = 0.25
 staleness_penalty_weight = 0.15
 
 [stale]
-time_threshold_days = 180
+staleness_threshold_days = 180
 drift_threshold = 0.70
 
-[backfill]
-default_model = "claude-sonnet-4-6"
+[llm]
+model = "claude-sonnet-4-6"
 batch_size = 10
-max_diff_lines = 500       # Truncate large diffs
-api_timeout_seconds = 30
-retry_on_rate_limit = true
-delay_between_calls_ms = 200
-
-[mcp]
-transport = "stdio"         # stdio | http
-port = 3000                 # Only used with http transport
 ```
 
 ### 12.3 Field Reference
@@ -1024,10 +1016,10 @@ allows. Weights should sum to 1.0 but this is not enforced — they are relative
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `time_threshold_days` | integer | `180` | Constraints older than this many days are flagged as potentially stale. Set higher for stable codebases, lower for fast-moving ones. |
+| `staleness_threshold_days` | integer | `180` | Constraints older than this many days are flagged as potentially stale. Set higher for stable codebases, lower for fast-moving ones. |
 | `drift_threshold` | float | `0.70` | Code drift ratio above which a constraint is flagged. 0.70 means "70% of the lines referenced by this constraint have changed since it was written." |
 
-#### `[backfill]` — LLM-assisted backfill
+#### `[llm]` — LLM-assisted backfill
 
 Backfill requires an API key in the environment: `ANTHROPIC_API_KEY` for Anthropic
 models or `OPENAI_API_KEY` for OpenAI models. The key is never stored in the config
@@ -1035,24 +1027,16 @@ file, never logged, and never included in error messages.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `default_model` | string | `"claude-sonnet-4-6"` | LLM model for backfill. Supports Anthropic models (`claude-*`) and OpenAI models (`gpt-*`). The model is selected based on the key prefix. |
+| `model` | string | `"claude-sonnet-4-6"` | LLM model for backfill. Supports Anthropic models (`claude-*`) and OpenAI models (`gpt-*`). The model is selected based on the key prefix. |
 | `batch_size` | integer | `10` | Number of commits to process per `lory backfill` run. Use `--limit` on the CLI to override. |
-| `max_diff_lines` | integer | `500` | Diffs longer than this are truncated before sending to the LLM. Prevents excessive token usage on large commits. |
-| `api_timeout_seconds` | integer | `30` | Timeout for each LLM API call. |
-| `retry_on_rate_limit` | bool | `true` | Automatically retry on 429 (rate limit) responses with exponential backoff. |
-| `delay_between_calls_ms` | integer | `200` | Delay between consecutive API calls to avoid rate limiting. |
+
+**Note:** `max_diff_lines` (default: 500) and `rate_limit_ms` (default: 500ms) are
+currently hardcoded defaults in `BackfillConfig` and not yet configurable via config file.
 
 **Cost estimation:** Each commit costs approximately 2,000 input tokens + 500 output
 tokens. At typical API pricing, backfilling 100 commits costs roughly $0.10-0.50
 depending on the model. Use `lory backfill --dry-run` to preview which commits
 would be processed before incurring any cost.
-
-#### `[mcp]` — MCP server settings
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `transport` | string | `"stdio"` | Transport protocol: `stdio` (for Claude Code, Cursor) or `http` (for network access). |
-| `port` | integer | `3000` | HTTP server port. Only used when `transport = "http"`. |
 
 ---
 
@@ -1155,10 +1139,9 @@ owner's responsibility.
 |----------|---------|---------|
 | `ANTHROPIC_API_KEY` | Anthropic API key for backfill | backfill engine |
 | `OPENAI_API_KEY` | OpenAI API key for backfill | backfill engine |
-| `LORY_CONFIG` | Override config file path | all commands |
-| `LORY_NO_INDEX` | Disable index globally | all query commands |
-| `LORY_FORMAT` | Default output format | all commands |
-| `NO_COLOR` | Disable colored output | all commands |
+
+**Note:** `LORY_NO_INDEX`, `LORY_FORMAT`, and `NO_COLOR` are not currently implemented.
+Use the CLI flags `--no-index`, `--format`, and `--color never` respectively.
 
 ---
 

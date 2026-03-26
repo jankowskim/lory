@@ -352,3 +352,48 @@ fn lifecycle_doctor_runs_successfully() {
 
     lory_cmd(&repo).args(["doctor"]).assert().success();
 }
+
+// ---------------------------------------------------------------------------
+// 16. lory commit --from-json via stdin
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_commit_from_json_stdin() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    // Stage a change
+    std::fs::write(repo.path().join("src/new_file.rs"), "// new").unwrap();
+    std::process::Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(repo.path())
+        .output()
+        .expect("git add failed");
+
+    let json = r#"{"intent":"Add new file via stdin","confidence":"medium"}"#;
+    lory_cmd(&repo)
+        .args(["commit", "--from-json", "-"])
+        .write_stdin(json)
+        .assert()
+        .success();
+}
+
+#[test]
+fn lifecycle_commit_stdin_rejects_oversized_input() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    // Stage a change
+    std::fs::write(repo.path().join("src/new_file.rs"), "// new").unwrap();
+    std::process::Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(repo.path())
+        .output()
+        .expect("git add failed");
+
+    // Create >1MB input
+    let big_input = "x".repeat(1_100_000);
+    lory_cmd(&repo)
+        .args(["commit", "--from-json", "-"])
+        .write_stdin(big_input)
+        .assert()
+        .failure();
+}

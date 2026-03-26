@@ -8,23 +8,20 @@ use std::path::Path;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
+use lory_core::output::sanitize;
 use lory_core::query::engine::QueryEngine;
 use lory_core::stale::{StaleFinding, StaleReason};
 
-/// Find stale constraints and assumptions.
-pub fn lory_stale(
-    engine: &QueryEngine,
+/// Find stale constraints from pre-loaded atoms and config.
+///
+/// This variant allows callers to release the engine lock before the
+/// CPU-intensive stale detection runs, reducing mutex contention.
+pub fn lory_stale_from_atoms(
+    atoms: &[lory_core::LoryAtom],
+    stale_config: &lory_core::config::StaleConfig,
     repo_root: &Path,
     path: Option<&str>,
-    older_than_days: Option<u64>,
 ) -> Result<CallToolResult, McpError> {
-    // Get atoms, optionally filtered by path
-    let atoms = match path {
-        Some(p) => engine.store().query_by_path(p),
-        None => engine.store().all_atoms(),
-    }
-    .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-
     if atoms.is_empty() {
         let msg = match path {
             Some(p) => format!("No atoms found for path: {p}"),
@@ -33,17 +30,11 @@ pub fn lory_stale(
         return Ok(CallToolResult::success(vec![Content::text(msg)]));
     }
 
-    // Open git repo for code drift analysis
+    // Open git repo for code drift analysis (outside engine lock)
     let repo = git2::Repository::discover(repo_root)
         .map_err(|e| McpError::internal_error(format!("failed to open git repo: {e}"), None))?;
 
-    // Use configured stale config with optional override
-    let mut stale_config = engine.config().stale.clone();
-    if let Some(days) = older_than_days {
-        stale_config.staleness_threshold_days = days;
-    }
-
-    let findings = lory_core::stale::detector::detect_stale(&repo, &atoms, &stale_config);
+    let findings = lory_core::stale::detector::detect_stale(&repo, atoms, stale_config);
 
     if findings.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(
@@ -86,9 +77,10 @@ fn format_stale_compact(findings: &[StaleFinding]) -> String {
         let _ = writeln!(
             out,
             "{label} ({:.2}) {short_hash} {date}: {}",
-            f.score, f.atom.intent
+            f.score,
+            sanitize(&f.atom.intent)
         );
-        let _ = writeln!(out, "  {}", f.explanation);
+        let _ = writeln!(out, "  {}", sanitize(&f.explanation));
     }
     out
 }
@@ -106,7 +98,8 @@ fn format_coverage_compact(report: &lory_core::query::engine::CoverageReport) ->
         let _ = writeln!(
             out,
             "  {} {} atoms (latest: {date})",
-            fc.path, fc.atom_count
+            sanitize(&fc.path),
+            fc.atom_count
         );
     }
     if !report.uncovered.is_empty() {

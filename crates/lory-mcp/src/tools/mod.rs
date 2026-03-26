@@ -238,12 +238,26 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<StaleParams>,
     ) -> Result<CallToolResult, McpError> {
-        let engine = self.lock_engine()?;
-        analysis::lory_stale(
-            &engine,
+        // Hold the lock only for DB reads, release before CPU-intensive stale detection
+        let (atoms, stale_config) = {
+            let engine = self.lock_engine()?;
+            let atoms = match params.path.as_deref() {
+                Some(p) => engine.store().query_by_path(p),
+                None => engine.store().all_atoms(),
+            }
+            .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
+            let mut sc = engine.config().stale.clone();
+            if let Some(days) = params.older_than_days {
+                sc.staleness_threshold_days = days;
+            }
+            (atoms, sc)
+        }; // lock released here
+
+        analysis::lory_stale_from_atoms(
+            &atoms,
+            &stale_config,
             &self.repo_root,
             params.path.as_deref(),
-            params.older_than_days,
         )
     }
 

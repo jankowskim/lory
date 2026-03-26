@@ -132,10 +132,9 @@ pricing, 100 commits ≈ $0.10-0.50. Always preview with `--dry-run` first.
 **Configuration:** The model and batch size are configurable in `.lory/config.toml`:
 
 ```toml
-[backfill]
-default_model = "claude-sonnet-4-6"  # or "gpt-5.4" etc.
-batch_size = 10                              # commits per run
-max_diff_lines = 500                         # truncate large diffs
+[llm]
+model = "claude-sonnet-4-6"  # or "gpt-5.4" etc.
+batch_size = 10                      # commits per run
 ```
 
 You don't need to backfill the entire history. Start with the areas where decision
@@ -144,13 +143,13 @@ of confusing changes:
 
 ```bash
 # Preview what would be backfilled (no API calls, no cost)
-lory backfill --path src/auth/ --limit 50 --dry-run
+lory backfill --range HEAD~50..HEAD --dry-run
 
-# Backfill the auth module (last 50 commits)
-lory backfill --path src/auth/ --limit 50
+# Backfill the last 50 commits
+lory backfill --range HEAD~50..HEAD --limit 50
 
-# Backfill the database layer
-lory backfill --path src/db/ --limit 50
+# Backfill with a specific model
+lory backfill --range HEAD~50..HEAD --limit 50 --model gpt-4
 ```
 
 The backfill engine sends each commit's diff and message to the configured LLM,
@@ -535,7 +534,7 @@ For teams that want a quick signal before committing to a full evaluation:
 # 2. Create a test branch with lory
 git checkout -b lory-test
 lory init
-lory backfill --path src/your-tricky-module/ --limit 20
+lory backfill --range HEAD~20..HEAD --limit 20
 
 # 3. Open your AI agent (Claude Code, Cursor, etc.)
 #    Give it a task that you KNOW has hidden constraints:
@@ -604,19 +603,12 @@ path_distance_weight = 0.25   # Closer path match ranks higher
 staleness_penalty_weight = 0.15  # Stale atoms are penalized
 
 [stale]
-time_threshold_days = 180     # Flag constraints older than this
-drift_threshold = 0.70        # Flag when >70% of referenced code changed
+staleness_threshold_days = 180  # Flag constraints older than this
+drift_threshold = 0.70          # Flag when >70% of referenced code changed
 
-[backfill]
-default_model = "claude-sonnet-4-6"  # LLM for backfill
+[llm]
+model = "claude-sonnet-4-6"  # LLM for backfill
 batch_size = 10               # Commits per backfill run
-max_diff_lines = 500          # Truncate large diffs
-api_timeout_seconds = 30      # Timeout per API call
-delay_between_calls_ms = 200  # Delay to avoid rate limiting
-
-[mcp]
-transport = "stdio"           # stdio | http
-port = 3000                   # HTTP port (only for http transport)
 ```
 
 ### Common adjustments
@@ -625,7 +617,7 @@ port = 3000                   # HTTP port (only for http transport)
 
 ```toml
 [stale]
-time_threshold_days = 90
+staleness_threshold_days = 90
 drift_threshold = 0.50
 ```
 
@@ -640,10 +632,9 @@ auto_sync = false
 **Cost-conscious backfill** — Use a cheaper model and smaller batches:
 
 ```toml
-[backfill]
-default_model = "claude-haiku-4-5-20251001"
+[llm]
+model = "claude-haiku-4-5-20251001"
 batch_size = 5
-max_diff_lines = 300
 ```
 
 **Agent-optimized output** — Default to compact format with a smaller token budget:
@@ -660,10 +651,9 @@ default_format = "compact"
 |----------|---------|
 | `ANTHROPIC_API_KEY` | API key for Anthropic models (backfill). **Never commit this.** |
 | `OPENAI_API_KEY` | API key for OpenAI models (backfill). **Never commit this.** |
-| `LORY_CONFIG` | Override config file path (default: `.lory/config.toml`) |
-| `LORY_NO_INDEX` | Set to `1` to disable index globally (direct git scanning) |
-| `LORY_FORMAT` | Override default output format |
-| `NO_COLOR` | Set to `1` to disable colored terminal output |
+
+**Note:** `LORY_NO_INDEX`, `LORY_FORMAT`, and `NO_COLOR` are not currently implemented.
+Use the CLI flags `--no-index`, `--format`, and `--color never` respectively.
 
 ---
 

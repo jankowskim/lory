@@ -37,6 +37,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         let results = engine.rejected(path, args.keyword.as_deref())?;
         all_results.extend(results);
     }
+    all_results.sort_by(|a, b| a.record.commit_hash.cmp(&b.record.commit_hash));
+    all_results.dedup_by(|a, b| a.record.commit_hash == b.record.commit_hash && a.record.alternative == b.record.alternative);
 
     if all_results.is_empty() {
         let paths_display = args.paths.join(", ");

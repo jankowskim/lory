@@ -152,14 +152,9 @@ pub fn path_distance(file: &str, query_path: &str) -> f64 {
         return 1.0;
     }
 
-    let query_is_dir = query_path.ends_with('/');
-
-    // Child of queried directory: file starts with query_path/
-    if query_is_dir {
-        let dir_prefix = query_path.trim_end_matches('/');
-        if file.starts_with(dir_prefix) && file.as_bytes().get(dir_prefix.len()) == Some(&b'/') {
-            return 1.0;
-        }
+    // Child of queried directory: file starts with query/
+    if file.starts_with(query) && file.as_bytes().get(query.len()) == Some(&b'/') {
+        return 1.0;
     }
 
     let file_parent = Path::new(file).parent().map(|p| p.to_string_lossy());
@@ -348,6 +343,11 @@ mod tests {
     #[test]
     fn path_distance_ancestor() {
         assert!((path_distance("src/lib.rs", "src/auth/mod.rs") - 0.7).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn path_distance_child_of_queried_dir_no_trailing_slash() {
+        assert!((path_distance("src/auth/login.rs", "src/auth") - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
