@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Lory local data
+.lory/
+
+# Dolt database files (added by bd init)
+.dolt/
+*.db
