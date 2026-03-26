@@ -23,7 +23,7 @@ pub enum ConfigError {
 }
 
 /// Default model identifier used for backfill.
-pub const DEFAULT_MODEL: &str = "claude-sonnet-4-20250514";
+pub const DEFAULT_MODEL: &str = "claude-sonnet-4-6";
 
 /// Top-level Lory configuration. See spec Section 12.
 ///

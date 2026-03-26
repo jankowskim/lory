@@ -979,7 +979,7 @@ time_threshold_days = 180
 drift_threshold = 0.70
 
 [backfill]
-default_model = "claude-sonnet-4-20250514"
+default_model = "claude-sonnet-4-6"
 batch_size = 10
 max_diff_lines = 500       # Truncate large diffs
 api_timeout_seconds = 30
@@ -1035,7 +1035,7 @@ file, never logged, and never included in error messages.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `default_model` | string | `"claude-sonnet-4-20250514"` | LLM model for backfill. Supports Anthropic models (`claude-*`) and OpenAI models (`gpt-*`). The model is selected based on the key prefix. |
+| `default_model` | string | `"claude-sonnet-4-6"` | LLM model for backfill. Supports Anthropic models (`claude-*`) and OpenAI models (`gpt-*`). The model is selected based on the key prefix. |
 | `batch_size` | integer | `10` | Number of commits to process per `lory backfill` run. Use `--limit` on the CLI to override. |
 | `max_diff_lines` | integer | `500` | Diffs longer than this are truncated before sending to the LLM. Prevents excessive token usage on large commits. |
 | `api_timeout_seconds` | integer | `30` | Timeout for each LLM API call. |

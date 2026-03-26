@@ -342,7 +342,7 @@ mod tests {
         if std::env::var("ANTHROPIC_API_KEY").is_ok() {
             return; // Cannot test missing-key path when key is present
         }
-        let result = AnthropicClient::from_env("claude-sonnet-4-20250514");
+        let result = AnthropicClient::from_env("claude-sonnet-4-6");
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("ANTHROPIC_API_KEY"));
@@ -353,7 +353,7 @@ mod tests {
         if std::env::var("OPENAI_API_KEY").is_ok() {
             return;
         }
-        let result = OpenAIClient::from_env("gpt-4o");
+        let result = OpenAIClient::from_env("gpt-5.4");
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("OPENAI_API_KEY"));

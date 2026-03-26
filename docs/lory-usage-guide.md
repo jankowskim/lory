@@ -133,7 +133,7 @@ pricing, 100 commits ≈ $0.10-0.50. Always preview with `--dry-run` first.
 
 ```toml
 [backfill]
-default_model = "claude-sonnet-4-20250514"  # or "gpt-4o" etc.
+default_model = "claude-sonnet-4-6"  # or "gpt-5.4" etc.
 batch_size = 10                              # commits per run
 max_diff_lines = 500                         # truncate large diffs
 ```
@@ -608,7 +608,7 @@ time_threshold_days = 180     # Flag constraints older than this
 drift_threshold = 0.70        # Flag when >70% of referenced code changed
 
 [backfill]
-default_model = "claude-sonnet-4-20250514"  # LLM for backfill
+default_model = "claude-sonnet-4-6"  # LLM for backfill
 batch_size = 10               # Commits per backfill run
 max_diff_lines = 500          # Truncate large diffs
 api_timeout_seconds = 30      # Timeout per API call
