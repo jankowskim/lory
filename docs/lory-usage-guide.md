@@ -83,6 +83,8 @@ Plan the approach (informed by constraints and rejections)
     ↓
 Implement the change
     ↓
+lory review --staged             ← Check changes against decision context
+    ↓
 lory commit --from-json '{...}'  ← Serialize decision context
 lory validate --count 1          ← Verify format
     ↓
@@ -352,6 +354,30 @@ documentation, the agent gets a compressed, structured summary via `lory context
 The token budget feature ensures the output fits within the agent's context window,
 prioritized by relevance.
 
+### 3.7 Automated Constraint Enforcement
+
+`lory review` turns passive knowledge into active guardrails. An agent (or CI
+pipeline) can run `lory review --base main` after making changes to automatically
+check whether the diff violates any known constraints or re-implements rejected
+approaches. This catches decision-level regressions that no linter, type checker,
+or static analyzer can detect:
+
+```bash
+# In CI (GitHub Actions, etc.)
+lory review --base main    # exits 1 if violations found
+
+# Before pushing
+lory review --staged       # check staged changes only
+
+# Strict mode — also fail on directive warnings
+lory review --base main --strict
+```
+
+The review engine uses heuristic keyword matching (same algorithm as stale
+contradiction detection) — no LLM required, fast enough for CI, zero cost.
+Each finding includes the source constraint/rejection, the file that triggered
+it, and a confidence score based on keyword overlap.
+
 ---
 
 ## 4. What Happens Without Lory
@@ -386,7 +412,9 @@ change passes code review (the reviewer doesn't remember either), goes to produc
 and fails.
 
 With lory: `Constraint: Auth service does not support token introspection` would have
-prevented the change entirely.
+prevented the change entirely. With `lory review` in CI, the violation would have been
+caught automatically before merge — `lory review --base main` would exit with code 1
+and flag the constraint violation with the source commit and matched keywords.
 
 ### 4.4 Knowledge Leaves with People
 

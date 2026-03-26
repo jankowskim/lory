@@ -31,6 +31,7 @@ lory constraints <path>    # Active constraints affecting this code
 lory rejected <path>       # Previously rejected alternatives
 lory directives <path>     # Forward-looking warnings from past authors
 lory stale                 # Detect outdated assumptions
+lory review --base main    # Check changes against decision context
 lory validate --count 5    # Check recent commits for proper format
 
 ### Before Modifying Code
@@ -76,6 +77,8 @@ this workflow:
 3. **When committing** — use `lory commit --from-json <json>` to create a
    Lory-enriched commit with structured trailers, or format trailers manually.
 4. **After committing** — run `lory validate --count 1` to check format quality.
+5. **Before pushing / in CI** — run `lory review --base main` to verify your
+   changes don't violate known constraints or re-implement rejected approaches.
 
 ### Creating Commits
 
@@ -105,12 +108,31 @@ lory commit --from-json '{
 }'
 ```
 
+### Reviewing Changes
+
+Run `lory review` before pushing to catch constraint violations early:
+
+```bash
+lory review --base main              # Compare against main branch
+lory review --staged                 # Review only staged changes
+lory review --base main --strict     # Fail on warnings too (directives)
+lory review --base main --format json  # Structured output for CI parsing
+```
+
+`lory review` reports three types of findings:
+- **Constraint violations** (exit code 1): your diff contradicts a known constraint
+- **Rejection re-implementations** (exit code 1): your diff re-implements a previously rejected approach
+- **Directive warnings** (exit code 0, or 1 with `--strict`): directives that apply to files you modified
+
+When `--base` is omitted, lory auto-detects the merge base with `main` or `master`.
+
 ### Periodic Checks
 
 - **Coverage gaps**: `lory coverage src/` — find files with little or no
   decision context.
 - **Stale assumptions**: `lory stale` — flag constraints that may be outdated.
 - **Validation**: `lory validate` — check recent commits for Lory format quality.
+- **Review**: `lory review --base main` — check current branch for decision context violations.
 
 ## Token Budget
 
@@ -182,9 +204,11 @@ This exposes the following MCP tools:
 | `lory_coverage`    | Knowledge coverage map                                   |
 | `lory_commit`      | Create a lory-enriched commit from structured JSON       |
 | `lory_validate`    | Check recent commits for format quality                  |
+| `lory_review`      | Check current changes against decision context           |
 
-Each tool accepts a `path` parameter (relative to repo root) and returns
-structured decision context. See `docs/lory-spec.md` Section 9.2 for full
+Most tools accept a `path` parameter (relative to repo root) and return
+structured decision context. `lory_review` accepts `base` (ref) and `staged`
+(boolean) parameters instead. See `docs/lory-spec.md` Section 9.2 for full
 input schemas.
 
 ### Cursor
@@ -217,6 +241,7 @@ will read `AGENTS.md` rather than parsing `manifest.json`.
     "directives": "lory directives <path> — forward-looking warnings",
     "coverage": "lory coverage [path] — knowledge coverage map",
     "stale": "lory stale [--older-than <days>] — flag outdated assumptions",
+    "review": "lory review [--base <ref>|--staged] — check changes against decision context",
     "commit": "lory commit --from-json <json> — create lory-enriched commit",
     "validate": "lory validate [--count <n>] — check recent commits"
   },

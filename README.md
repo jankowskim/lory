@@ -49,7 +49,7 @@ Add to your Claude Code MCP configuration:
 }
 ```
 
-This exposes tools like `lory_context`, `lory_constraints`, `lory_rejected`, `lory_directives`, `lory_stale`, `lory_coverage`, `lory_commit`, and `lory_validate`.
+This exposes tools like `lory_context`, `lory_constraints`, `lory_rejected`, `lory_directives`, `lory_stale`, `lory_coverage`, `lory_commit`, `lory_validate`, and `lory_review`.
 
 See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the full agent developer guide.
 
@@ -59,7 +59,7 @@ Lory is organized as a Cargo workspace with three crates:
 
 | Crate | Type | Purpose |
 |-------|------|---------|
-| **`lory-core`** | Library | All business logic: git parsing, SQLite indexing, query engine, relevance scoring, backfill engine, stale detection |
+| **`lory-core`** | Library | All business logic: git parsing, SQLite indexing, query engine, relevance scoring, backfill engine, stale detection, diff review |
 | **`lory-cli`** | Binary (`lory`) | CLI interface using clap v4. Thin adapter over `lory-core` |
 | **`lory-mcp`** | Binary (`lory-mcp`) | MCP server for advanced agent integration. Thin adapter over `lory-core` |
 
@@ -76,6 +76,7 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 | `lory directives <path>` | Show forward-looking warnings |
 | `lory coverage [path]` | Report knowledge coverage statistics |
 | `lory stale [--older-than <days>]` | Detect outdated assumptions |
+| `lory review [--base <ref>\|--staged]` | Check changes against decision context and report violations |
 | `lory commit --from-json <json>` | Create a lory-enriched commit |
 | `lory validate [--count <n>]` | Check recent commits against the protocol |
 | `lory backfill [--dry-run]` | Backfill existing commits via LLM |

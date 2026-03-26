@@ -89,7 +89,7 @@ lory/
 │   │       ├── trailer.rs      # Trailer parsing and formatting
 │   │       ├── git/
 │   │       │   ├── mod.rs
-│   │       │   ├── parser.rs   # Read commits, trailers, notes
+│   │       │   ├── parser.rs   # Read commits, trailers, notes, diffs
 │   │       │   └── writer.rs   # Create commits, write notes
 │   │       ├── index/
 │   │       │   ├── mod.rs
@@ -103,6 +103,9 @@ lory/
 │   │       ├── author/
 │   │       │   ├── mod.rs
 │   │       │   └── builder.rs  # Commit message builder
+│   │       ├── review/
+│   │       │   ├── mod.rs      # ReviewReport, ReviewFinding, ReviewSeverity
+│   │       │   └── checker.rs  # Diff review engine — keyword matching
 │   │       ├── stale/
 │   │       │   ├── mod.rs
 │   │       │   └── detector.rs # Stale detection heuristics
@@ -125,6 +128,7 @@ lory/
 │   │           ├── directives.rs
 │   │           ├── coverage.rs
 │   │           ├── stale.rs
+│   │           ├── review.rs
 │   │           ├── commit.rs
 │   │           ├── validate.rs
 │   │           ├── backfill.rs
@@ -138,6 +142,7 @@ lory/
 │               ├── mod.rs
 │               ├── query.rs     # lory_context, lory_constraints, etc.
 │               ├── analysis.rs  # lory_stale, lory_coverage
+│               ├── review.rs    # lory_review
 │               └── author.rs    # lory_commit, lory_validate
 │
 ├── tests/                   # Integration tests
@@ -599,6 +604,7 @@ COMMANDS:
     directives    Forward-looking warnings
     coverage      Knowledge coverage map
     stale         Flag outdated assumptions
+    review        Check changes against decision context
     commit        Create a lory-enriched commit
     validate      Check recent commits for lory format
     backfill      Annotate historical commits with LLM
@@ -665,6 +671,42 @@ Heuristics applied (see §10 for details):
 1. Time-based: constraints older than threshold
 2. Contradiction: rejected alternatives later implemented
 3. Drift: code changed significantly since constraint was written
+```
+
+#### `lory review`
+
+```
+lory review [--base <ref>] [--staged] [--strict] [--format <F>] [--max-tokens <N>]
+
+Check a diff against the decision context index and report findings:
+- Constraint violations: diff adds code that contradicts a known constraint
+- Rejection re-implementations: diff re-implements a previously rejected approach
+- Directive warnings: directives that apply to modified files
+
+--base <ref>    Compare HEAD against this ref (default: auto-detect merge base
+                with main/master, trying local then origin/remote)
+--staged        Review only staged changes (index vs HEAD). Mutually exclusive
+                with --base.
+--strict        Exit code 1 on warnings too, not just violations.
+
+Exit codes:
+  0 — no violations (warnings may be present unless --strict)
+  1 — violations found (or warnings with --strict)
+
+Matching algorithm:
+  Uses keyword extraction and overlap scoring (same approach as stale
+  contradiction detection). Keywords are extracted from constraint/rejection
+  text (words >= 4 chars, stop words removed). Overlap is computed against
+  the added lines in the diff.
+
+  Thresholds:
+  - Constraints: flag when >= 40% of keywords match (lower = more sensitive)
+  - Rejections: flag when >= 50% of keywords match
+  - Minimum 2 extractable keywords required to attempt matching
+  - Stale constraints are still checked but annotated in the explanation
+
+Designed for CI enforcement: drop `lory review --base main` in GitHub Actions
+and every PR is automatically checked against the decision context.
 ```
 
 ---
@@ -787,6 +829,17 @@ lory mcp --transport http --port 3000   # for network access
       "properties": {
         "count": { "type": "integer", "default": 5 },
         "strict": { "type": "boolean", "default": false }
+      }
+    }
+  },
+  {
+    "name": "lory_review",
+    "description": "Check current changes against decision context. Reports constraint violations, re-implemented rejections, and relevant directives. Call AFTER making changes to verify you haven't violated known decisions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "base": { "type": "string", "description": "Base ref to compare against (default: auto-detect merge base)" },
+        "staged": { "type": "boolean", "description": "Review staged changes only (default: false)" }
       }
     }
   }
