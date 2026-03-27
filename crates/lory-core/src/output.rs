@@ -4,15 +4,40 @@
 //! behave identically across all output paths. Centralised here to prevent
 //! fix-gap risk from copy-pasted implementations.
 
-/// Strip ASCII control characters that could inject terminal escape sequences.
+/// Strip ANSI escape sequences and control characters from untrusted output.
 ///
-/// Preserves newline (0x0A) and tab (0x09) but removes everything else in
-/// the 0x00–0x1F range plus DEL (0x7F). This prevents ANSI escape sequences
-/// (which start with ESC = 0x1B) from reaching the terminal.
+/// Handles CSI sequences (ESC [ ... letter), bare ESC, ASCII control chars
+/// (0x00–0x1F except newline and tab), and C1 control chars (U+0080–U+009F).
 pub fn sanitize(s: &str) -> String {
-    s.chars()
-        .filter(|&c| !c.is_ascii_control() || c == '\n' || c == '\t')
-        .collect()
+    let mut result = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            // Skip ESC and the entire CSI sequence (ESC [ ... terminal_letter)
+            if chars.peek() == Some(&'[') {
+                chars.next(); // consume [
+                // consume until we hit a letter (the CSI terminator)
+                while let Some(&next) = chars.peek() {
+                    chars.next();
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            // If not CSI, just skip the ESC
+            continue;
+        }
+        // Filter other ASCII control chars (except newline/tab)
+        if c.is_ascii_control() && c != '\n' && c != '\t' {
+            continue;
+        }
+        // Filter C1 control chars (U+0080 to U+009F)
+        if ('\u{0080}'..='\u{009F}').contains(&c) {
+            continue;
+        }
+        result.push(c);
+    }
+    result
 }
 
 /// Approximate chars per token (conservative, from spec Section 7.2).
@@ -60,7 +85,7 @@ mod tests {
     #[test]
     fn sanitize_strips_ansi_escape_sequences() {
         let input = "\x1b[31mRED\x1b[0m normal";
-        assert_eq!(sanitize(input), "[31mRED[0m normal");
+        assert_eq!(sanitize(input), "RED normal");
     }
 
     #[test]

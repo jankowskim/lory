@@ -133,12 +133,20 @@ impl BackfillEngine {
     ///
     /// For each eligible commit: format prompt → call LLM → parse → write note.
     /// Calls `on_progress` after each commit (index, candidate, result atom).
+    ///
+    /// If `pre_candidates` is `Some`, those candidates are used directly,
+    /// avoiding a redundant internal `dry_run()` call. Pass `None` to let
+    /// the engine discover candidates itself.
     pub async fn run<P: LlmProvider>(
         &self,
         provider: &P,
         on_progress: Option<&ProgressCallback<'_>>,
+        pre_candidates: Option<Vec<BackfillCandidate>>,
     ) -> Result<BackfillResult, super::BackfillError> {
-        let candidates = self.dry_run()?;
+        let candidates = match pre_candidates {
+            Some(c) => c,
+            None => self.dry_run()?,
+        };
         let eligible: Vec<&BackfillCandidate> = candidates
             .iter()
             .filter(|c| c.skip_reason.is_none())
@@ -524,7 +532,7 @@ mod tests {
             },
         );
 
-        let result = engine.run(&mock, None).await.unwrap();
+        let result = engine.run(&mock, None, None).await.unwrap();
         assert_eq!(result.atoms.len(), 3);
         assert_eq!(result.skipped, 0);
         assert_eq!(result.processed, 3);
@@ -559,7 +567,7 @@ mod tests {
             },
         );
 
-        let result = engine.run(&mock, None).await.unwrap();
+        let result = engine.run(&mock, None, None).await.unwrap();
         assert_eq!(result.atoms.len(), 1);
         assert!(result.skipped >= 1); // h1 skipped
     }
@@ -586,7 +594,7 @@ mod tests {
             },
         );
 
-        let result = engine.run(&mock, None).await.unwrap();
+        let result = engine.run(&mock, None, None).await.unwrap();
         assert_eq!(result.atoms.len(), 1);
         assert_eq!(result.atoms[0].commit_hash, h2);
     }
@@ -615,7 +623,7 @@ mod tests {
             },
         );
 
-        let result = engine.run(&mock, None).await.unwrap();
+        let result = engine.run(&mock, None, None).await.unwrap();
         assert_eq!(result.processed, 3);
     }
 
@@ -668,7 +676,7 @@ mod tests {
             },
         );
 
-        let result = engine.run(&mock, None).await.unwrap();
+        let result = engine.run(&mock, None, None).await.unwrap();
         // One succeeded, one failed
         assert_eq!(result.atoms.len(), 1);
         assert!(result.skipped >= 1);
@@ -693,7 +701,7 @@ mod tests {
             },
         );
 
-        let result = engine.run(&mock, None).await.unwrap();
+        let result = engine.run(&mock, None, None).await.unwrap();
         assert_eq!(result.atoms.len(), 0);
         assert!(result.skipped >= 1);
     }
@@ -716,7 +724,7 @@ mod tests {
             },
         );
 
-        let result = engine.run(&mock, None).await.unwrap();
+        let result = engine.run(&mock, None, None).await.unwrap();
         assert_eq!(result.atoms.len(), 0);
         assert_eq!(result.processed, 0);
     }

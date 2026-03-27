@@ -52,7 +52,9 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
 
     match args.format {
         Format::Json => print_json(&validations, &summary, args.strict),
-        _ => print_human(&validations, &summary, args.strict),
+        // Compact format intentionally uses the same output as human format
+        // for this command — the per-commit pass/fail report is already concise.
+        Format::Human | Format::Compact => print_human(&validations, &summary, args.strict),
     }
 
     // Exit code: 1 if any failures (or warnings in strict mode)

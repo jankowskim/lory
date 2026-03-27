@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 # Core business logic
-lory-core = { path = "../lory-core" }
+lory-core = { path = "../lory-core", default-features = false }
 # MCP SDK
 rmcp = { version = "1.2", features = ["server", "transport-io"] }
 # Async runtime

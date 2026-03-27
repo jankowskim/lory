@@ -185,8 +185,8 @@ settings):
 {
   "mcpServers": {
     "lory": {
-      "command": "lory",
-      "args": ["mcp", "--transport", "stdio"]
+      "command": "lory-mcp",
+      "args": ["--transport", "stdio"]
     }
   }
 }

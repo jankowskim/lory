@@ -69,7 +69,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     if findings.is_empty() {
         match args.format {
             Format::Json => println!("[]"),
-            _ => println!("No stale constraints found."),
+            // Compact intentionally same as human for this command.
+            Format::Human | Format::Compact => println!("No stale constraints found."),
         }
         return Ok(());
     }
@@ -102,6 +103,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                     .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
             );
         }
+        // Compact format intentionally uses the same output as human format
+        // for this command — stale findings are already a concise summary.
         Format::Human | Format::Compact => {
             let mut out = String::new();
             for f in &findings {

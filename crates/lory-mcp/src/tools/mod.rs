@@ -155,6 +155,8 @@ pub struct CommitParams {
     pub tested: Option<Vec<String>>,
     /// What was NOT tested
     pub not_tested: Option<Vec<String>>,
+    /// Specific files to commit (default: all staged files)
+    pub files: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -256,7 +258,7 @@ impl LoryServer {
         // Limit atom count when scanning the whole repository to avoid
         // unbounded memory/CPU usage (see beads issue lory-ajj).
         const MAX_STALE_ATOMS: usize = 1000;
-        let (atoms, truncated) = if params.path.is_none() && atoms.len() > MAX_STALE_ATOMS {
+        let (atoms, truncated) = if atoms.len() > MAX_STALE_ATOMS {
             (atoms[..MAX_STALE_ATOMS].to_vec(), true)
         } else {
             (atoms, false)
@@ -311,6 +313,7 @@ impl LoryServer {
             params.directives.as_deref(),
             params.tested.as_deref(),
             params.not_tested.as_deref(),
+            params.files.as_deref(),
         )
     }
 

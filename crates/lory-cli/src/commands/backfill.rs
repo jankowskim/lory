@@ -116,7 +116,7 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
     })?;
 
     rt.block_on(async {
-        // Get candidate count for progress bar
+        // Get candidate count for progress bar (reuse for run to avoid double dry_run)
         let candidates = engine.dry_run().map_err(lory_core::LoryError::Backfill)?;
         let eligible_count = candidates
             .iter()
@@ -138,12 +138,12 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
             "anthropic" => {
                 let provider =
                     AnthropicClient::from_env(&model).map_err(lory_core::LoryError::Backfill)?;
-                run_with_provider(&engine, &provider, eligible_count).await
+                run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
             "openai" => {
                 let provider =
                     OpenAIClient::from_env(&model).map_err(lory_core::LoryError::Backfill)?;
-                run_with_provider(&engine, &provider, eligible_count).await
+                run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
             other => {
                 eprintln!(
@@ -159,6 +159,7 @@ async fn run_with_provider<P: lory_core::backfill::llm::LlmProvider>(
     engine: &BackfillEngine,
     provider: &P,
     eligible_count: usize,
+    candidates: Vec<lory_core::backfill::engine::BackfillCandidate>,
 ) -> Result<(), lory_core::LoryError> {
     let pb = ProgressBar::new(eligible_count as u64);
     pb.set_style(
@@ -181,7 +182,7 @@ async fn run_with_provider<P: lory_core::backfill::llm::LlmProvider>(
     };
 
     let result = engine
-        .run(provider, Some(&progress_cb))
+        .run(provider, Some(&progress_cb), Some(candidates))
         .await
         .map_err(lory_core::LoryError::Backfill)?;
 

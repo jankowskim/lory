@@ -203,13 +203,16 @@ impl QueryEngine {
 
     /// Knowledge coverage map.
     ///
-    /// Analyzes which files under `path` have associated lory atoms and
-    /// which do not. Reports the number of atoms and the most recent
-    /// atom timestamp for each covered file.
+    /// Reports files under `path` that have associated lory atoms, along
+    /// with atom counts and the most recent atom timestamp per file.
     ///
-    /// Note: `uncovered` is currently empty because without access to the
-    /// git working tree, we can only report files the index knows about.
-    /// Future versions may compare against `git ls-files`.
+    /// **Important:** This only reports files the index knows about (i.e.,
+    /// files that appear in at least one indexed commit). It cannot detect
+    /// files with *no* lory context because it has no access to the full
+    /// working tree. As a result, `uncovered` is always empty and
+    /// `coverage_pct` is not set (always 0). Use the CLI `lory coverage`
+    /// command for a more complete picture that merges index data with
+    /// the repository file list.
     pub fn coverage(&self, path: &str) -> Result<CoverageReport, IndexError> {
         let rows = self.store.query_file_coverage(path)?;
 
@@ -228,17 +231,15 @@ impl QueryEngine {
             .collect();
 
         let total_files = covered.len();
-        let coverage_pct = if total_files == 0 {
-            0.0
-        } else {
-            100.0 // all known files are covered by definition
-        };
 
         Ok(CoverageReport {
             covered,
             uncovered: Vec::new(),
             total_files,
-            coverage_pct,
+            // Engine-level coverage cannot determine a meaningful percentage
+            // because it only sees indexed files. The CLI coverage command
+            // computes a real percentage by merging with the repo file list.
+            coverage_pct: 0.0,
         })
     }
 }
@@ -326,6 +327,11 @@ pub struct DirectiveResult {
 }
 
 /// Coverage report for a path.
+///
+/// Note: When produced by [`QueryEngine::coverage`], `coverage_pct` is
+/// always 0 because the engine only sees indexed files and cannot compute
+/// a meaningful ratio. The CLI `lory coverage` command populates this
+/// field by comparing against the full repository file list.
 #[derive(Debug)]
 pub struct CoverageReport {
     /// Files that have at least one associated lory atom.
@@ -334,7 +340,9 @@ pub struct CoverageReport {
     pub uncovered: Vec<String>,
     /// Total files analyzed.
     pub total_files: usize,
-    /// Percentage of files with at least one atom (0.0–100.0).
+    /// Percentage of files with at least one atom (0.0-100.0).
+    /// Only meaningful when set by the CLI coverage command;
+    /// the engine-level query leaves this at 0.0.
     pub coverage_pct: f64,
 }
 
@@ -753,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn coverage_pct_all_covered() {
+    fn coverage_pct_is_zero_at_engine_level() {
         let (mut engine, _dir) = test_engine_with_store();
         engine
             .store
@@ -762,7 +770,9 @@ mod tests {
 
         let report = engine.coverage("src/auth/").unwrap();
         assert_eq!(report.total_files, 1);
-        assert!((report.coverage_pct - 100.0).abs() < f64::EPSILON);
+        // Engine-level coverage_pct is always 0 because the engine cannot
+        // determine uncovered files (only the CLI can).
+        assert!((report.coverage_pct).abs() < f64::EPSILON);
     }
 
     #[test]

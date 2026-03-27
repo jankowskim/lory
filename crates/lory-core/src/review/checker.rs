@@ -87,8 +87,14 @@ pub fn run_review(
     let mut changed_files: Vec<String> = diff.file_diffs.keys().cloned().collect();
     changed_files.sort();
 
-    // Query all record types per path (3 cached-statement queries per path;
-    // pre-tokenize each file's corpus for O(1) keyword lookup).
+    // Snapshot today's date once, outside the loop, so we don't call
+    // Utc::now() on every constraint in every file.
+    let today = chrono::Utc::now().date_naive();
+
+    // TODO(lory-2as): This loop issues 3 SQL queries per file (constraints,
+    // rejections, directives).  For large diffs this is an N+1 pattern.
+    // Future optimisation: add batch query methods to QueryEngine/IndexStore
+    // that accept a slice of paths and return results keyed by path.
     for (path, added_lines) in &diff.file_diffs {
         let corpus = added_lines.to_lowercase();
         let corpus_words = tokenize_corpus(&corpus);
@@ -118,7 +124,7 @@ pub fn run_review(
                         &cr.record.timestamp[..10.min(cr.record.timestamp.len())],
                         "%Y-%m-%d",
                     ) {
-                        let days = (chrono::Utc::now().date_naive() - ts).num_days();
+                        let days = (today - ts).num_days();
                         explanation.push_str(&format!(
                             " (note: this constraint is {days} days old and may be outdated)"
                         ));

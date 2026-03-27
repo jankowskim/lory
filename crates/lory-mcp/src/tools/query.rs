@@ -44,7 +44,7 @@ pub fn lory_context(
 
     if result.atoms.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(format!(
-            "No decision context found for path: {path}"
+            "No decision context found for path: {}", sanitize(path)
         ))]));
     }
 
@@ -87,7 +87,7 @@ pub fn lory_constraints(
 
     if results.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(format!(
-            "No constraints found for path: {path}"
+            "No constraints found for path: {}", sanitize(path)
         ))]));
     }
 
@@ -109,8 +109,8 @@ pub fn lory_rejected(
 
     if results.is_empty() {
         let msg = match keyword {
-            Some(kw) => format!("No rejected alternatives matching '{kw}' for path: {path}"),
-            None => format!("No rejected alternatives found for path: {path}"),
+            Some(kw) => format!("No rejected alternatives matching '{}' for path: {}", sanitize(kw), sanitize(path)),
+            None => format!("No rejected alternatives found for path: {}", sanitize(path)),
         };
         return Ok(CallToolResult::success(vec![Content::text(msg)]));
     }
@@ -129,7 +129,7 @@ pub fn lory_directives(engine: &QueryEngine, path: &str) -> Result<CallToolResul
 
     if results.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(format!(
-            "No directives found for path: {path}"
+            "No directives found for path: {}", sanitize(path)
         ))]));
     }
 

@@ -24,7 +24,7 @@ pub fn lory_stale_from_atoms(
 ) -> Result<CallToolResult, McpError> {
     if atoms.is_empty() {
         let msg = match path {
-            Some(p) => format!("No atoms found for path: {p}"),
+            Some(p) => format!("No atoms found for path: {}", sanitize(p)),
             None => "No atoms found in repository.".to_string(),
         };
         return Ok(CallToolResult::success(vec![Content::text(msg)]));
@@ -88,11 +88,9 @@ fn format_stale_compact(findings: &[StaleFinding]) -> String {
 fn format_coverage_compact(report: &lory_core::query::engine::CoverageReport) -> String {
     let mut out = String::new();
     let covered_count = report.covered.len();
-    let _ = writeln!(
-        out,
-        "coverage: {covered_count}/{} ({:.1}%)",
-        report.total_files, report.coverage_pct
-    );
+    // Engine-level coverage only knows about indexed files, so we report
+    // the count rather than a misleading percentage.
+    let _ = writeln!(out, "coverage: {covered_count} files with lory context");
     for fc in &report.covered {
         let date = fc.latest_atom.format("%Y-%m-%d");
         let _ = writeln!(

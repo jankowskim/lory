@@ -42,8 +42,8 @@ Add to your Claude Code MCP configuration:
 {
   "mcpServers": {
     "lory": {
-      "command": "lory",
-      "args": ["mcp", "--transport", "stdio"]
+      "command": "lory-mcp",
+      "args": ["--transport", "stdio"]
     }
   }
 }

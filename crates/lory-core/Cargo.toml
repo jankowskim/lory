@@ -26,7 +26,12 @@ chrono = { workspace = true }
 thiserror = { workspace = true }
 # Structured logging
 tracing = { workspace = true }
-# HTTP client for LLM API calls (backfill engine, optional)
+# HTTP client for LLM API calls (backfill engine, optional).
+# NOTE (lory-76j, lory-zgu): We use default-features = false to avoid pulling
+# in native-tls. The "rustls" feature uses rustls + platform verifier. Do NOT
+# add the "http3" feature — it pulls in quinn, which causes build issues on
+# some platforms. If quinn appears in Cargo.lock, run `cargo update` to clean
+# stale transitive deps.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"], optional = true }
 # Async runtime (needed by backfill, optional)
 tokio = { workspace = true, optional = true }

@@ -13,7 +13,8 @@
 //! 4. Once the budget is exhausted, stop including atoms.
 //! 5. If there are omitted atoms, generate a summary string describing
 //!    what was left out (count and types of atoms).
-//! 6. The summary itself consumes budget — only include it if it fits.
+//! 6. The summary is always included as metadata — it does not count
+//!    against the token budget.
 //!
 //! # Token estimation
 //!
@@ -45,7 +46,8 @@ pub struct BudgetResult {
     pub included_tokens: u32,
     /// Number of atoms that were omitted.
     pub omitted_count: usize,
-    /// Human-readable summary of omitted atoms, if it fits in remaining budget.
+    /// Human-readable summary of omitted atoms (always included as metadata,
+    /// not counted against the token budget). `None` when no atoms are omitted.
     /// Example: `"3 additional atoms omitted (2 with constraints, 1 with directives)"`
     pub summary: Option<String>,
 }
@@ -117,9 +119,9 @@ pub fn estimate_tokens(atom: &LoryAtom) -> u32 {
 ///
 /// # Budget summary
 ///
-/// If atoms are omitted, a summary string is generated describing the
-/// omitted content. The summary is only included if its own token cost
-/// fits within the remaining budget.
+/// If atoms are omitted, a summary string is always generated describing
+/// the omitted content. The summary is metadata and does not count
+/// against the token budget.
 #[must_use]
 pub fn trim_to_budget(atoms: Vec<ScoredAtom>, budget: u32) -> BudgetResult {
     let mut included = Vec::new();

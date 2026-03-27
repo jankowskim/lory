@@ -32,6 +32,7 @@ pub fn lory_commit(
     directives: Option<&[String]>,
     tested: Option<&[String]>,
     not_tested: Option<&[String]>,
+    files: Option<&[String]>,
 ) -> Result<CallToolResult, McpError> {
     let mut builder = CommitBuilder::new().intent(intent);
 
@@ -122,7 +123,9 @@ pub fn lory_commit(
     })?;
 
     // Create the commit
-    let oid = lory_core::author::commit::create_commit(repo_root, &message, None)
+    let file_refs: Option<Vec<&str>> = files.map(|f| f.iter().map(|s| s.as_str()).collect());
+    let files_slice: Option<&[&str]> = file_refs.as_deref();
+    let oid = lory_core::author::commit::create_commit(repo_root, &message, files_slice)
         .map_err(|e| McpError::internal_error(format!("failed to create commit: {e}"), None))?;
 
     let short_oid = &oid[..7.min(oid.len())];

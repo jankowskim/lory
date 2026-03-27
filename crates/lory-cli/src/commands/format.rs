@@ -931,13 +931,13 @@ mod tests {
     #[test]
     fn sanitize_strips_ansi_escape_sequences() {
         let input = "\x1b[31mRED\x1b[0m normal";
-        assert_eq!(sanitize(input), "[31mRED[0m normal");
+        assert_eq!(sanitize(input), "RED normal");
     }
 
     #[test]
     fn sanitize_strips_screen_clear() {
         let input = "\x1b[2J\x1b[H cleared";
-        assert_eq!(sanitize(input), "[2J[H cleared");
+        assert_eq!(sanitize(input), " cleared");
     }
 
     #[test]
@@ -992,5 +992,194 @@ mod tests {
         assert_eq!(floor_char_boundary(s, 5), 3); // mid-char → snap to 3
         assert_eq!(floor_char_boundary(s, 9), 9); // end
         assert_eq!(floor_char_boundary(s, 100), 9); // beyond end
+    }
+
+    // ── format_review_compact (lory-9yo) ─────────────────────────────
+
+    #[test]
+    fn format_review_compact_covers_all_finding_kinds() {
+        let report = ReviewReport {
+            base_ref: "main".to_string(),
+            head_ref: "feature-branch".to_string(),
+            changed_files: vec![
+                "src/auth.rs".to_string(),
+                "src/handler.rs".to_string(),
+                "src/lib.rs".to_string(),
+            ],
+            findings: vec![
+                ReviewFinding {
+                    kind: FindingKind::ConstraintViolation {
+                        content: "Must not add latency".to_string(),
+                        commit_hash: "a1b2c3d4e5f6789".to_string(),
+                        timestamp: "2024-03-15T10:30:00Z".to_string(),
+                        matched_keywords: vec!["latency".to_string()],
+                    },
+                    severity: ReviewSeverity::Violation,
+                    diff_path: "src/auth.rs".to_string(),
+                    match_score: 0.85,
+                    explanation: "constraint violated".to_string(),
+                },
+                ReviewFinding {
+                    kind: FindingKind::RejectionReimplemented {
+                        alternative: "Use polling".to_string(),
+                        reason: "too slow".to_string(),
+                        commit_hash: "b2c3d4e5f6a7890".to_string(),
+                        timestamp: "2024-03-16T12:00:00Z".to_string(),
+                        matched_keywords: vec!["polling".to_string()],
+                    },
+                    severity: ReviewSeverity::Violation,
+                    diff_path: "src/handler.rs".to_string(),
+                    match_score: 0.72,
+                    explanation: "rejected approach reimplemented".to_string(),
+                },
+                ReviewFinding {
+                    kind: FindingKind::DirectiveRelevant {
+                        content: "Error handling intentionally broad".to_string(),
+                        commit_hash: "c3d4e5f6a7b8901".to_string(),
+                        timestamp: "2024-03-17T08:00:00Z".to_string(),
+                    },
+                    severity: ReviewSeverity::Warning,
+                    diff_path: "src/lib.rs".to_string(),
+                    match_score: 0.60,
+                    explanation: "directive applies".to_string(),
+                },
+            ],
+            violation_count: 2,
+            warning_count: 1,
+        };
+
+        let output = format_review_report(&report, Format::Compact);
+
+        // Severity labels present
+        assert!(output.contains("VIOLATION"), "expected VIOLATION label");
+        assert!(output.contains("WARNING"), "expected WARNING label");
+
+        // Constraint content
+        assert!(
+            output.contains("Must not add latency"),
+            "expected constraint content"
+        );
+
+        // Rejection with alternative | reason format
+        assert!(
+            output.contains("Use polling"),
+            "expected rejected alternative"
+        );
+        assert!(
+            output.contains("too slow"),
+            "expected rejection reason"
+        );
+        assert!(
+            output.contains("\"Use polling\" | \"too slow\""),
+            "expected alternative | reason format"
+        );
+
+        // Directive content
+        assert!(
+            output.contains("Error handling intentionally broad"),
+            "expected directive content"
+        );
+    }
+
+    // ── format_review_report JSON (lory-1mo) ─────────────────────────
+
+    #[test]
+    fn format_review_report_json_has_required_fields() {
+        let report = ReviewReport {
+            base_ref: "main".to_string(),
+            head_ref: "HEAD".to_string(),
+            changed_files: vec!["src/auth.rs".to_string()],
+            findings: vec![
+                ReviewFinding {
+                    kind: FindingKind::ConstraintViolation {
+                        content: "Must not add latency".to_string(),
+                        commit_hash: "a1b2c3d4e5f6789".to_string(),
+                        timestamp: "2024-03-15T10:30:00Z".to_string(),
+                        matched_keywords: vec!["latency".to_string()],
+                    },
+                    severity: ReviewSeverity::Violation,
+                    diff_path: "src/auth.rs".to_string(),
+                    match_score: 0.85,
+                    explanation: "constraint violated".to_string(),
+                },
+                ReviewFinding {
+                    kind: FindingKind::DirectiveRelevant {
+                        content: "Keep it simple".to_string(),
+                        commit_hash: "b2c3d4e5f6a7890".to_string(),
+                        timestamp: "2024-03-16T12:00:00Z".to_string(),
+                    },
+                    severity: ReviewSeverity::Warning,
+                    diff_path: "src/auth.rs".to_string(),
+                    match_score: 0.55,
+                    explanation: "directive relevant".to_string(),
+                },
+            ],
+            violation_count: 1,
+            warning_count: 1,
+        };
+
+        let output = format_review_report(&report, Format::Json);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&output).expect("output must be valid JSON");
+
+        // Top-level fields
+        assert_eq!(parsed["base_ref"], "main");
+        assert_eq!(parsed["head_ref"], "HEAD");
+        assert_eq!(parsed["violation_count"], 1);
+        assert_eq!(parsed["warning_count"], 1);
+
+        // Findings array
+        let findings = parsed["findings"]
+            .as_array()
+            .expect("findings must be an array");
+        assert_eq!(findings.len(), 2);
+    }
+
+    // ── format_review_report human with RejectionReimplemented (lory-aya) ──
+
+    #[test]
+    fn format_review_report_human_rejection_reimplemented() {
+        let report = ReviewReport {
+            base_ref: "develop".to_string(),
+            head_ref: "feature-x".to_string(),
+            changed_files: vec!["src/handler.rs".to_string()],
+            findings: vec![ReviewFinding {
+                kind: FindingKind::RejectionReimplemented {
+                    alternative: "Use polling".to_string(),
+                    reason: "too slow for real-time".to_string(),
+                    commit_hash: "d4e5f6a7b8c9012".to_string(),
+                    timestamp: "2024-04-01T09:00:00Z".to_string(),
+                    matched_keywords: vec!["polling".to_string(), "timer".to_string()],
+                },
+                severity: ReviewSeverity::Violation,
+                diff_path: "src/handler.rs".to_string(),
+                match_score: 0.78,
+                explanation: "reimplements rejected approach".to_string(),
+            }],
+            violation_count: 1,
+            warning_count: 0,
+        };
+
+        let output = format_review_report(&report, Format::Human);
+
+        // Rejected alternative and reason with arrow
+        assert!(
+            output.contains("Rejected: \"Use polling\""),
+            "expected rejected alternative"
+        );
+        assert!(
+            output.contains("\"too slow for real-time\""),
+            "expected rejection reason"
+        );
+        assert!(
+            output.contains("\u{2192}"),
+            "expected arrow between alternative and reason"
+        );
+
+        // Commit hash (short form)
+        assert!(output.contains("d4e5f6a"), "expected short commit hash");
+
+        // Score
+        assert!(output.contains("Score: 0.78"), "expected match score");
     }
 }

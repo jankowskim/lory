@@ -89,6 +89,10 @@ fn command_descriptions() -> BTreeMap<String, String> {
         "lory commit --from-json <json> — create lory-enriched commit".into(),
     );
     m.insert(
+        "review".into(),
+        "lory review [--base <ref>|--staged] — check changes against decision context".into(),
+    );
+    m.insert(
         "validate".into(),
         "lory validate [--count <n>] — check recent commits".into(),
     );
