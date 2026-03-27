@@ -93,7 +93,7 @@ impl BackfillEngine {
     /// Dry-run: identify candidates without calling LLM or writing notes.
     pub fn dry_run(&self) -> Result<Vec<BackfillCandidate>, super::BackfillError> {
         if self.config.range.is_some() {
-            warn!("--range is not yet implemented; the full history will be processed");
+            eprintln!("warning: --range is not yet implemented; the full history will be processed");
         }
         let parser = GitParser::open(&self.repo_path)?;
         let atoms = parser.walk_all()?;
@@ -111,11 +111,16 @@ impl BackfillEngine {
                 .map(|d| d.lines().count())
                 .unwrap_or(0);
 
+            let message_summary = match &atom.body {
+                Some(body) => format!("{}\n{}", atom.intent, body),
+                None => atom.intent.clone(),
+            };
+
             candidates.push(BackfillCandidate {
                 commit_hash: atom.commit_hash.clone(),
                 timestamp: atom.timestamp,
                 author: format!("{} <{}>", atom.author.name, atom.author.email),
-                message_summary: atom.intent.clone(),
+                message_summary,
                 diff_lines,
                 skip_reason,
             });
@@ -751,5 +756,39 @@ mod tests {
         assert!(content.contains("Scope-risk: narrow"));
         assert!(content.contains("Directive: Watch perf"));
         assert!(content.contains("Tested: Unit tests"));
+    }
+
+    #[test]
+    fn format_note_content_empty_reason_rejection() {
+        let atom = LoryAtom {
+            commit_hash: "def5678".to_string(),
+            timestamp: Utc::now(),
+            author: Author {
+                name: "Test".to_string(),
+                email: "test@test.com".to_string(),
+            },
+            files_changed: vec![],
+            intent: "Test".to_string(),
+            body: None,
+            constraints: vec![],
+            rejected: vec![crate::atom::Rejection {
+                alternative: "Alternative".to_string(),
+                reason: String::new(),
+            }],
+            confidence: None,
+            scope_risk: None,
+            reversibility: None,
+            directives: vec![],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: AtomSource::Backfilled,
+        };
+
+        let content = format_note_content(&atom);
+        assert_eq!(content, "Rejected: Alternative");
+        // Must NOT contain a pipe separator when reason is empty
+        assert!(!content.contains('|'));
     }
 }

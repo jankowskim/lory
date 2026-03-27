@@ -7,6 +7,7 @@
 use std::fmt::Write;
 
 use clap::Args as ClapArgs;
+use lory_core::output::sanitize;
 
 use super::Format;
 
@@ -130,8 +131,8 @@ fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding) {
         "\u{26a0} {label} ({:.2}): Constraint from {short_hash} ({date})",
         f.score
     );
-    let _ = writeln!(out, "  \"{}\"", f.atom.intent);
-    let _ = writeln!(out, "  Reason: {}", f.explanation);
+    let _ = writeln!(out, "  \"{}\"", sanitize(&f.atom.intent));
+    let _ = writeln!(out, "  Reason: {}", sanitize(&f.explanation));
 
     let recommendation = match &f.reason {
         lory_core::stale::StaleReason::Contradicted { .. } => {

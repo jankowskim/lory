@@ -14,11 +14,48 @@ use crate::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
 use crate::stale::detector::extract_keywords;
 
 /// Tokenize a corpus string into a set of lowercase words for O(1) keyword lookup.
+///
+/// Hyphens and underscores are both treated as word separators so that
+/// `rate-limit` and `rate_limit` produce the same tokens (`rate`, `limit`).
 fn tokenize_corpus(corpus: &str) -> HashSet<&str> {
     corpus
-        .split(|c: char| !c.is_alphanumeric() && c != '-')
+        .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 2)
         .collect()
+}
+
+/// Check whether a keyword matches the corpus token set, normalizing
+/// hyphens and underscores so that `rate-limit` matches `rate_limit`.
+///
+/// For a plain (non-hyphenated) keyword the check is a simple set lookup.
+/// For a hyphenated keyword like `rate-limit`, we additionally check whether
+/// **all** sub-parts appear in the corpus (e.g. `rate` and `limit`).
+fn keyword_matches(kw: &str, corpus_words: &HashSet<&str>) -> bool {
+    // Direct hit (covers the common case).
+    if corpus_words.contains(kw) {
+        return true;
+    }
+    // Try the opposite separator: swap hyphens ↔ underscores.
+    if kw.contains('-') {
+        let alt = kw.replace('-', "_");
+        if corpus_words.contains(alt.as_str()) {
+            return true;
+        }
+        // Also check whether all sub-parts individually appear.
+        if kw.split('-').all(|part| part.len() > 2 && corpus_words.contains(part)) {
+            return true;
+        }
+    }
+    if kw.contains('_') {
+        let alt = kw.replace('_', "-");
+        if corpus_words.contains(alt.as_str()) {
+            return true;
+        }
+        if kw.split('_').all(|part| part.len() > 2 && corpus_words.contains(part)) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Minimum keyword overlap ratio to flag a constraint violation.
@@ -65,7 +102,7 @@ pub fn run_review(
             }
             let matched: Vec<_> = keywords
                 .iter()
-                .filter(|kw| corpus_words.contains(kw.as_str()))
+                .filter(|kw| keyword_matches(kw.as_str(), &corpus_words))
                 .cloned()
                 .collect();
             let ratio = matched.len() as f64 / keywords.len() as f64;
@@ -111,7 +148,7 @@ pub fn run_review(
             }
             let matched: Vec<_> = keywords
                 .iter()
-                .filter(|kw| corpus_words.contains(kw.as_str()))
+                .filter(|kw| keyword_matches(kw.as_str(), &corpus_words))
                 .cloned()
                 .collect();
             let ratio = matched.len() as f64 / keywords.len() as f64;
@@ -455,6 +492,54 @@ mod tests {
         let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
         // Should NOT flag — constraint has only 1 keyword
         assert_eq!(report.violation_count, 0);
+    }
+
+    #[test]
+    fn hyphen_underscore_normalization_matches() {
+        // Constraint uses "rate-limit" but code uses "rate_limit" (underscores).
+        let atom = make_atom(
+            "ggg7777ggg7777",
+            &["src/api/handler.rs"],
+            &["Never disable rate-limit checks on the API gateway"],
+            &[],
+            &[],
+            30,
+        );
+        let engine = engine_with_atoms(&[atom]);
+        let diff = diff_with(&[(
+            "src/api/handler.rs",
+            "fn disable_rate_limit_checks() { gateway.set_rate_limit(false) }",
+        )]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert_eq!(
+            report.violation_count, 1,
+            "rate-limit in constraint should match rate_limit in code"
+        );
+    }
+
+    #[test]
+    fn underscore_keyword_matches_hyphenated_corpus() {
+        // Code uses "rate-limit" (hyphens) and constraint has "rate_limit" (underscores).
+        let atom = make_atom(
+            "hhh8888hhh8888",
+            &["src/api/handler.rs"],
+            &["Never disable rate_limit checks on the API gateway"],
+            &[],
+            &[],
+            30,
+        );
+        let engine = engine_with_atoms(&[atom]);
+        let diff = diff_with(&[(
+            "src/api/handler.rs",
+            "fn disable_rate-limit_checks() { gateway.set-rate-limit(false) }",
+        )]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert_eq!(
+            report.violation_count, 1,
+            "rate_limit in constraint should match rate-limit in code"
+        );
     }
 
     #[test]

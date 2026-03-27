@@ -171,19 +171,34 @@ pub fn from_interactive<R: BufRead, W: Write>(
     Ok(builder)
 }
 
-/// Stage all changes and create a git commit with the given message.
+/// Stage changes and create a git commit with the given message.
 ///
-/// Opens the repo at `repo_path`, stages all changes (`git add -A`),
-/// verifies there are changes to commit, then creates the commit.
+/// Opens the repo at `repo_path`, stages changes, verifies there are
+/// changes to commit, then creates the commit.
+/// When `files` is `Some`, only the listed paths are staged.
+/// When `files` is `None`, all working-tree changes are staged (`git add -A`).
 /// Returns the new commit's OID as a hex string.
-pub fn create_commit(repo_path: &Path, message: &str) -> Result<String, CommitError> {
+pub fn create_commit(
+    repo_path: &Path,
+    message: &str,
+    files: Option<&[&str]>,
+) -> Result<String, CommitError> {
     let repo = git2::Repository::open(repo_path)?;
 
-    // Stage all changes (add new, update modified, remove deleted)
     let mut index = repo.index()?;
-    index.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)?;
-    // Also remove deleted files from the index
-    index.update_all(["*"].iter(), None)?;
+    match files {
+        Some(paths) => {
+            for path in paths {
+                index.add_path(std::path::Path::new(path))?;
+            }
+        }
+        None => {
+            // Stage all changes (add new, update modified, remove deleted)
+            index.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)?;
+            // Also remove deleted files from the index
+            index.update_all(["*"].iter(), None)?;
+        }
+    }
     index.write()?;
 
     // Write the index as a tree
@@ -548,7 +563,7 @@ mod tests {
         // Create a file
         std::fs::write(path.join("hello.txt"), "hello world").unwrap();
 
-        let oid = create_commit(&path, "Initial commit\n\nConstraint: test constraint").unwrap();
+        let oid = create_commit(&path, "Initial commit\n\nConstraint: test constraint", None).unwrap();
         assert!(!oid.is_empty());
 
         // Verify the commit exists and has the right message
@@ -565,10 +580,10 @@ mod tests {
 
         // Create initial commit with a file
         std::fs::write(path.join("hello.txt"), "hello").unwrap();
-        create_commit(&path, "Initial commit").unwrap();
+        create_commit(&path, "Initial commit", None).unwrap();
 
         // Try to commit again with no changes
-        let result = create_commit(&path, "Empty commit");
+        let result = create_commit(&path, "Empty commit", None);
         assert!(matches!(result, Err(CommitError::NothingToCommit)));
     }
 
@@ -578,7 +593,7 @@ mod tests {
 
         // Write a file and commit (no HEAD yet)
         std::fs::write(path.join("file.txt"), "content").unwrap();
-        let oid = create_commit(&path, "First commit").unwrap();
+        let oid = create_commit(&path, "First commit", None).unwrap();
         assert!(!oid.is_empty());
 
         // Verify it has no parents
@@ -593,13 +608,13 @@ mod tests {
 
         // Initial commit
         std::fs::write(path.join("a.txt"), "a").unwrap();
-        create_commit(&path, "Initial").unwrap();
+        create_commit(&path, "Initial", None).unwrap();
 
         // Make multiple changes
         std::fs::write(path.join("b.txt"), "new file").unwrap();
         std::fs::write(path.join("a.txt"), "modified").unwrap();
 
-        let oid = create_commit(&path, "Second commit").unwrap();
+        let oid = create_commit(&path, "Second commit", None).unwrap();
         assert!(!oid.is_empty());
 
         // Verify both files are in the commit's tree
@@ -626,7 +641,7 @@ mod tests {
 
         // Create a file and commit
         std::fs::write(path.join("auth.rs"), "fn refresh() {}").unwrap();
-        create_commit(&path, &message).unwrap();
+        create_commit(&path, &message, None).unwrap();
 
         // Read the commit back and parse it
         let repo = git2::Repository::open(&path).unwrap();
@@ -714,12 +729,12 @@ mod tests {
         // Create initial commit with two files
         std::fs::write(path.join("a.txt"), "keep").unwrap();
         std::fs::write(path.join("b.txt"), "delete me").unwrap();
-        create_commit(&path, "Initial").unwrap();
+        create_commit(&path, "Initial", None).unwrap();
 
         // Delete one file
         std::fs::remove_file(path.join("b.txt")).unwrap();
 
-        let oid = create_commit(&path, "Remove b.txt").unwrap();
+        let oid = create_commit(&path, "Remove b.txt", None).unwrap();
         assert!(!oid.is_empty());
 
         // Verify b.txt is gone from the tree
@@ -736,7 +751,7 @@ mod tests {
 
         // Create initial commit
         std::fs::write(path.join("a.txt"), "v1").unwrap();
-        create_commit(&path, "Initial").unwrap();
+        create_commit(&path, "Initial", None).unwrap();
 
         // Detach HEAD
         {
@@ -747,7 +762,7 @@ mod tests {
 
         // Create a new file and commit in detached state
         std::fs::write(path.join("b.txt"), "detached").unwrap();
-        let oid = create_commit(&path, "Detached commit").unwrap();
+        let oid = create_commit(&path, "Detached commit", None).unwrap();
         assert!(!oid.is_empty());
     }
 

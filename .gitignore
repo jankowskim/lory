@@ -17,3 +17,6 @@ Thumbs.db
 # Dolt database files (added by bd init)
 .dolt/
 *.db
+
+# Beads issue snapshots (local-only)
+beads-issues*.md

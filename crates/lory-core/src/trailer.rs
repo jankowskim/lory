@@ -252,19 +252,28 @@ pub fn parse_reversibility(value: &str) -> Option<Reversibility> {
 /// existing atom (spec Section 4.3 rule 6).
 pub(crate) fn apply_trailers(atom: &mut LoryAtom, trailers: &[Trailer]) {
     for trailer in trailers {
-        match trailer.key.to_lowercase().as_str() {
-            "constraint" => atom.constraints.push(trailer.value.clone()),
-            "rejected" => atom.rejected.push(parse_rejection(&trailer.value)),
-            "confidence" => atom.confidence = parse_confidence(&trailer.value),
-            "scope-risk" => atom.scope_risk = parse_scope_risk(&trailer.value),
-            "reversibility" => atom.reversibility = parse_reversibility(&trailer.value),
-            "directive" => atom.directives.push(trailer.value.clone()),
-            "tested" => atom.tested.push(trailer.value.clone()),
-            "not-tested" => atom.not_tested.push(trailer.value.clone()),
-            "related" => atom.related.push(trailer.value.clone()),
-            _ => atom
-                .extensions
-                .push((trailer.key.clone(), trailer.value.clone())),
+        let key = trailer.key.as_str();
+        if key.eq_ignore_ascii_case("constraint") {
+            atom.constraints.push(trailer.value.clone());
+        } else if key.eq_ignore_ascii_case("rejected") {
+            atom.rejected.push(parse_rejection(&trailer.value));
+        } else if key.eq_ignore_ascii_case("confidence") {
+            atom.confidence = parse_confidence(&trailer.value);
+        } else if key.eq_ignore_ascii_case("scope-risk") {
+            atom.scope_risk = parse_scope_risk(&trailer.value);
+        } else if key.eq_ignore_ascii_case("reversibility") {
+            atom.reversibility = parse_reversibility(&trailer.value);
+        } else if key.eq_ignore_ascii_case("directive") {
+            atom.directives.push(trailer.value.clone());
+        } else if key.eq_ignore_ascii_case("tested") {
+            atom.tested.push(trailer.value.clone());
+        } else if key.eq_ignore_ascii_case("not-tested") {
+            atom.not_tested.push(trailer.value.clone());
+        } else if key.eq_ignore_ascii_case("related") {
+            atom.related.push(trailer.value.clone());
+        } else {
+            atom.extensions
+                .push((trailer.key.clone(), trailer.value.clone()));
         }
     }
 }
@@ -309,10 +318,15 @@ pub fn message_to_atom(
 
     // Determine which lines are body (between intent and trailer block).
     // Body starts after the first line (intent) and ends before the trailer block.
-    // The trailer block is the last `trailer_count` lines of the message.
+    // We must account for trailing blank lines that parse_trailers skips,
+    // so compute the end of non-blank content the same way parse_trailers does.
     let total_lines = lines.len();
     let body_end = if trailer_count > 0 {
-        total_lines - trailer_count
+        let scan_end = lines
+            .iter()
+            .rposition(|l| !l.trim().is_empty())
+            .map_or(0, |i| i + 1);
+        scan_end - trailer_count
     } else {
         total_lines
     };

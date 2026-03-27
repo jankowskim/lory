@@ -253,12 +253,30 @@ impl LoryServer {
             (atoms, sc)
         }; // lock released here
 
-        analysis::lory_stale_from_atoms(
+        // Limit atom count when scanning the whole repository to avoid
+        // unbounded memory/CPU usage (see beads issue lory-ajj).
+        const MAX_STALE_ATOMS: usize = 1000;
+        let (atoms, truncated) = if params.path.is_none() && atoms.len() > MAX_STALE_ATOMS {
+            (atoms[..MAX_STALE_ATOMS].to_vec(), true)
+        } else {
+            (atoms, false)
+        };
+
+        let mut result = analysis::lory_stale_from_atoms(
             &atoms,
             &stale_config,
             &self.repo_root,
             params.path.as_deref(),
-        )
+        )?;
+
+        if truncated {
+            result.content.push(rmcp::model::Content::text(format!(
+                "\n[Note: Results truncated to first {MAX_STALE_ATOMS} atoms. \
+                 Specify a path to narrow the scope.]"
+            )));
+        }
+
+        Ok(result)
     }
 
     #[tool(

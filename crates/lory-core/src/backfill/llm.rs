@@ -383,4 +383,38 @@ mod tests {
         assert!(debug.contains("REDACTED"));
         assert!(!debug.contains("sk-openai-secret-99999"));
     }
+
+    #[test]
+    fn sanitize_error_body_short_unchanged() {
+        let short = "Bad request: invalid model";
+        let result = sanitize_error_body(short);
+        assert_eq!(result, short);
+    }
+
+    #[test]
+    fn sanitize_error_body_long_truncated() {
+        let long = "x".repeat(300);
+        let result = sanitize_error_body(&long);
+        assert!(result.ends_with("... [truncated]"));
+        // The prefix before the suffix should be exactly 200 chars
+        let prefix = result.strip_suffix("... [truncated]").unwrap();
+        assert_eq!(prefix.len(), 200);
+    }
+
+    #[test]
+    fn sanitize_error_body_multibyte_boundary() {
+        // Build a string where the 200-byte boundary falls inside a multibyte char.
+        // 'é' is 2 bytes in UTF-8. Fill 199 ASCII bytes then add 'é' (bytes 199..201).
+        let mut input = "a".repeat(199);
+        input.push('é');
+        input.push_str(&"b".repeat(50));
+        assert!(input.len() > 200);
+
+        let result = sanitize_error_body(&input);
+        // Must not panic and must be valid UTF-8 (String guarantees that).
+        assert!(result.ends_with("... [truncated]"));
+        let prefix = result.strip_suffix("... [truncated]").unwrap();
+        // Boundary should back up to 199 (before the multibyte char)
+        assert_eq!(prefix.len(), 199);
+    }
 }

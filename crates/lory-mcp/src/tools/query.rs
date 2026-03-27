@@ -25,7 +25,7 @@ pub fn lory_context(
         .map(|s| {
             // Parse ISO date (YYYY-MM-DD) or full datetime
             chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
-                .map(|d| d.and_hms_opt(0, 0, 0).expect("midnight is always valid"))
+                .map(|d| d.and_time(chrono::NaiveTime::MIN))
                 .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
                 .map(|ndt| ndt.and_utc())
                 .map_err(|e| McpError::invalid_params(format!("invalid 'since' date: {e}"), None))

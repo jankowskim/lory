@@ -54,12 +54,22 @@ fn atom_to_message(atom: &LoryAtom) -> Result<String, super::GitError> {
 pub fn create_commit(
     repo: &git2::Repository,
     atom: &LoryAtom,
+    files: Option<&[&str]>,
 ) -> Result<git2::Oid, super::GitError> {
     let message = atom_to_message(atom)?;
 
     let mut index = repo.index()?;
-    index.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)?;
-    index.update_all(["*"].iter(), None)?;
+    match files {
+        Some(paths) => {
+            for path in paths {
+                index.add_path(std::path::Path::new(path))?;
+            }
+        }
+        None => {
+            index.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)?;
+            index.update_all(["*"].iter(), None)?;
+        }
+    }
     index.write()?;
 
     let tree_oid = index.write_tree()?;

@@ -64,7 +64,7 @@ Lory is a Rust-based CLI tool and optional MCP server that:
 | Database | `rusqlite` (SQLite) | Zero-config embedded DB, single file |
 | CLI framework | `clap` v4 | Derive-based, shell completions, rich help |
 | Serialization | `serde` + `serde_json` | Standard Rust serialization |
-| MCP server | `axum` + `tokio` | Async HTTP, tower middleware |
+| MCP server | `rmcp` + `tokio` | Rust MCP SDK with async runtime |
 | MCP protocol | `rmcp` | Rust MCP SDK |
 | HTTP client | `reqwest` | For LLM API calls (backfill) |
 | Date/time | `chrono` | Timestamp handling |
@@ -132,6 +132,9 @@ lory/
 │   │           ├── commit.rs
 │   │           ├── validate.rs
 │   │           ├── backfill.rs
+│   │           ├── doctor.rs
+│   │           ├── completions.rs
+│   │           ├── format.rs
 │   │           └── init.rs
 │   │
 │   └── lory-mcp/           # MCP server binary
@@ -161,7 +164,7 @@ lory/
 ```
 lory-cli ──→ lory-core ──→ git2, rusqlite, serde, chrono, reqwest
 lory-mcp ──→ lory-core ──→ (same)
-             + axum, tokio, rmcp
+             + rmcp, tokio
 ```
 
 Both binaries are thin adapters over `lory-core`. All business logic lives in the library crate.
@@ -733,7 +736,7 @@ and every PR is automatically checked against the decision context.
 The MCP server runs as a subprocess using stdio transport only:
 
 ```
-lory mcp --transport stdio     # for Claude Code, Cursor, etc.
+lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
 ```
 
 ### 9.2 Tool Definitions
@@ -967,8 +970,9 @@ path_distance_score(atom, query_path):
 
 ### 12.1 File Location
 
-`.lory/config.toml` in the repository root. Created automatically by `lory init`
-with default values. All fields are optional — missing fields use defaults.
+`.lory/config.toml` in the repository root. This file is NOT created by `lory init`
+and must be created manually if non-default settings are needed. When absent, all
+defaults are used. All fields are optional — missing fields use defaults.
 
 ### 12.2 Default Configuration
 
@@ -1016,7 +1020,7 @@ batch_size = 10
 #### `[scoring]` — Relevance scoring weights
 
 Controls how atoms are ranked when a query returns more results than the token budget
-allows. Weights should sum to 1.0 but this is not enforced — they are relative.
+allows. Weights MUST sum to 1.0 (validated at config load time, tolerance ±0.01).
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|

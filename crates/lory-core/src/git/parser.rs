@@ -347,6 +347,10 @@ impl GitParser {
             revwalk.hide(oid)?;
         }
 
+        // Check once whether the notes ref exists, to avoid per-commit lookups
+        // against a missing ref (each would trigger a git2 error path).
+        let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
+
         let mut atoms = Vec::new();
         for oid_result in revwalk {
             let oid = oid_result?;
@@ -366,11 +370,13 @@ impl GitParser {
             // Precedence: note trailers are applied AFTER commit trailers, so for
             // scalar fields (confidence, scope_risk, reversibility) notes win;
             // for list fields (constraints, rejected, directives, etc.) notes append.
-            if let Ok(Some(note_body)) = self.read_note_by_oid(commit.id()) {
-                let note_trailers = crate::trailer::parse_trailers(&note_body);
-                if !note_trailers.is_empty() {
-                    crate::trailer::apply_trailers(&mut atom, &note_trailers);
-                    atom.source = AtomSource::GitNote;
+            if has_notes_ref {
+                if let Ok(Some(note_body)) = self.read_note_by_oid(commit.id()) {
+                    let note_trailers = crate::trailer::parse_trailers(&note_body);
+                    if !note_trailers.is_empty() {
+                        crate::trailer::apply_trailers(&mut atom, &note_trailers);
+                        atom.source = AtomSource::GitNote;
+                    }
                 }
             }
 

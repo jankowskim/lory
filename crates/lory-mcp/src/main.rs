@@ -23,10 +23,6 @@ struct Cli {
     #[arg(long, default_value = "stdio")]
     transport: String,
 
-    /// HTTP port (only with --transport http)
-    #[arg(long, default_value = "3000")]
-    port: u16,
-
     /// Repository path
     #[arg(long, default_value = ".")]
     repo: PathBuf,

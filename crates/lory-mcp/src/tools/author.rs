@@ -122,7 +122,7 @@ pub fn lory_commit(
     })?;
 
     // Create the commit
-    let oid = lory_core::author::commit::create_commit(repo_root, &message)
+    let oid = lory_core::author::commit::create_commit(repo_root, &message, None)
         .map_err(|e| McpError::internal_error(format!("failed to create commit: {e}"), None))?;
 
     let short_oid = &oid[..7.min(oid.len())];

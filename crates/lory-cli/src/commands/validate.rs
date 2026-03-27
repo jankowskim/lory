@@ -5,6 +5,7 @@
 //! See spec Section 8.2: `lory validate`.
 
 use clap::Args as ClapArgs;
+use lory_core::output::sanitize;
 
 use lory_core::author::validator::{
     CommitValidation, ValidationStatus, ValidationSummary, validate_commit,
@@ -84,7 +85,7 @@ fn print_human(validations: &[CommitValidation], summary: &ValidationSummary, st
 
         println!(
             "{symbol} {hash_short} \"{}\" \u{2014} {}/{} checks passed",
-            v.intent,
+            sanitize(&v.intent),
             v.passed_count(),
             v.total_count()
         );

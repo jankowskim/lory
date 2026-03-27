@@ -25,7 +25,7 @@ const CHARS_PER_TOKEN: u32 = 4;
 ///
 /// Truncation is UTF-8 safe — it never splits a multi-byte character.
 pub fn apply_token_budget(output: String, max_tokens: u32) -> String {
-    let max_bytes = (max_tokens * CHARS_PER_TOKEN) as usize;
+    let max_bytes = (max_tokens.saturating_mul(CHARS_PER_TOKEN)) as usize;
     if output.len() <= max_bytes {
         return output;
     }
