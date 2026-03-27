@@ -107,10 +107,11 @@ fn parse_trailer_line(line: &str) -> Option<Trailer> {
 /// # Parsing algorithm
 ///
 /// 1. Split the message into lines.
-/// 2. Walk backwards from the end, collecting lines that match the trailer
-///    pattern `^([A-Za-z-]+): (.+)$`.
-/// 3. Stop at the first non-trailer line (blank line or body text).
-/// 4. Return the collected trailers in their original (forward) order.
+/// 2. Skip any trailing blank/empty lines.
+/// 3. Walk backwards from the last non-blank line, collecting lines that match
+///    the trailer pattern `^([A-Za-z-]+): (.+)$`.
+/// 4. Stop at the first non-trailer line (blank line or body text).
+/// 5. Return the collected trailers in their original (forward) order.
 ///
 /// # Returns
 ///
@@ -122,9 +123,15 @@ fn parse_trailer_line(line: &str) -> Option<Trailer> {
 pub fn parse_trailers(message: &str) -> Vec<Trailer> {
     let lines: Vec<&str> = message.lines().collect();
 
+    // Skip trailing blank lines so they don't halt the backwards scan immediately
+    let scan_end = lines
+        .iter()
+        .rposition(|l| !l.trim().is_empty())
+        .map_or(0, |i| i + 1);
+
     // Walk backwards collecting contiguous trailer lines
     let mut trailers = Vec::new();
-    for line in lines.iter().rev() {
+    for line in lines[..scan_end].iter().rev() {
         if let Some(trailer) = parse_trailer_line(line) {
             trailers.push(trailer);
         } else {

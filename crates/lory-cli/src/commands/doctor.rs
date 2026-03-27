@@ -223,7 +223,10 @@ fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut V
     let gitignore_path = repo_root.join(".gitignore");
     if gitignore_path.is_file() {
         let content = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
-        if content.lines().any(|l| l.trim() == ".lory/index.db") {
+        if content
+            .lines()
+            .any(|l| covers_lory_index_db(l.trim()))
+        {
             checks.push(Check {
                 name: ".gitignore",
                 status: CheckStatus::Ok,
@@ -245,6 +248,14 @@ fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut V
         });
         next_steps.push("Run `lory init` to create .gitignore with .lory/index.db entry.".into());
     }
+}
+
+/// Returns `true` if the gitignore pattern covers `.lory/index.db`.
+///
+/// Recognises the exact entry as well as broader patterns that subsume it:
+/// `.lory/`, `.lory`, and `.lory/*`.
+fn covers_lory_index_db(pattern: &str) -> bool {
+    matches!(pattern, ".lory/index.db" | ".lory/" | ".lory" | ".lory/*")
 }
 
 fn find_mcp_binary() -> bool {

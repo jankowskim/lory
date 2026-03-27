@@ -166,6 +166,17 @@ lory-mcp ──→ lory-core ──→ (same)
 
 Both binaries are thin adapters over `lory-core`. All business logic lives in the library crate.
 
+#### TLS Dependencies
+
+lory uses two separate TLS stacks for different transport layers:
+
+- **SSH (git push/fetch via `git2`)** -- uses the system OpenSSL/LibreSSL via `libgit2-sys`.
+- **HTTPS (LLM API calls via `reqwest`)** -- uses bundled `rustls` (no OpenSSL dependency).
+
+This split is intentional: `reqwest` is configured with `default-features = false` and
+`features = ["rustls-tls"]` to avoid pulling in a second native crypto library (e.g., `ring`
+via `quinn`/`hyper`). The result is a smaller dependency tree with no duplicate crypto backends.
+
 ---
 
 ## 3. Data Models
@@ -608,13 +619,17 @@ COMMANDS:
     commit        Create a lory-enriched commit
     validate      Check recent commits for lory format
     backfill      Annotate historical commits with LLM
+    doctor        Check health of the lory installation
+    completions   Generate shell completions (bash, zsh, fish)
     help          Show help
 
 GLOBAL OPTIONS:
-    --format <FORMAT>       Output format: human, json, compact [default: human]
-    --max-tokens <N>        Limit output to approximately N tokens
     --no-index              Skip index, query git directly (slower)
     --verbose               Enable verbose logging
+    --quiet                 Suppress non-essential output
+    --color <WHEN>          Color output: auto, always, never [default: auto]
+
+NOTE: --format and --max-tokens are per-command options (see individual command docs).
 ```
 
 ### 8.2 Key Command Details
@@ -715,11 +730,10 @@ and every PR is automatically checked against the decision context.
 
 ### 9.1 Server Configuration
 
-The MCP server runs as a subprocess (stdio transport) or HTTP server:
+The MCP server runs as a subprocess using stdio transport only:
 
 ```
 lory mcp --transport stdio     # for Claude Code, Cursor, etc.
-lory mcp --transport http --port 3000   # for network access
 ```
 
 ### 9.2 Tool Definitions

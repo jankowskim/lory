@@ -453,8 +453,13 @@ fn add_to_gitignore(
         String::new()
     };
 
-    // Check if already present
-    if existing.lines().any(|line| line.trim() == entry) {
+    // Check if already present — either the exact entry or a broader pattern
+    // that subsumes it (e.g. ".lory/" covers ".lory/index.db").
+    let dominated_by_broader = |line: &str| -> bool {
+        let trimmed = line.trim();
+        trimmed == entry || matches!(trimmed, ".lory/" | ".lory" | ".lory/*")
+    };
+    if existing.lines().any(dominated_by_broader) {
         return Ok(());
     }
 

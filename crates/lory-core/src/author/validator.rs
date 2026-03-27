@@ -125,7 +125,6 @@ pub fn validate_commit(atom: &LoryAtom, strict: bool) -> CommitValidation {
     let mut rules = vec![
         check_has_intent(atom),
         check_has_trailers(atom),
-        check_valid_enums(atom),
         check_valid_rejections(atom),
     ];
 
@@ -209,18 +208,6 @@ fn check_has_trailers(atom: &LoryAtom) -> RuleResult {
             message: Some("no Lory trailers found".to_string()),
             strict_only: false,
         }
-    }
-}
-
-fn check_valid_enums(_atom: &LoryAtom) -> RuleResult {
-    // Since enums are already parsed into typed values by the trailer parser,
-    // invalid values would have produced None. If the fields are Some(_),
-    // the values are valid. This check always passes for parsed atoms.
-    RuleResult {
-        rule_id: "valid_enums",
-        passed: true,
-        message: None,
-        strict_only: false,
     }
 }
 
@@ -418,20 +405,6 @@ mod tests {
         assert!(!r.passed);
     }
 
-    #[test]
-    fn valid_enums_always_passes_for_parsed_atoms() {
-        let mut atom = make_atom("Some intent text here");
-        atom.confidence = Some(Confidence::High);
-        let r = check_valid_enums(&atom);
-        assert!(r.passed);
-    }
-
-    #[test]
-    fn valid_enums_passes_when_no_enums_set() {
-        let atom = make_atom("Some intent text here");
-        let r = check_valid_enums(&atom);
-        assert!(r.passed);
-    }
 
     #[test]
     fn valid_rejections_passes_with_reason() {

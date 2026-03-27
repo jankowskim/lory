@@ -225,26 +225,20 @@ impl GitParser {
         base: &str,
         head: &str,
     ) -> Result<super::DiffContent, super::GitError> {
-        let base_oid = self
+        let base_commit = self
             .repo
             .revparse_single(base)
             .map_err(|_| super::GitError::CommitNotFound(base.to_string()))?
-            .id();
-        let base_tree = self
-            .repo
-            .find_commit(base_oid)
-            .map_err(|_| super::GitError::CommitNotFound(base.to_string()))?
-            .tree()?;
-        let head_oid = self
+            .peel_to_commit()
+            .map_err(|_| super::GitError::CommitNotFound(base.to_string()))?;
+        let base_tree = base_commit.tree()?;
+        let head_commit = self
             .repo
             .revparse_single(head)
             .map_err(|_| super::GitError::CommitNotFound(head.to_string()))?
-            .id();
-        let head_tree = self
-            .repo
-            .find_commit(head_oid)
-            .map_err(|_| super::GitError::CommitNotFound(head.to_string()))?
-            .tree()?;
+            .peel_to_commit()
+            .map_err(|_| super::GitError::CommitNotFound(head.to_string()))?;
+        let head_tree = head_commit.tree()?;
         let diff = self
             .repo
             .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)?;

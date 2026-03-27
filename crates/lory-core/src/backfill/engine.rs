@@ -92,6 +92,9 @@ impl BackfillEngine {
 
     /// Dry-run: identify candidates without calling LLM or writing notes.
     pub fn dry_run(&self) -> Result<Vec<BackfillCandidate>, super::BackfillError> {
+        if self.config.range.is_some() {
+            warn!("--range is not yet implemented; the full history will be processed");
+        }
         let parser = GitParser::open(&self.repo_path)?;
         let atoms = parser.walk_all()?;
 

@@ -313,6 +313,88 @@ fn lifecycle_stale_on_fresh_commit() {
 }
 
 // ---------------------------------------------------------------------------
+// 12b. lory stale detects outdated constraints
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_stale_detects_outdated_constraints() {
+    let repo = FixtureRepo::new().expect("failed to create standard fixture");
+
+    // Use --threshold 0.0 so any staleness signal is reported.
+    let output = lory_cmd(&repo)
+        .args(["stale", "--threshold", "0.0"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8(output).expect("stdout should be valid UTF-8");
+
+    // The standard fixture includes 3 stale (backdated to Jan 2024) constraints,
+    // so the output must mention staleness indicators.
+    assert!(
+        text.contains("STALE") || text.contains("CONTRADICTED"),
+        "stale output should contain 'STALE' or 'CONTRADICTED' label, got:\n{text}"
+    );
+    assert!(
+        text.contains("Constraint from"),
+        "stale output should contain 'Constraint from' text, got:\n{text}"
+    );
+    assert!(
+        text.contains("Reason:"),
+        "stale output should contain 'Reason:' text, got:\n{text}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 12c. lory stale --format json produces valid JSON
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_stale_json_format() {
+    let repo = FixtureRepo::new().expect("failed to create standard fixture");
+
+    let output = lory_cmd(&repo)
+        .args(["stale", "--threshold", "0.0", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let text = String::from_utf8(output).expect("stdout should be valid UTF-8");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).expect("stale JSON output should be valid JSON");
+
+    assert!(
+        parsed.is_array(),
+        "JSON output should be an array, got: {parsed}"
+    );
+
+    let arr = parsed.as_array().unwrap();
+    assert!(
+        !arr.is_empty(),
+        "JSON array should be non-empty for a fixture with stale constraints"
+    );
+
+    // Each finding should have the expected keys
+    let first = &arr[0];
+    assert!(
+        first.get("score").is_some(),
+        "each finding should have a 'score' key, got: {first}"
+    );
+    assert!(
+        first.get("commit_hash").is_some(),
+        "each finding should have a 'commit_hash' key, got: {first}"
+    );
+    assert!(
+        first.get("reason").is_some(),
+        "each finding should have a 'reason' key, got: {first}"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // 13. lory coverage reports stats
 // ---------------------------------------------------------------------------
 

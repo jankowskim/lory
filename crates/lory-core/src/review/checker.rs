@@ -50,8 +50,8 @@ pub fn run_review(
     let mut changed_files: Vec<String> = diff.file_diffs.keys().cloned().collect();
     changed_files.sort();
 
-    // Batch-query all record types per path (reduces N+1 to 3 queries per path,
-    // and pre-tokenize each file's corpus for O(1) keyword lookup).
+    // Query all record types per path (3 cached-statement queries per path;
+    // pre-tokenize each file's corpus for O(1) keyword lookup).
     for (path, added_lines) in &diff.file_diffs {
         let corpus = added_lines.to_lowercase();
         let corpus_words = tokenize_corpus(&corpus);

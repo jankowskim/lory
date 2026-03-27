@@ -140,9 +140,14 @@ pub fn parse_llm_response(response: &str) -> Vec<(String, String)> {
             let key = &line[..colon_pos];
             let value = &line[colon_pos + 2..];
 
-            // Only accept known trailer keys to prevent injection
-            if valid_keys.iter().any(|k| k.eq_ignore_ascii_case(key)) && !value.is_empty() {
-                Some((key.to_string(), value.to_string()))
+            // Only accept known trailer keys to prevent injection.
+            // Normalize to canonical casing so trailers_to_atom matches exactly.
+            if let Some(canonical) = valid_keys.iter().find(|k| k.eq_ignore_ascii_case(key)) {
+                if !value.is_empty() {
+                    Some((canonical.to_string(), value.to_string()))
+                } else {
+                    None
+                }
             } else {
                 None
             }
@@ -338,6 +343,16 @@ mod tests {
         let pairs = parse_llm_response(response);
         assert_eq!(pairs.len(), 2);
         assert!(pairs.iter().all(|(k, _)| k != "Evil-key"));
+    }
+
+    #[test]
+    fn parse_llm_response_normalizes_key_casing() {
+        let response = "constraint: Must be fast\nCONFIDENCE: high\nscope-risk: narrow";
+        let pairs = parse_llm_response(response);
+        assert_eq!(pairs.len(), 3);
+        assert_eq!(pairs[0].0, "Constraint");
+        assert_eq!(pairs[1].0, "Confidence");
+        assert_eq!(pairs[2].0, "Scope-risk");
     }
 
     #[test]

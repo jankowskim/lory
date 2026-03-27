@@ -6,6 +6,9 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
 
+mod common;
+use common::FixtureRepo;
+
 // ---------------------------------------------------------------------------
 // Help & version
 // ---------------------------------------------------------------------------
@@ -207,21 +210,19 @@ fn context_nonexistent_path_json_returns_empty_array() {
 
 #[test]
 fn context_human_format_shows_structure() {
-    // Running against the real repo root — should find at least some atoms
+    let repo = FixtureRepo::minimal().expect("failed to create fixture repo");
     let output = Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", ".", "--format", "human"])
+        .current_dir(repo.path())
+        .args(["context", "src/auth", "--format", "human"])
         .assert()
         .success();
 
     let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
-    // Human format uses ═══ separators
-    if !stdout.contains("No lory context") {
-        assert!(
-            stdout.contains("═══"),
-            "Human format should contain ═══ separators, got:\n{stdout}"
-        );
-    }
+    assert!(
+        stdout.contains("═══"),
+        "Human format should contain ═══ separators, got:\n{stdout}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -244,33 +245,22 @@ fn context_invalid_since_date_shows_error() {
 
 #[test]
 fn context_path_with_dotdot_resolves() {
-    // From a subdirectory, "../" should correctly resolve to the parent.
-    // Run from crates/lory-cli/src/, query "../src/main.rs" which is
-    // crates/lory-cli/src/main.rs.
-    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let subdir = repo_root.join("crates/lory-cli/src");
+    let repo = FixtureRepo::minimal().expect("failed to create fixture repo");
+    // Run from src/auth, query "../auth" which resolves back to src/auth
+    let subdir = repo.path().join("src/auth");
 
     let output = Command::cargo_bin("lory")
         .unwrap()
         .current_dir(&subdir)
-        .args(["context", "../src/main.rs", "--format", "compact"])
+        .args(["context", "../auth", "--format", "compact"])
         .assert()
         .success();
 
-    // The test verifies that ".." path resolution succeeds (exit 0).
-    // If atoms exist, compact format contains "[date hash]" prefixes;
-    // if not, "No lory context" is also a valid result.
     let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
-    if !stdout.contains("No lory context") {
-        assert!(
-            stdout.contains('['),
-            "Compact format should contain [date hash] prefix, got:\n{stdout}"
-        );
-    }
+    assert!(
+        stdout.contains('['),
+        "Compact format should contain [date hash] prefix, got:\n{stdout}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -300,18 +290,17 @@ fn context_output_does_not_contain_esc_byte() {
 
 #[test]
 fn context_compact_format_shows_structure() {
+    let repo = FixtureRepo::minimal().expect("failed to create fixture repo");
     let output = Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", ".", "--format", "compact"])
+        .current_dir(repo.path())
+        .args(["context", "src/auth", "--format", "compact"])
         .assert()
         .success();
 
     let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
-    // Compact format uses [date hash] prefix
-    if !stdout.contains("No lory context") {
-        assert!(
-            stdout.contains('[') && stdout.contains(']'),
-            "Compact format should contain [date hash] prefix, got:\n{stdout}"
-        );
-    }
+    assert!(
+        stdout.contains('[') && stdout.contains(']'),
+        "Compact format should contain [date hash] prefix, got:\n{stdout}"
+    );
 }

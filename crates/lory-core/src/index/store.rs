@@ -354,7 +354,7 @@ impl IndexStore {
              WHERE {where_clause}
              ORDER BY a.timestamp DESC"
         );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt
             .query_map([param.as_str()], Self::map_atom_row)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -386,7 +386,7 @@ impl IndexStore {
                           reversibility, source
                    FROM atoms
                    ORDER BY timestamp DESC";
-        let mut stmt = self.conn.prepare(sql)?;
+        let mut stmt = self.conn.prepare_cached(sql)?;
         let rows = stmt
             .query_map([], Self::map_atom_row)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -413,7 +413,7 @@ impl IndexStore {
              WHERE {where_clause}
              ORDER BY a.timestamp DESC"
         );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(&sql)?;
 
         let records = stmt
             .query_map([param.as_str()], |row| {
@@ -440,7 +440,7 @@ impl IndexStore {
              WHERE {where_clause}
              ORDER BY a.timestamp DESC"
         );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(&sql)?;
 
         let records = stmt
             .query_map([param.as_str()], |row| {
@@ -467,7 +467,7 @@ impl IndexStore {
              WHERE {where_clause}
              ORDER BY a.timestamp DESC"
         );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(&sql)?;
 
         let records = stmt
             .query_map([param.as_str()], |row| {
@@ -508,7 +508,7 @@ impl IndexStore {
              GROUP BY af.file_path
              ORDER BY af.file_path"
         );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt
             .query_map([param.as_str()], |row| {
                 Ok(FileCoverageRow {
@@ -737,7 +737,7 @@ impl IndexStore {
     ) -> Result<Vec<String>, super::IndexError> {
         // table and column are compile-time constants, not user input.
         let sql = format!("SELECT {column} FROM {table} WHERE atom_id = ?1");
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt
             .query_map([atom_id], |row| row.get(0))?
             .collect::<Result<Vec<String>, _>>()?;

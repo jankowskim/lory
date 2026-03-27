@@ -538,7 +538,7 @@ fn format_review_human(report: &ReviewReport) -> String {
                 let short_hash = &commit_hash[..7.min(commit_hash.len())];
                 let date = format_timestamp_date(timestamp);
                 let _ = writeln!(out, "  Constraint: \"{}\"", sanitize(content));
-                let _ = write!(out, "  From: {short_hash} ({date})");
+                let _ = writeln!(out, "  From: {short_hash} ({date})");
                 let _ = writeln!(out, "  Score: {:.2}", finding.match_score);
                 if !matched_keywords.is_empty() {
                     let _ = writeln!(out, "  Keywords: {}", matched_keywords.join(", "));
@@ -559,7 +559,7 @@ fn format_review_human(report: &ReviewReport) -> String {
                     sanitize(alternative),
                     sanitize(reason),
                 );
-                let _ = write!(out, "  From: {short_hash} ({date})");
+                let _ = writeln!(out, "  From: {short_hash} ({date})");
                 let _ = writeln!(out, "  Score: {:.2}", finding.match_score);
                 if !matched_keywords.is_empty() {
                     let _ = writeln!(out, "  Keywords: {}", matched_keywords.join(", "));
@@ -649,7 +649,284 @@ fn format_review_compact(report: &ReviewReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lory_core::atom::{AtomSource, Author, Confidence, Rejection, Reversibility, ScopeRisk};
+    use lory_core::index::store::ConstraintRecord;
     use lory_core::output::floor_char_boundary;
+    use lory_core::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
+    use std::path::PathBuf;
+
+    /// Build a fully-populated LoryAtom for formatter tests.
+    fn make_full_atom() -> LoryAtom {
+        LoryAtom {
+            commit_hash: "a1b2c3d4e5f6789".to_string(),
+            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            author: Author {
+                name: "Alice".to_string(),
+                email: "alice@example.com".to_string(),
+            },
+            files_changed: vec![PathBuf::from("src/auth/interceptor.rs")],
+            intent: "Prevent silent session drops".to_string(),
+            body: Some("Auth service returns inconsistent status codes.".to_string()),
+            constraints: vec![
+                "Auth service does not support token introspection".to_string(),
+            ],
+            rejected: vec![Rejection {
+                alternative: "Extend token TTL to 24h".to_string(),
+                reason: "security policy violation".to_string(),
+            }],
+            confidence: Some(Confidence::High),
+            scope_risk: Some(ScopeRisk::Narrow),
+            reversibility: Some(Reversibility::Clean),
+            directives: vec![
+                "Error handling intentionally broad".to_string(),
+            ],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: AtomSource::Trailer,
+        }
+    }
+
+    // ── format_human_atom ────────────────────────────────────────────
+
+    #[test]
+    fn format_human_atom_contains_header_line() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_human_atom(&mut out, &atom);
+        assert!(out.contains("═══ a1b2c3d (2024-03-15) ═══"));
+    }
+
+    #[test]
+    fn format_human_atom_contains_intent_and_body() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_human_atom(&mut out, &atom);
+        assert!(out.contains("Prevent silent session drops"));
+        assert!(out.contains("Auth service returns inconsistent status codes."));
+    }
+
+    #[test]
+    fn format_human_atom_contains_constraints_section() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_human_atom(&mut out, &atom);
+        assert!(out.contains("Constraints:\n"));
+        assert!(out.contains("  • Auth service does not support token introspection"));
+    }
+
+    #[test]
+    fn format_human_atom_contains_rejected_section() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_human_atom(&mut out, &atom);
+        assert!(out.contains("Rejected alternatives:\n"));
+        assert!(out.contains("  ✗ Extend token TTL to 24h → security policy violation"));
+    }
+
+    #[test]
+    fn format_human_atom_contains_directives_section() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_human_atom(&mut out, &atom);
+        assert!(out.contains("Directives:\n"));
+        assert!(out.contains("  ⚠ Error handling intentionally broad"));
+    }
+
+    #[test]
+    fn format_human_atom_contains_metadata_line() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_human_atom(&mut out, &atom);
+        assert!(out.contains("Confidence: high | Scope risk: narrow | Reversibility: clean"));
+    }
+
+    #[test]
+    fn format_human_atom_omits_empty_sections() {
+        let atom = LoryAtom {
+            commit_hash: "a1b2c3d4e5f6789".to_string(),
+            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            author: Author {
+                name: "Alice".to_string(),
+                email: "alice@example.com".to_string(),
+            },
+            files_changed: vec![],
+            intent: "Simple change".to_string(),
+            body: None,
+            constraints: vec![],
+            rejected: vec![],
+            confidence: None,
+            scope_risk: None,
+            reversibility: None,
+            directives: vec![],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: AtomSource::Trailer,
+        };
+        let mut out = String::new();
+        format_human_atom(&mut out, &atom);
+        assert!(!out.contains("Constraints:"));
+        assert!(!out.contains("Rejected alternatives:"));
+        assert!(!out.contains("Directives:"));
+        assert!(!out.contains("Confidence:"));
+    }
+
+    // ── format_compact_atom ──────────────────────────────────────────
+
+    #[test]
+    fn format_compact_atom_has_date_hash_prefix() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_compact_atom(&mut out, &atom);
+        assert!(out.contains("[2024-03-15 a1b2c3d] Prevent silent session drops"));
+    }
+
+    #[test]
+    fn format_compact_atom_has_c_r_d_prefixes() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_compact_atom(&mut out, &atom);
+        assert!(out.contains("  C: Auth service does not support token introspection"));
+        assert!(out.contains("  R: Extend token TTL to 24h → security policy violation"));
+        assert!(out.contains("  D: Error handling intentionally broad"));
+    }
+
+    #[test]
+    fn format_compact_atom_has_metadata() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_compact_atom(&mut out, &atom);
+        assert!(out.contains("confidence=high"));
+        assert!(out.contains("scope-risk=narrow"));
+        assert!(out.contains("reversibility=clean"));
+    }
+
+    // ── format_review_report ─────────────────────────────────────────
+
+    #[test]
+    fn format_review_report_human_contains_summary_and_findings() {
+        let report = ReviewReport {
+            base_ref: "main".to_string(),
+            head_ref: "HEAD".to_string(),
+            changed_files: vec!["src/auth.rs".to_string()],
+            findings: vec![ReviewFinding {
+                kind: FindingKind::ConstraintViolation {
+                    content: "Must not add latency".to_string(),
+                    commit_hash: "a1b2c3d4e5f6789".to_string(),
+                    timestamp: "2024-03-15T10:30:00Z".to_string(),
+                    matched_keywords: vec!["latency".to_string()],
+                },
+                severity: ReviewSeverity::Violation,
+                diff_path: "src/auth.rs".to_string(),
+                match_score: 0.85,
+                explanation: "constraint violated".to_string(),
+            }],
+            violation_count: 1,
+            warning_count: 0,
+        };
+        let output = format_review_report(&report, Format::Human);
+        assert!(output.contains("Review: 1 finding"));
+        assert!(output.contains("1 violation"));
+        assert!(output.contains("0 warnings"));
+        assert!(output.contains("Base: main → HEAD"));
+        assert!(output.contains("✗ VIOLATION"));
+        assert!(output.contains("src/auth.rs"));
+        assert!(output.contains("Constraint: \"Must not add latency\""));
+        assert!(output.contains("From: a1b2c3d"));
+        assert!(output.contains("Score: 0.85"));
+        assert!(output.contains("Keywords: latency"));
+    }
+
+    #[test]
+    fn format_review_report_human_with_warning() {
+        let report = ReviewReport {
+            base_ref: "main".to_string(),
+            head_ref: "feature".to_string(),
+            changed_files: vec!["src/lib.rs".to_string()],
+            findings: vec![ReviewFinding {
+                kind: FindingKind::DirectiveRelevant {
+                    content: "Error handling intentionally broad".to_string(),
+                    commit_hash: "b2c3d4e5f6a7890".to_string(),
+                    timestamp: "2024-03-15T10:30:00Z".to_string(),
+                },
+                severity: ReviewSeverity::Warning,
+                diff_path: "src/lib.rs".to_string(),
+                match_score: 0.60,
+                explanation: "directive relevant".to_string(),
+            }],
+            violation_count: 0,
+            warning_count: 1,
+        };
+        let output = format_review_report(&report, Format::Human);
+        assert!(output.contains("⚠ WARNING"));
+        assert!(output.contains("Directive: \"Error handling intentionally broad\""));
+    }
+
+    // ── format_constraints ───────────────────────────────────────────
+
+    #[test]
+    fn format_constraints_human_shows_header_and_items() {
+        let results = vec![ConstraintResult {
+            record: ConstraintRecord {
+                content: "Auth service does not support introspection".to_string(),
+                commit_hash: "a1b2c3d4e5f6789".to_string(),
+                timestamp: "2024-03-15T10:30:00Z".to_string(),
+                confidence: Some("high".to_string()),
+            },
+            is_stale: false,
+        }];
+        let paths = vec!["src/auth.rs".to_string()];
+        let output = format_constraints(&results, &paths, Format::Human);
+        assert!(output.contains("Constraints for src/auth.rs"));
+        assert!(output.contains("═"));
+        assert!(output.contains("  • Auth service does not support introspection"));
+        assert!(output.contains("a1b2c3d"));
+        assert!(output.contains("2024-03-15"));
+        assert!(output.contains("confidence: high"));
+    }
+
+    #[test]
+    fn format_constraints_human_marks_stale() {
+        let results = vec![ConstraintResult {
+            record: ConstraintRecord {
+                content: "Stale constraint".to_string(),
+                commit_hash: "a1b2c3d4e5f6789".to_string(),
+                timestamp: "2024-01-01T00:00:00Z".to_string(),
+                confidence: None,
+            },
+            is_stale: true,
+        }];
+        let paths = vec!["src/old.rs".to_string()];
+        let output = format_constraints(&results, &paths, Format::Human);
+        assert!(output.contains("[stale]"));
+    }
+
+    // ── format_no_results ────────────────────────────────────────────
+
+    #[test]
+    fn format_no_results_human() {
+        let output = format_no_results("src/main.rs", Format::Human);
+        assert_eq!(output, "No lory context found for src/main.rs");
+    }
+
+    #[test]
+    fn format_no_results_json() {
+        let output = format_no_results("src/main.rs", Format::Json);
+        assert_eq!(output, "[]");
+    }
+
+    #[test]
+    fn format_no_results_compact() {
+        let output = format_no_results("src/main.rs", Format::Compact);
+        assert_eq!(output, "No lory context found for src/main.rs");
+    }
 
     #[test]
     fn sanitize_strips_ansi_escape_sequences() {

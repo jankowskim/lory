@@ -57,28 +57,29 @@ pub fn score_atom(
     now: chrono::DateTime<chrono::Utc>,
     weights: &ScoringWeights,
 ) -> f64 {
-    let staleness = staleness_score(atom, now);
+    let duration = now.signed_duration_since(atom.timestamp);
+    #[allow(clippy::cast_precision_loss)] // days-level precision is fine for scoring
+    let days_old = duration.num_seconds() as f64 / 86400.0;
 
-    weights.recency_weight * recency_score(atom, now)
+    let staleness = staleness_score(days_old);
+
+    weights.recency_weight * recency_score(days_old)
         + weights.scope_risk_weight * scope_risk_score(atom)
         + weights.confidence_weight * confidence_score(atom)
         + weights.path_distance_weight * path_distance_score(atom, query_paths)
         + weights.staleness_penalty_weight * (1.0 - staleness)
 }
 
-/// Compute the recency score for an atom.
+/// Compute the recency score from a pre-computed age in days.
 ///
 /// Linear decay: `1.0 - min(1.0, days_old / 365.0)`.
-/// Atoms from the future (clock skew) are clamped to 1.0.
+/// Negative values (future timestamps / clock skew) are clamped to 1.0.
 #[must_use]
-pub fn recency_score(atom: &LoryAtom, now: chrono::DateTime<chrono::Utc>) -> f64 {
-    let duration = now.signed_duration_since(atom.timestamp);
-    #[allow(clippy::cast_precision_loss)] // days-level precision is fine for scoring
-    let days = duration.num_seconds() as f64 / 86400.0;
-    if days <= 0.0 {
+pub fn recency_score(days_old: f64) -> f64 {
+    if days_old <= 0.0 {
         return 1.0;
     }
-    (1.0 - (days / 365.0).min(1.0)).max(0.0)
+    (1.0 - (days_old / 365.0).min(1.0)).max(0.0)
 }
 
 /// Compute the scope risk score for an atom.
@@ -183,20 +184,18 @@ pub fn path_distance(file: &str, query_path: &str) -> f64 {
     0.3
 }
 
-/// Compute the staleness score for an atom (time-based only).
+/// Compute the staleness score from a pre-computed age in days.
 ///
-/// `score = min(1.0, days_since_commit / 365.0)`.
+/// `score = min(1.0, days_old / 365.0)`.
 /// Higher score = more stale. Used as `1.0 - staleness` in the formula
 /// so that fresh atoms contribute positively.
+/// Negative values (future timestamps) are clamped to 0.0.
 #[must_use]
-pub fn staleness_score(atom: &LoryAtom, now: chrono::DateTime<chrono::Utc>) -> f64 {
-    let duration = now.signed_duration_since(atom.timestamp);
-    #[allow(clippy::cast_precision_loss)] // days-level precision is fine for scoring
-    let days = duration.num_seconds() as f64 / 86400.0;
-    if days <= 0.0 {
+pub fn staleness_score(days_old: f64) -> f64 {
+    if days_old <= 0.0 {
         return 0.0;
     }
-    (days / 365.0).min(1.0)
+    (days_old / 365.0).min(1.0)
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -389,27 +388,23 @@ mod tests {
 
     #[test]
     fn recency_today_is_one() {
-        let atom = atom_with_files(&["src/main.rs"], 0);
-        assert!((recency_score(&atom, now()) - 1.0).abs() < f64::EPSILON);
+        assert!((recency_score(0.0) - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn recency_one_year_old_is_zero() {
-        let atom = atom_with_files(&["src/main.rs"], 365);
-        assert!((recency_score(&atom, now())).abs() < f64::EPSILON);
+        assert!((recency_score(365.0)).abs() < f64::EPSILON);
     }
 
     #[test]
     fn recency_half_year_is_approximately_half() {
-        let atom = atom_with_files(&["src/main.rs"], 183);
-        let score = recency_score(&atom, now());
+        let score = recency_score(183.0);
         assert!((score - 0.5).abs() < 0.01, "expected ~0.5, got {score}");
     }
 
     #[test]
     fn recency_clamps_future_to_one() {
-        let atom = atom_with_files(&["src/main.rs"], -30);
-        assert!((recency_score(&atom, now()) - 1.0).abs() < f64::EPSILON);
+        assert!((recency_score(-30.0) - 1.0).abs() < f64::EPSILON);
     }
 
     // ── scope_risk_score ─────────────────────────────────────────────
@@ -474,20 +469,17 @@ mod tests {
 
     #[test]
     fn staleness_today_is_zero() {
-        let atom = atom_with_files(&["src/main.rs"], 0);
-        assert!((staleness_score(&atom, now())).abs() < f64::EPSILON);
+        assert!((staleness_score(0.0)).abs() < f64::EPSILON);
     }
 
     #[test]
     fn staleness_one_year_is_one() {
-        let atom = atom_with_files(&["src/main.rs"], 365);
-        assert!((staleness_score(&atom, now()) - 1.0).abs() < f64::EPSILON);
+        assert!((staleness_score(365.0) - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn staleness_half_year_is_half() {
-        let atom = atom_with_files(&["src/main.rs"], 183);
-        let score = staleness_score(&atom, now());
+        let score = staleness_score(183.0);
         assert!((score - 0.5).abs() < 0.01, "expected ~0.5, got {score}");
     }
 }

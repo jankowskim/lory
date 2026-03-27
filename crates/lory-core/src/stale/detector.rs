@@ -20,19 +20,28 @@
 //!
 //! Results are sorted by staleness score descending.
 
-use chrono::Utc;
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+use chrono::{DateTime, Utc};
 
 use crate::atom::LoryAtom;
 use crate::config::StaleConfig;
 use crate::stale::{StaleFinding, StaleReason};
 
 /// Stop words excluded from keyword extraction in contradiction detection.
-const STOP_WORDS: &[&str] = &[
+const STOP_WORDS_LIST: &[&str] = &[
     "the", "that", "with", "from", "this", "will", "have", "been", "were", "they", "their",
     "there", "what", "when", "where", "which", "about", "into", "more", "some", "than", "them",
     "then", "these", "would", "could", "should", "does", "each", "other", "also", "just", "only",
     "very", "after", "before",
 ];
+
+/// Returns the stop-words set, initialised once on first access.
+fn stop_words() -> &'static HashSet<&'static str> {
+    static STOP_WORDS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    STOP_WORDS.get_or_init(|| STOP_WORDS_LIST.iter().copied().collect())
+}
 
 /// Run all stale detection heuristics against a set of atoms.
 ///
@@ -45,6 +54,7 @@ pub fn detect_stale(
     config: &StaleConfig,
 ) -> Vec<StaleFinding> {
     let mut findings = Vec::new();
+    let now = Utc::now();
 
     for (i, atom) in atoms.iter().enumerate() {
         // Collect (score, reason, explanation) from each heuristic.
@@ -53,9 +63,9 @@ pub fn detect_stale(
         let mut best_explanation = String::new();
 
         // 1. Time-based
-        let time_score = time_based_score(atom, config.staleness_threshold_days);
+        let time_score = time_based_score(atom, config.staleness_threshold_days, now);
         if time_score > best_score {
-            let days_old = days_since(atom);
+            let days_old = days_since(atom, now);
             best_score = time_score;
             best_reason = Some(StaleReason::TimeBased { days_old });
             best_explanation = format!(
@@ -129,8 +139,7 @@ pub fn detect_stale(
 
 /// Compute the number of whole days since the atom's commit timestamp.
 /// Returns 0 for future timestamps.
-fn days_since(atom: &LoryAtom) -> u64 {
-    let now = Utc::now();
+fn days_since(atom: &LoryAtom, now: DateTime<Utc>) -> u64 {
     let duration = now.signed_duration_since(atom.timestamp);
     let days = duration.num_days();
     if days < 0 { 0 } else { days as u64 }
@@ -141,11 +150,11 @@ fn days_since(atom: &LoryAtom) -> u64 {
 /// See spec Section 10.1 — Time-Based Staleness.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
-pub fn time_based_score(atom: &LoryAtom, threshold_days: u64) -> f64 {
+pub fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTime<Utc>) -> f64 {
     if threshold_days == 0 {
         return 1.0;
     }
-    let days = days_since(atom);
+    let days = days_since(atom, now);
     let score = days as f64 / threshold_days as f64;
     score.min(1.0)
 }
@@ -159,20 +168,26 @@ pub fn time_based_score(atom: &LoryAtom, threshold_days: u64) -> f64 {
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option<(String, String)> {
+    // Pre-compute lowercase text for all newer atoms once.
+    let newer_with_text: Vec<(&LoryAtom, String)> = newer_atoms
+        .iter()
+        .map(|&a| {
+            let mut text = a.intent.to_lowercase();
+            if let Some(ref body) = a.body {
+                text.push(' ');
+                text.push_str(&body.to_lowercase());
+            }
+            (a, text)
+        })
+        .collect();
+
     for rejection in &atom.rejected {
         let keywords = extract_keywords(&rejection.alternative);
         if keywords.is_empty() {
             continue;
         }
 
-        for newer in newer_atoms {
-            // Build the text to search in
-            let mut text = newer.intent.to_lowercase();
-            if let Some(ref body) = newer.body {
-                text.push(' ');
-                text.push_str(&body.to_lowercase());
-            }
-
+        for (newer, text) in &newer_with_text {
             let matched = keywords
                 .iter()
                 .filter(|kw| text.contains(kw.as_str()))
@@ -200,7 +215,7 @@ pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
         .map(str::to_lowercase)
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
         .filter(|w| w.len() >= 4)
-        .filter(|w| !STOP_WORDS.contains(&w.as_str()))
+        .filter(|w| !stop_words().contains(w.as_str()))
         .collect()
 }
 
@@ -335,42 +350,42 @@ mod tests {
     #[test]
     fn time_based_old_constraint_flagged() {
         let atom = make_atom(200, "aaa1111aaa1111");
-        let score = time_based_score(&atom, 180);
+        let score = time_based_score(&atom, 180, Utc::now());
         assert!((score - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn time_based_recent_constraint_not_flagged() {
         let atom = make_atom(30, "bbb2222bbb2222");
-        let score = time_based_score(&atom, 180);
+        let score = time_based_score(&atom, 180, Utc::now());
         assert!(score > 0.1 && score < 0.25, "score was {score}");
     }
 
     #[test]
     fn time_based_exactly_at_threshold() {
         let atom = make_atom(180, "ccc3333ccc3333");
-        let score = time_based_score(&atom, 180);
+        let score = time_based_score(&atom, 180, Utc::now());
         assert!((score - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn time_based_future_atom_returns_zero() {
         let atom = make_atom(-10, "ddd4444ddd4444");
-        let score = time_based_score(&atom, 180);
+        let score = time_based_score(&atom, 180, Utc::now());
         assert!((score - 0.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn time_based_zero_threshold_everything_stale() {
         let atom = make_atom(1, "eee5555eee5555");
-        let score = time_based_score(&atom, 0);
+        let score = time_based_score(&atom, 0, Utc::now());
         assert!((score - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn time_based_huge_threshold_near_zero() {
         let atom = make_atom(365, "fff6666fff6666");
-        let score = time_based_score(&atom, u64::MAX);
+        let score = time_based_score(&atom, u64::MAX, Utc::now());
         assert!(score < 0.001, "score was {score}");
     }
 

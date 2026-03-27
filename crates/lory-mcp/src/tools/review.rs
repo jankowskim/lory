@@ -9,6 +9,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
 use lory_core::git::parser::GitParser;
+use lory_core::output::sanitize;
 use lory_core::query::engine::QueryEngine;
 use lory_core::review::{FindingKind, ReviewSeverity};
 
@@ -72,7 +73,7 @@ pub fn lory_review(
                 let _ = writeln!(
                     out,
                     "{severity} {}: C \"{}\" ({short}) score={:.2}",
-                    finding.diff_path, content, finding.match_score,
+                    sanitize(&finding.diff_path), sanitize(content), finding.match_score,
                 );
             }
             FindingKind::RejectionReimplemented {
@@ -85,7 +86,7 @@ pub fn lory_review(
                 let _ = writeln!(
                     out,
                     "{severity} {}: R \"{}\" | \"{}\" ({short}) score={:.2}",
-                    finding.diff_path, alternative, reason, finding.match_score,
+                    sanitize(&finding.diff_path), sanitize(alternative), sanitize(reason), finding.match_score,
                 );
             }
             FindingKind::DirectiveRelevant {
@@ -97,7 +98,7 @@ pub fn lory_review(
                 let _ = writeln!(
                     out,
                     "{severity} {}: D \"{}\" ({short})",
-                    finding.diff_path, content,
+                    sanitize(&finding.diff_path), sanitize(content),
                 );
             }
         }
