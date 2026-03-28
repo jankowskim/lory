@@ -480,6 +480,13 @@ fn format_compact_atom(out: &mut String, atom: &LoryAtom) {
         let _ = writeln!(out, "  D: {}", sanitize(d));
     }
 
+    for t in &atom.tested {
+        let _ = writeln!(out, "  T: {}", sanitize(t));
+    }
+    for t in &atom.not_tested {
+        let _ = writeln!(out, "  NT: {}", sanitize(t));
+    }
+
     let mut meta = Vec::new();
     if let Some(ref c) = atom.confidence {
         meta.push(format!("confidence={c}"));
@@ -682,8 +689,8 @@ mod tests {
             directives: vec![
                 "Error handling intentionally broad".to_string(),
             ],
-            tested: vec![],
-            not_tested: vec![],
+            tested: vec!["Token refresh under network partition".to_string()],
+            not_tested: vec!["Concurrent session eviction".to_string()],
             related: vec![],
             extensions: vec![],
             source: AtomSource::Trailer,
@@ -806,6 +813,15 @@ mod tests {
         assert!(out.contains("confidence=high"));
         assert!(out.contains("scope-risk=narrow"));
         assert!(out.contains("reversibility=clean"));
+    }
+
+    #[test]
+    fn format_compact_atom_has_t_nt_prefixes() {
+        let atom = make_full_atom();
+        let mut out = String::new();
+        format_compact_atom(&mut out, &atom);
+        assert!(out.contains("  T: Token refresh under network partition"));
+        assert!(out.contains("  NT: Concurrent session eviction"));
     }
 
     // ── format_review_report ─────────────────────────────────────────

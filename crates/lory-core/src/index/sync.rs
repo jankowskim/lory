@@ -58,6 +58,12 @@ impl IndexSync {
     ///
     /// Calls `GitParser::walk_all()` then `IndexStore::insert_atoms()`.
     /// Updates `sync_state` to record HEAD as the last indexed commit.
+    ///
+    /// **Memory note:** This method collects all atoms into a `Vec` before
+    /// inserting. For very large repositories this may consume significant
+    /// memory. A future optimisation could use a chunked / streaming
+    /// approach (e.g. `walk_all_chunked`) that yields atoms in batches and
+    /// inserts each batch incrementally, keeping peak memory bounded.
     pub fn full_scan(&mut self) -> Result<SyncReport, super::IndexError> {
         let Some(head_commit) = self.parser.head_commit_hash()? else {
             // Empty repo — nothing to index.
@@ -282,9 +288,9 @@ mod tests {
     #[test]
     fn full_scan_indexes_entire_history() {
         let test_repo = TestRepo::new();
-        test_repo.commit("First commit", &[("a.txt", "aaa")]);
-        test_repo.commit("Second commit", &[("b.txt", "bbb")]);
-        let hash3 = test_repo.commit("Third commit", &[("c.txt", "ccc")]);
+        test_repo.commit("First commit\n\nConstraint: c1", &[("a.txt", "aaa")]);
+        test_repo.commit("Second commit\n\nConstraint: c2", &[("b.txt", "bbb")]);
+        let hash3 = test_repo.commit("Third commit\n\nConstraint: c3", &[("c.txt", "ccc")]);
 
         let mut sync = test_repo.make_sync();
         let report = sync.full_scan().unwrap();
@@ -366,15 +372,15 @@ Related: b2c3d4e";
     #[test]
     fn incremental_sync_adds_only_new_commits() {
         let test_repo = TestRepo::new();
-        test_repo.commit("First", &[("a.txt", "aaa")]);
-        test_repo.commit("Second", &[("b.txt", "bbb")]);
+        test_repo.commit("First\n\nConstraint: c1", &[("a.txt", "aaa")]);
+        test_repo.commit("Second\n\nConstraint: c2", &[("b.txt", "bbb")]);
 
         let mut sync = test_repo.make_sync();
         sync.full_scan().unwrap();
         assert_eq!(sync.store().atom_count().unwrap(), 2);
 
         // Add a new commit after the full scan.
-        let hash3 = test_repo.commit("Third", &[("c.txt", "ccc")]);
+        let hash3 = test_repo.commit("Third\n\nConstraint: c3", &[("c.txt", "ccc")]);
 
         // Need a fresh parser to see the new commit.
         let parser = GitParser::open(test_repo.path()).unwrap();
@@ -392,8 +398,8 @@ Related: b2c3d4e";
     #[test]
     fn incremental_sync_with_no_new_commits() {
         let test_repo = TestRepo::new();
-        test_repo.commit("First", &[("a.txt", "aaa")]);
-        test_repo.commit("Second", &[("b.txt", "bbb")]);
+        test_repo.commit("First\n\nConstraint: c1", &[("a.txt", "aaa")]);
+        test_repo.commit("Second\n\nConstraint: c2", &[("b.txt", "bbb")]);
 
         let mut sync = test_repo.make_sync();
         sync.full_scan().unwrap();
@@ -407,8 +413,8 @@ Related: b2c3d4e";
     #[test]
     fn incremental_sync_recovers_from_force_push() {
         let test_repo = TestRepo::new();
-        test_repo.commit("First", &[("a.txt", "aaa")]);
-        test_repo.commit("Second", &[("b.txt", "bbb")]);
+        test_repo.commit("First\n\nConstraint: c1", &[("a.txt", "aaa")]);
+        test_repo.commit("Second\n\nConstraint: c2", &[("b.txt", "bbb")]);
 
         let mut sync = test_repo.make_sync();
         sync.full_scan().unwrap();
@@ -425,7 +431,7 @@ Related: b2c3d4e";
             .unwrap();
 
         // Add a new commit so HEAD has moved.
-        test_repo.commit("Third (after force-push)", &[("c.txt", "ccc")]);
+        test_repo.commit("Third (after force-push)\n\nConstraint: c3", &[("c.txt", "ccc")]);
         sync.parser = GitParser::open(test_repo.path()).unwrap();
 
         // incremental_sync should detect the missing commit and fall back
@@ -458,9 +464,9 @@ Related: b2c3d4e";
     #[test]
     fn ensure_current_runs_full_scan_on_first_call() {
         let test_repo = TestRepo::new();
-        test_repo.commit("A", &[("a.txt", "a")]);
-        test_repo.commit("B", &[("b.txt", "b")]);
-        test_repo.commit("C", &[("c.txt", "c")]);
+        test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
+        test_repo.commit("B\n\nConstraint: c2", &[("b.txt", "b")]);
+        test_repo.commit("C\n\nConstraint: c3", &[("c.txt", "c")]);
 
         let mut sync = test_repo.make_sync();
         let report = sync.ensure_current().unwrap();
@@ -473,14 +479,14 @@ Related: b2c3d4e";
     #[test]
     fn ensure_current_runs_incremental_on_subsequent_calls() {
         let test_repo = TestRepo::new();
-        test_repo.commit("A", &[("a.txt", "a")]);
-        test_repo.commit("B", &[("b.txt", "b")]);
+        test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
+        test_repo.commit("B\n\nConstraint: c2", &[("b.txt", "b")]);
 
         let mut sync = test_repo.make_sync();
         let r1 = sync.ensure_current().unwrap();
         assert!(r1.full_scan);
 
-        test_repo.commit("C", &[("c.txt", "c")]);
+        test_repo.commit("C\n\nConstraint: c3", &[("c.txt", "c")]);
         sync.parser = GitParser::open(test_repo.path()).unwrap();
 
         let r2 = sync.ensure_current().unwrap();
@@ -522,9 +528,9 @@ Related: b2c3d4e";
     #[test]
     fn query_by_path_after_sync_returns_correct_atoms() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Auth work", &[("src/auth/mod.rs", "auth")]);
-        test_repo.commit("DB work", &[("src/db/pool.rs", "pool")]);
-        test_repo.commit("More auth", &[("src/auth/login.rs", "login")]);
+        test_repo.commit("Auth work\n\nConstraint: c1", &[("src/auth/mod.rs", "auth")]);
+        test_repo.commit("DB work\n\nConstraint: c2", &[("src/db/pool.rs", "pool")]);
+        test_repo.commit("More auth\n\nConstraint: c3", &[("src/auth/login.rs", "login")]);
 
         let mut sync = test_repo.make_sync();
         sync.full_scan().unwrap();
@@ -543,9 +549,9 @@ Related: b2c3d4e";
     fn query_returns_atoms_in_timestamp_order() {
         let test_repo = TestRepo::new();
         // Commits are created sequentially so timestamps increase.
-        test_repo.commit("Old", &[("src/f.rs", "v1")]);
-        test_repo.commit("Middle", &[("src/f.rs", "v2")]);
-        test_repo.commit("New", &[("src/f.rs", "v3")]);
+        test_repo.commit("Old\n\nConstraint: c1", &[("src/f.rs", "v1")]);
+        test_repo.commit("Middle\n\nConstraint: c2", &[("src/f.rs", "v2")]);
+        test_repo.commit("New\n\nConstraint: c3", &[("src/f.rs", "v3")]);
 
         let mut sync = test_repo.make_sync();
         sync.full_scan().unwrap();

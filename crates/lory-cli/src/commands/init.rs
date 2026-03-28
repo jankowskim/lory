@@ -19,10 +19,6 @@ pub struct Args {
     #[arg(long)]
     pub rebuild: bool,
 
-    /// Install git hooks for automatic commit validation
-    #[arg(long)]
-    pub hooks: bool,
-
     /// Add a custom trailer to manifest.json (format: "Key: description")
     /// May be specified multiple times.
     #[arg(long = "custom-trailer", value_name = "KEY: DESC")]
@@ -297,10 +293,6 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
         println!("      }}");
         println!("    }}");
         println!("  }}");
-    }
-
-    if args.hooks {
-        eprintln!("Note: git hook installation not yet implemented.");
     }
 
     Ok(())

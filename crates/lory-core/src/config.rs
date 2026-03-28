@@ -288,6 +288,13 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
         ));
     }
 
+    const MAX_BATCH_SIZE: u32 = 500;
+    if config.llm.batch_size > MAX_BATCH_SIZE {
+        return Err(ConfigError::Validation(
+            format!("batch_size must be <= {MAX_BATCH_SIZE}, got {}", config.llm.batch_size),
+        ));
+    }
+
     Ok(())
 }
 
@@ -352,6 +359,20 @@ staleness_threshold_days = 90
         let mut config = LoryConfig::default();
         config.llm.batch_size = 0;
         assert!(validate_config(&config).is_err());
+    }
+
+    #[test]
+    fn config_validation_rejects_excessive_batch_size() {
+        let mut config = LoryConfig::default();
+        config.llm.batch_size = 501;
+        assert!(validate_config(&config).is_err());
+    }
+
+    #[test]
+    fn config_validation_accepts_max_batch_size() {
+        let mut config = LoryConfig::default();
+        config.llm.batch_size = 500;
+        assert!(validate_config(&config).is_ok());
     }
 
     #[test]

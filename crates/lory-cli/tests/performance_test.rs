@@ -1,3 +1,6 @@
+// Performance tests — #[ignore] by design (they create a large fixture repo).
+// Run with: cargo test -p lory-cli --test performance_test -- --ignored --test-threads=1
+
 mod common;
 
 use assert_cmd::Command;

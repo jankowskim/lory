@@ -7,6 +7,7 @@ cargo build --workspace        # Build all crates
 cargo test --workspace         # Run all tests
 cargo clippy --workspace -- -D warnings  # Lint (must pass before commit)
 cargo fmt --check              # Format check
+cargo deny check               # License/advisory audit (if deny.toml exists)
 ```
 
 **Run tests AND clippy before every commit. Both must pass.**

@@ -640,13 +640,12 @@ NOTE: --format and --max-tokens are per-command options (see individual command 
 #### `lory init`
 
 ```
-lory init [--rebuild] [--hooks] [--custom-trailer "Key: description"] [--cursorrules]
+lory init [--rebuild] [--custom-trailer "Key: description"] [--cursorrules]
 
 Creates .lory/ directory, builds index from git history, writes manifest.json.
 If --rebuild is passed, drops existing index and rebuilds from scratch.
 Adds .lory/index.db to .gitignore automatically.
 
---hooks             Install git hooks for automatic commit validation.
 --custom-trailer    Add a custom trailer to manifest.json (format: "Key: description").
                     May be specified multiple times.
 --cursorrules       Generate a .cursorrules snippet for Cursor integration.

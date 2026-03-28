@@ -138,16 +138,16 @@ pub fn from_interactive<R: BufRead, W: Write>(
     let tested = prompt_multi(reader, writer, "Tested (one per line, empty to finish)")?;
     let not_tested = prompt_multi(reader, writer, "Not tested (one per line, empty to finish)")?;
 
-    let mut builder = CommitBuilder::new().intent(intent);
+    let mut builder = CommitBuilder::new().intent(sanitize_line(&intent));
 
     if let Some(b) = body {
-        builder = builder.body(b);
+        builder = builder.body(sanitize_text(&b));
     }
     for c in constraints {
-        builder = builder.constraint(c);
+        builder = builder.constraint(sanitize_line(&c));
     }
     for r in rejected {
-        builder = builder.rejected(r.alternative, r.reason);
+        builder = builder.rejected(sanitize_line(&r.alternative), sanitize_line(&r.reason));
     }
     if let Some(c) = confidence {
         builder = builder.confidence(c);
@@ -159,13 +159,13 @@ pub fn from_interactive<R: BufRead, W: Write>(
         builder = builder.reversibility(r);
     }
     for d in directives {
-        builder = builder.directive(d);
+        builder = builder.directive(sanitize_line(&d));
     }
     for t in tested {
-        builder = builder.tested(t);
+        builder = builder.tested(sanitize_line(&t));
     }
     for n in not_tested {
-        builder = builder.not_tested(n);
+        builder = builder.not_tested(sanitize_line(&n));
     }
 
     Ok(builder)

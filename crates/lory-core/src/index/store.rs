@@ -843,6 +843,10 @@ fn escape_like_raw(path: &str) -> String {
 /// This prevents `"src/auth"` from matching `"src/authorize.rs"` via
 /// naive `LIKE 'src/auth%'`.
 fn escape_like_path(path: &str) -> LikePattern {
+    // Special case: "." or empty string means "all paths"
+    if path.is_empty() || path == "." {
+        return LikePattern::Prefix("%".to_string());
+    }
     let escaped = escape_like_raw(path);
     // If it ends with `/`, it's explicitly a directory prefix.
     if escaped.ends_with('/') {
@@ -1306,6 +1310,22 @@ mod tests {
     }
 
     // ── Test: escape_like_path helper ───────────────────────────────
+
+    #[test]
+    fn escape_like_path_dot_matches_all() {
+        assert!(matches!(
+            escape_like_path("."),
+            LikePattern::Prefix(p) if p == "%"
+        ));
+    }
+
+    #[test]
+    fn escape_like_path_empty_matches_all() {
+        assert!(matches!(
+            escape_like_path(""),
+            LikePattern::Prefix(p) if p == "%"
+        ));
+    }
 
     #[test]
     fn escape_like_path_directory_with_trailing_slash() {

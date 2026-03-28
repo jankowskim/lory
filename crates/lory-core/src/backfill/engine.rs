@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use tracing::warn;
 
-use crate::atom::LoryAtom;
+use crate::atom::{AtomSource, LoryAtom};
 use crate::config::DEFAULT_MODEL;
 use crate::git::parser::GitParser;
 
@@ -113,7 +113,7 @@ impl BackfillEngine {
                 break;
             }
 
-            let skip_reason = Self::check_skip_reason(&parser, atom);
+            let skip_reason = Self::check_skip_reason(atom);
 
             // Cache the truncated diff so run() can reuse it (lory-n7y).
             let raw_diff = parser
@@ -294,7 +294,7 @@ impl BackfillEngine {
     }
 
     /// Check if a commit should be skipped for backfill.
-    fn check_skip_reason(parser: &GitParser, atom: &LoryAtom) -> Option<String> {
+    fn check_skip_reason(atom: &LoryAtom) -> Option<String> {
         // Skip if already has meaningful trailer content
         let has_trailers = !atom.constraints.is_empty()
             || !atom.rejected.is_empty()
@@ -309,8 +309,9 @@ impl BackfillEngine {
             return Some("already has Lory trailers".to_string());
         }
 
-        // Skip if already has a git note
-        if let Ok(Some(_)) = parser.read_note(&atom.commit_hash) {
+        // Skip if already has a git note (lory-axd: check source field
+        // instead of redundant parser.read_note() I/O).
+        if atom.source == AtomSource::GitNote {
             return Some("already has git note".to_string());
         }
 

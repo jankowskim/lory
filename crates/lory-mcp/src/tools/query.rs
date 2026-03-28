@@ -2,6 +2,11 @@
 //!
 //! These are the primary tools AI agents call to retrieve decision context.
 //! All output uses compact format to minimize token usage.
+//!
+//! The public API is split into:
+//! - `parse_since` — shared date parsing for the `since` parameter
+//! - `format_*_result` — formatting functions that operate on pre-queried data,
+//!   allowing callers to release the engine lock before formatting.
 
 use std::fmt::Write;
 
@@ -9,42 +14,35 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
 use lory_core::LoryAtom;
-use lory_core::query::OutputFormat;
 use lory_core::query::engine::{
-    ConstraintResult, DirectiveResult, QueryEngine, QueryOpts, RejectionResult,
+    ConstraintResult, DirectiveResult, QueryResult, RejectionResult,
 };
 
-/// Full decision context for a path.
-pub fn lory_context(
-    engine: &QueryEngine,
-    path: &str,
-    max_tokens: Option<u32>,
+/// Parse an optional ISO date string into a `chrono::DateTime<Utc>`.
+pub fn parse_since(
     since: Option<&str>,
-) -> Result<CallToolResult, McpError> {
-    let since_dt = since
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, McpError> {
+    since
         .map(|s| {
-            // Parse ISO date (YYYY-MM-DD) or full datetime
             chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
                 .map(|d| d.and_time(chrono::NaiveTime::MIN))
                 .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
                 .map(|ndt| ndt.and_utc())
                 .map_err(|e| McpError::invalid_params(format!("invalid 'since' date: {e}"), None))
         })
-        .transpose()?;
+        .transpose()
+}
 
-    let opts = QueryOpts {
-        max_tokens,
-        since: since_dt,
-        format: OutputFormat::Compact,
-    };
-
-    let result = engine
-        .context(path, &opts)
-        .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-
+/// Format a pre-queried `QueryResult` into a `CallToolResult`.
+pub fn format_context_result(
+    result: QueryResult,
+    path: &str,
+    max_tokens: Option<u32>,
+) -> Result<CallToolResult, McpError> {
     if result.atoms.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(format!(
-            "No decision context found for path: {}", sanitize(path)
+            "No decision context found for path: {}",
+            sanitize(path)
         ))]));
     }
 
@@ -75,19 +73,15 @@ pub fn lory_context(
     )]))
 }
 
-/// Active constraints for a path.
-pub fn lory_constraints(
-    engine: &QueryEngine,
+/// Format pre-queried constraint results into a `CallToolResult`.
+pub fn format_constraints_result(
+    results: Vec<ConstraintResult>,
     path: &str,
-    include_stale: bool,
 ) -> Result<CallToolResult, McpError> {
-    let results = engine
-        .constraints(path, include_stale)
-        .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-
     if results.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(format!(
-            "No constraints found for path: {}", sanitize(path)
+            "No constraints found for path: {}",
+            sanitize(path)
         ))]));
     }
 
@@ -97,20 +91,23 @@ pub fn lory_constraints(
     )]))
 }
 
-/// Rejected alternatives for a path.
-pub fn lory_rejected(
-    engine: &QueryEngine,
+/// Format pre-queried rejection results into a `CallToolResult`.
+pub fn format_rejected_result(
+    results: Vec<RejectionResult>,
     path: &str,
     keyword: Option<&str>,
 ) -> Result<CallToolResult, McpError> {
-    let results = engine
-        .rejected(path, keyword)
-        .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-
     if results.is_empty() {
         let msg = match keyword {
-            Some(kw) => format!("No rejected alternatives matching '{}' for path: {}", sanitize(kw), sanitize(path)),
-            None => format!("No rejected alternatives found for path: {}", sanitize(path)),
+            Some(kw) => format!(
+                "No rejected alternatives matching '{}' for path: {}",
+                sanitize(kw),
+                sanitize(path)
+            ),
+            None => format!(
+                "No rejected alternatives found for path: {}",
+                sanitize(path)
+            ),
         };
         return Ok(CallToolResult::success(vec![Content::text(msg)]));
     }
@@ -121,15 +118,15 @@ pub fn lory_rejected(
     )]))
 }
 
-/// Forward-looking directives for a path.
-pub fn lory_directives(engine: &QueryEngine, path: &str) -> Result<CallToolResult, McpError> {
-    let results = engine
-        .directives(path)
-        .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-
+/// Format pre-queried directive results into a `CallToolResult`.
+pub fn format_directives_result(
+    results: Vec<DirectiveResult>,
+    path: &str,
+) -> Result<CallToolResult, McpError> {
     if results.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(format!(
-            "No directives found for path: {}", sanitize(path)
+            "No directives found for path: {}",
+            sanitize(path)
         ))]));
     }
 

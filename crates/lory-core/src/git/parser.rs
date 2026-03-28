@@ -110,7 +110,12 @@ impl GitParser {
     /// Returns [`super::GitError`] if the repository has no HEAD (empty repo)
     /// or if a git2 operation fails during traversal.
     pub fn walk_all(&self) -> Result<Vec<LoryAtom>, super::GitError> {
-        self.walk_revwalk(None, None, None)
+        self.walk_revwalk(None, None, None, false)
+    }
+
+    /// Walk all commits including unannotated ones (for backfill).
+    pub fn walk_all_raw(&self) -> Result<Vec<LoryAtom>, super::GitError> {
+        self.walk_revwalk(None, None, None, true)
     }
 
     /// Walk up to `max_commits` commits reachable from HEAD.
@@ -119,7 +124,7 @@ impl GitParser {
     /// collecting `max_commits` atoms, avoiding the cost of diffing every
     /// commit in a large repository when only a small batch is needed.
     pub fn walk_limited(&self, max_commits: usize) -> Result<Vec<LoryAtom>, super::GitError> {
-        self.walk_revwalk(None, None, Some(max_commits))
+        self.walk_revwalk(None, None, Some(max_commits), true)
     }
 
     /// Walk commits that touch files under a specific path.
@@ -132,7 +137,7 @@ impl GitParser {
     ///
     /// Returns [`super::GitError`] if the revwalk or diff operations fail.
     pub fn walk_path(&self, path: &Path) -> Result<Vec<LoryAtom>, super::GitError> {
-        self.walk_revwalk(None, Some(path), None)
+        self.walk_revwalk(None, Some(path), None, false)
     }
 
     /// Walk commits reachable from HEAD that are newer than `since_hash`.
@@ -153,7 +158,7 @@ impl GitParser {
         self.repo
             .find_commit(oid)
             .map_err(|_| super::GitError::CommitNotFound(since_hash.to_string()))?;
-        self.walk_revwalk(Some(oid), None, None)
+        self.walk_revwalk(Some(oid), None, None, false)
     }
 
     /// Read the git note from `refs/notes/lory` for a specific commit.
@@ -313,16 +318,26 @@ impl GitParser {
     fn parse_diff_added_lines(
         diff: &git2::Diff<'_>,
     ) -> Result<super::DiffContent, super::GitError> {
+        /// Maximum number of added lines to collect per file to prevent
+        /// unbounded memory growth on large diffs (see beads issue lory-b6l).
+        const MAX_DIFF_LINES_PER_FILE: usize = 500;
+
         let mut file_diffs = std::collections::HashMap::new();
+        let mut line_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
         diff.print(git2::DiffFormat::Patch, |delta, _hunk, line| {
             if line.origin() == '+' {
                 if let Some(path) = delta.new_file().path() {
                     let path_str = path.to_string_lossy().to_string();
-                    let content = std::str::from_utf8(line.content()).unwrap_or("");
-                    file_diffs
-                        .entry(path_str)
-                        .or_insert_with(String::new)
-                        .push_str(content);
+                    let count = line_counts.entry(path_str.clone()).or_insert(0);
+                    if *count < MAX_DIFF_LINES_PER_FILE {
+                        let content = std::str::from_utf8(line.content()).unwrap_or("");
+                        file_diffs
+                            .entry(path_str)
+                            .or_insert_with(String::new)
+                            .push_str(content);
+                        *count += 1;
+                    }
                 }
             }
             true
@@ -342,6 +357,7 @@ impl GitParser {
         hide_oid: Option<Oid>,
         filter_path: Option<&Path>,
         max_atoms: Option<usize>,
+        include_unannotated: bool,
     ) -> Result<Vec<LoryAtom>, super::GitError> {
         // Handle empty repos (no HEAD).
         let head = match self.repo.head() {
@@ -369,6 +385,20 @@ impl GitParser {
         for oid_result in revwalk {
             let oid = oid_result?;
             let commit = self.repo.find_commit(oid)?;
+
+            // Check for trailers/notes BEFORE computing the expensive diff.
+            // Commits with no lory content (no known trailers, no git note)
+            // are skipped entirely to avoid the cost of tree-diffing.
+            let message = commit.message().unwrap_or("");
+            let trailers = crate::trailer::parse_trailers(message);
+            let has_note = has_notes_ref
+                && self.read_note_by_oid(commit.id())?.is_some();
+
+            if !include_unannotated && trailers.is_empty() && !has_note {
+                continue; // No lory content — skip expensive diff
+            }
+
+            // Only now compute the diff (tree-diff is the expensive part).
             let files = self.files_changed(&commit)?;
 
             // If filtering by path, skip commits that don't touch it.
@@ -384,7 +414,7 @@ impl GitParser {
             // Precedence: note trailers are applied AFTER commit trailers, so for
             // scalar fields (confidence, scope_risk, reversibility) notes win;
             // for list fields (constraints, rejected, directives, etc.) notes append.
-            if has_notes_ref {
+            if has_note {
                 if let Ok(Some(note_body)) = self.read_note_by_oid(commit.id()) {
                     let note_trailers = crate::trailer::parse_trailers(&note_body);
                     if !note_trailers.is_empty() {
@@ -511,7 +541,6 @@ fn git_time_to_chrono(time: &git2::Time) -> chrono::DateTime<chrono::Utc> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     // ── Test Fixture Helper ────────────────────────────────────────────
 
@@ -704,9 +733,9 @@ mod tests {
     #[test]
     fn walk_all_returns_commits_in_reverse_chronological_order() {
         let test_repo = TestRepo::new();
-        let hash1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
-        let hash2 = test_repo.commit("Second commit", &[("b.txt", "bbb")]);
-        let hash3 = test_repo.commit("Third commit", &[("c.txt", "ccc")]);
+        let hash1 = test_repo.commit("First commit\n\nConstraint: c1", &[("a.txt", "aaa")]);
+        let hash2 = test_repo.commit("Second commit\n\nConstraint: c2", &[("b.txt", "bbb")]);
+        let hash3 = test_repo.commit("Third commit\n\nConstraint: c3", &[("c.txt", "ccc")]);
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_all().unwrap();
@@ -775,25 +804,12 @@ Related: b2c3d4e";
     #[test]
     fn parse_commit_without_trailers_produces_minimal_atom() {
         let test_repo = TestRepo::new();
-        let hash = test_repo.commit("Fix typo in README", &[("README.md", "# Fixed heading")]);
+        test_repo.commit("Fix typo in README", &[("README.md", "# Fixed heading")]);
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_all().unwrap();
-        assert_eq!(atoms.len(), 1);
-
-        let atom = &atoms[0];
-        assert_eq!(atom.commit_hash, hash);
-        assert_eq!(atom.intent, "Fix typo in README");
-        assert_eq!(atom.body, None);
-        assert!(atom.constraints.is_empty());
-        assert!(atom.rejected.is_empty());
-        assert_eq!(atom.confidence, None);
-        assert_eq!(atom.scope_risk, None);
-        assert_eq!(atom.reversibility, None);
-        assert!(atom.directives.is_empty());
-        assert_eq!(atom.source, crate::atom::AtomSource::Trailer);
-        // files_changed must still be populated from the diff
-        assert_eq!(atom.files_changed, vec![PathBuf::from("README.md")]);
+        // Commits without lory trailers are now skipped (no expensive diff).
+        assert_eq!(atoms.len(), 0);
     }
 
     // ── Test: Extract files_changed from Diff ──────────────────────────
@@ -802,7 +818,7 @@ Related: b2c3d4e";
     fn files_changed_extracted_from_commit_diff() {
         let test_repo = TestRepo::new();
         let _hash = test_repo.commit(
-            "Add auth module",
+            "Add auth module\n\nConstraint: test",
             &[
                 ("src/auth/mod.rs", "pub mod interceptor;"),
                 ("src/auth/interceptor.rs", "// interceptor"),
@@ -835,7 +851,7 @@ Related: b2c3d4e";
         // The initial commit has no parent — diff against the empty tree.
         let test_repo = TestRepo::new();
         test_repo.commit(
-            "Initial commit",
+            "Initial commit\n\nConstraint: test",
             &[("README.md", "# Hello"), ("Cargo.toml", "[package]")],
         );
 
@@ -856,13 +872,13 @@ Related: b2c3d4e";
     fn files_changed_detects_modification_and_deletion() {
         let test_repo = TestRepo::new();
         test_repo.commit(
-            "Add files",
+            "Add files\n\nConstraint: test",
             &[("a.txt", "original"), ("b.txt", "to delete")],
         );
 
         // Modify a.txt and stage deletion of b.txt
         test_repo.commit_with_deletions(
-            "Modify a and delete b",
+            "Modify a and delete b\n\nConstraint: test",
             &[("a.txt", "modified")],
             &["b.txt"],
         );
@@ -884,14 +900,14 @@ Related: b2c3d4e";
     #[test]
     fn files_changed_includes_both_paths_for_renames() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Add file", &[("src/old_name.rs", "content")]);
+        test_repo.commit("Add file\n\nConstraint: test", &[("src/old_name.rs", "content")]);
 
         // Rename by deleting old and adding new with same content.
         // git2 detect-renames is off by default, so we enable it via DiffOptions.
         // Actually, our implementation uses default diff options. Let's just
         // verify that both an add and a delete appear in the delta list.
         test_repo.commit_with_deletions(
-            "Rename file",
+            "Rename file\n\nConstraint: test",
             &[("src/new_name.rs", "content")],
             &["src/old_name.rs"],
         );
@@ -1038,9 +1054,9 @@ Confidence: low";
     #[test]
     fn walk_path_returns_only_commits_touching_path() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Add auth", &[("src/auth/mod.rs", "mod auth;")]);
-        test_repo.commit("Add docs", &[("docs/guide.md", "# Guide")]);
-        test_repo.commit("Fix auth bug", &[("src/auth/mod.rs", "mod auth; // fixed")]);
+        test_repo.commit("Add auth\n\nConstraint: c1", &[("src/auth/mod.rs", "mod auth;")]);
+        test_repo.commit("Add docs\n\nConstraint: c2", &[("docs/guide.md", "# Guide")]);
+        test_repo.commit("Fix auth bug\n\nConstraint: c3", &[("src/auth/mod.rs", "mod auth; // fixed")]);
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_path(Path::new("src/auth")).unwrap();
@@ -1055,9 +1071,9 @@ Confidence: low";
     fn walk_path_does_not_match_partial_directory_names() {
         // Regression: "src/auth" must NOT match "src/authorize.rs"
         let test_repo = TestRepo::new();
-        test_repo.commit("Add auth", &[("src/auth/mod.rs", "mod auth;")]);
+        test_repo.commit("Add auth\n\nConstraint: c1", &[("src/auth/mod.rs", "mod auth;")]);
         test_repo.commit(
-            "Add authorize",
+            "Add authorize\n\nConstraint: c2",
             &[("src/authorize.rs", "fn authorize() {}")],
         );
 
@@ -1072,8 +1088,8 @@ Confidence: low";
     #[test]
     fn walk_path_matches_exact_file() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Add file", &[("src/auth/mod.rs", "mod auth;")]);
-        test_repo.commit("Other file", &[("src/auth/login.rs", "fn login() {}")]);
+        test_repo.commit("Add file\n\nConstraint: c1", &[("src/auth/mod.rs", "mod auth;")]);
+        test_repo.commit("Other file\n\nConstraint: c2", &[("src/auth/login.rs", "fn login() {}")]);
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_path(Path::new("src/auth/mod.rs")).unwrap();
@@ -1097,9 +1113,9 @@ Confidence: low";
     #[test]
     fn walk_since_excludes_the_given_commit_and_older() {
         let test_repo = TestRepo::new();
-        let _hash1 = test_repo.commit("Old commit", &[("old.txt", "old")]);
-        let hash2 = test_repo.commit("Middle commit", &[("mid.txt", "mid")]);
-        let hash3 = test_repo.commit("New commit", &[("new.txt", "new")]);
+        let _hash1 = test_repo.commit("Old commit\n\nConstraint: c1", &[("old.txt", "old")]);
+        let hash2 = test_repo.commit("Middle commit\n\nConstraint: c2", &[("mid.txt", "mid")]);
+        let hash3 = test_repo.commit("New commit\n\nConstraint: c3", &[("new.txt", "new")]);
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_since(&hash2).unwrap();
@@ -1181,7 +1197,7 @@ Confidence: low";
     #[test]
     fn atom_author_matches_commit_author() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Check author", &[("f.txt", "data")]);
+        test_repo.commit("Check author\n\nConstraint: test", &[("f.txt", "data")]);
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_all().unwrap();
@@ -1193,7 +1209,7 @@ Confidence: low";
     #[test]
     fn atom_timestamp_is_valid_utc() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Check timestamp", &[("f.txt", "data")]);
+        test_repo.commit("Check timestamp\n\nConstraint: test", &[("f.txt", "data")]);
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_all().unwrap();
@@ -1214,29 +1230,24 @@ Confidence: low";
     fn walk_all_handles_mix_of_trailer_and_plain_commits() {
         let test_repo = TestRepo::new();
 
-        // Commit 1: no trailers
+        // Commit 1: no trailers — will be skipped (no lory content)
         test_repo.commit("Init project", &[("README.md", "# Project")]);
 
-        // Commit 2: with trailers
+        // Commit 2: with trailers — will be indexed
         test_repo.commit(
             "Add auth\n\nConstraint: Must use OAuth2\nConfidence: high",
             &[("src/auth.rs", "// auth")],
         );
 
-        // Commit 3: no trailers
+        // Commit 3: no trailers — will be skipped (no lory content)
         test_repo.commit("Fix typo", &[("README.md", "# Project (fixed)")]);
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_all().unwrap();
 
-        assert_eq!(atoms.len(), 3);
-
-        // The middle commit (index 1, second-newest) should have trailers
-        assert_eq!(atoms[1].constraints, vec!["Must use OAuth2"]);
-        assert_eq!(atoms[1].confidence, Some(crate::atom::Confidence::High));
-
-        // The others should have no trailers
-        assert!(atoms[0].constraints.is_empty());
-        assert!(atoms[2].constraints.is_empty());
+        // Only the commit with trailers is indexed; plain commits are skipped.
+        assert_eq!(atoms.len(), 1);
+        assert_eq!(atoms[0].constraints, vec!["Must use OAuth2"]);
+        assert_eq!(atoms[0].confidence, Some(crate::atom::Confidence::High));
     }
 }

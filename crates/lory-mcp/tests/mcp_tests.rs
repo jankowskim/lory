@@ -326,7 +326,7 @@ fn lory_rejected_returns_rejections() {
         .as_str()
         .expect("expected text content");
     assert!(
-        text.contains("R:") || text.contains("No rejected"),
+        text.contains("R:"),
         "expected rejection info in output: {text}"
     );
 
@@ -351,7 +351,7 @@ fn lory_directives_returns_directives() {
         .as_str()
         .expect("expected text content");
     assert!(
-        text.contains("D:") || text.contains("No directives"),
+        text.contains("D:"),
         "expected directive info in output: {text}"
     );
 

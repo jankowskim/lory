@@ -134,20 +134,23 @@ pub fn lory_commit(
     ))]))
 }
 
+/// Maximum number of commits that `lory_validate` will inspect.
+const MAX_VALIDATE_COUNT: usize = 100;
+
 /// Validate recent commits for lory format quality.
 pub fn lory_validate(
     repo_root: &Path,
     count: usize,
     strict: bool,
 ) -> Result<CallToolResult, McpError> {
+    let count = count.min(MAX_VALIDATE_COUNT);
+
     let parser = GitParser::open(repo_root)
         .map_err(|e| McpError::internal_error(format!("failed to open git repo: {e}"), None))?;
 
-    let all_atoms = parser
-        .walk_all()
+    let atoms: Vec<_> = parser
+        .walk_limited(count)
         .map_err(|e| McpError::internal_error(format!("failed to walk commits: {e}"), None))?;
-
-    let atoms: Vec<_> = all_atoms.into_iter().take(count).collect();
 
     if atoms.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(

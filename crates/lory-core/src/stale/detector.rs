@@ -168,8 +168,9 @@ pub fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTime<Utc>
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option<(String, String)> {
-    // Pre-compute lowercase text for all newer atoms once.
-    let newer_with_text: Vec<(&LoryAtom, String)> = newer_atoms
+    // Pre-compute lowercase text for all newer atoms once, sorted by
+    // timestamp descending so the first match is the most recent (lory-47d).
+    let mut newer_with_text: Vec<(&LoryAtom, String)> = newer_atoms
         .iter()
         .map(|&a| {
             let mut text = a.intent.to_lowercase();
@@ -180,6 +181,7 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
             (a, text)
         })
         .collect();
+    newer_with_text.sort_by(|a, b| b.0.timestamp.cmp(&a.0.timestamp));
 
     for rejection in &atom.rejected {
         let keywords = extract_keywords(&rejection.alternative);
@@ -508,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn contradiction_multiple_newer_matches_returns_first() {
+    fn contradiction_multiple_newer_matches_returns_most_recent() {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
             alternative: "Background refresh on timer".to_string(),
@@ -525,7 +527,7 @@ mod tests {
         let result = contradiction_score(&atom, &newer_refs);
         assert!(result.is_some());
         let (commit, _) = result.unwrap();
-        assert_eq!(commit, "bbb2222bbb2222", "should return first match");
+        assert_eq!(commit, "ccc3333ccc3333", "should return most recent match");
     }
 
     // ── Code drift (unit-testable parts) ──────────────────────────────

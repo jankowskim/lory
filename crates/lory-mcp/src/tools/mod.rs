@@ -193,13 +193,21 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ContextParams>,
     ) -> Result<CallToolResult, McpError> {
-        let engine = self.lock_engine()?;
-        query::lory_context(
-            &engine,
-            &params.path,
-            params.max_tokens,
-            params.since.as_deref(),
-        )
+        let since_dt = query::parse_since(params.since.as_deref())?;
+        // Hold lock only for DB query, release before formatting
+        let (result, max_tokens) = {
+            let engine = self.lock_engine()?;
+            let opts = lory_core::query::engine::QueryOpts {
+                max_tokens: params.max_tokens,
+                since: since_dt,
+                format: lory_core::query::OutputFormat::Compact,
+            };
+            let r = engine
+                .context(&params.path, &opts)
+                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
+            (r, params.max_tokens)
+        }; // lock drops here
+        query::format_context_result(result, &params.path, max_tokens)
     }
 
     #[tool(
@@ -210,8 +218,13 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ConstraintsParams>,
     ) -> Result<CallToolResult, McpError> {
-        let engine = self.lock_engine()?;
-        query::lory_constraints(&engine, &params.path, params.include_stale.unwrap_or(false))
+        let results = {
+            let engine = self.lock_engine()?;
+            engine
+                .constraints(&params.path, params.include_stale.unwrap_or(false))
+                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?
+        }; // lock drops here
+        query::format_constraints_result(results, &params.path)
     }
 
     #[tool(
@@ -222,8 +235,13 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<RejectedParams>,
     ) -> Result<CallToolResult, McpError> {
-        let engine = self.lock_engine()?;
-        query::lory_rejected(&engine, &params.path, params.keyword.as_deref())
+        let results = {
+            let engine = self.lock_engine()?;
+            engine
+                .rejected(&params.path, params.keyword.as_deref())
+                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?
+        }; // lock drops here
+        query::format_rejected_result(results, &params.path, params.keyword.as_deref())
     }
 
     #[tool(
@@ -234,8 +252,13 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<DirectivesParams>,
     ) -> Result<CallToolResult, McpError> {
-        let engine = self.lock_engine()?;
-        query::lory_directives(&engine, &params.path)
+        let results = {
+            let engine = self.lock_engine()?;
+            engine
+                .directives(&params.path)
+                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?
+        }; // lock drops here
+        query::format_directives_result(results, &params.path)
     }
 
     #[tool(
