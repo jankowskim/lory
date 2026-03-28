@@ -50,9 +50,24 @@ impl fmt::Debug for AnthropicClient {
     }
 }
 
+/// Validate a model identifier: max 256 chars, no control characters.
+fn validate_model(model: &str, provider: &str) -> Result<(), super::BackfillError> {
+    if model.len() > 256 || model.chars().any(|c| c.is_control()) {
+        return Err(super::BackfillError::Llm {
+            provider: provider.to_string(),
+            status: 0,
+            message: "invalid model identifier: must be at most 256 characters with no control characters".to_string(),
+            retryable: false,
+        });
+    }
+    Ok(())
+}
+
 impl AnthropicClient {
     /// Create a new client reading `ANTHROPIC_API_KEY` from the environment.
     pub fn from_env(model: &str) -> Result<Self, super::BackfillError> {
+        validate_model(model, "anthropic")?;
+
         let api_key =
             std::env::var("ANTHROPIC_API_KEY").map_err(|_| super::BackfillError::Llm {
                 provider: "anthropic".to_string(),
@@ -93,7 +108,7 @@ impl LlmProvider for AnthropicClient {
 
         let body = serde_json::json!({
             "model": self.model,
-            "max_tokens": 1024,
+            "max_tokens": 2048,
             "messages": [{"role": "user", "content": prompt_text}]
         });
 
@@ -129,7 +144,9 @@ impl LlmProvider for AnthropicClient {
             return Err(super::BackfillError::RateLimited);
         }
         if !response.status().is_success() {
-            let error_text = sanitize_error_body(&response.text().await.unwrap_or_default());
+            let bytes = response.bytes().await.unwrap_or_default();
+            let limited = &bytes[..bytes.len().min(512)];
+            let error_text = sanitize_error_body(&String::from_utf8_lossy(limited));
             return Err(super::BackfillError::Llm {
                 provider: "anthropic".to_string(),
                 status,
@@ -183,6 +200,8 @@ impl fmt::Debug for OpenAIClient {
 impl OpenAIClient {
     /// Create a new client reading `OPENAI_API_KEY` from the environment.
     pub fn from_env(model: &str) -> Result<Self, super::BackfillError> {
+        validate_model(model, "openai")?;
+
         let api_key = std::env::var("OPENAI_API_KEY").map_err(|_| super::BackfillError::Llm {
             provider: "openai".to_string(),
             status: 0,
@@ -222,7 +241,7 @@ impl LlmProvider for OpenAIClient {
 
         let body = serde_json::json!({
             "model": self.model,
-            "max_tokens": 1024,
+            "max_tokens": 2048,
             "messages": [{"role": "user", "content": prompt_text}]
         });
 
@@ -257,7 +276,9 @@ impl LlmProvider for OpenAIClient {
             return Err(super::BackfillError::RateLimited);
         }
         if !response.status().is_success() {
-            let error_text = sanitize_error_body(&response.text().await.unwrap_or_default());
+            let bytes = response.bytes().await.unwrap_or_default();
+            let limited = &bytes[..bytes.len().min(512)];
+            let error_text = sanitize_error_body(&String::from_utf8_lossy(limited));
             return Err(super::BackfillError::Llm {
                 provider: "openai".to_string(),
                 status,

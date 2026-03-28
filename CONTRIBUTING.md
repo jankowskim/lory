@@ -6,7 +6,7 @@
 2. Clone the repository and build:
 
 ```bash
-git clone https://github.com/lory-ai/lory.git
+git clone https://github.com/jankowskim/lory.git
 cd lory
 cargo build --workspace
 ```

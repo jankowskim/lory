@@ -1,0 +1,27 @@
+# cargo-deny configuration for the lory workspace.
+# Run `cargo deny check` (or integrate into CI) to enforce supply-chain policies:
+#   - advisories:  block crates with known security vulnerabilities
+#   - licenses:    only allow pre-approved OSS licenses
+#   - bans:        block specific problematic crates
+
+[advisories]
+vulnerability = "deny"
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "OpenSSL",
+    "Zlib",
+]
+
+[bans]
+deny = [
+    # quinn pulls in a large QUIC stack that causes build issues on some
+    # platforms and is not needed (we do not use HTTP/3).
+    { crate = "quinn" },
+]

@@ -278,7 +278,7 @@ fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom) -> f64 {
         return 0.0;
     };
 
-    let changed_lines = stats.insertions() + stats.deletions();
+    let changed_lines = stats.insertions().saturating_add(stats.deletions());
 
     // Count total lines in the files at HEAD
     let mut total_lines: usize = 0;

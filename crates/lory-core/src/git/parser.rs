@@ -110,7 +110,16 @@ impl GitParser {
     /// Returns [`super::GitError`] if the repository has no HEAD (empty repo)
     /// or if a git2 operation fails during traversal.
     pub fn walk_all(&self) -> Result<Vec<LoryAtom>, super::GitError> {
-        self.walk_revwalk(None, None)
+        self.walk_revwalk(None, None, None)
+    }
+
+    /// Walk up to `max_commits` commits reachable from HEAD.
+    ///
+    /// Identical to [`walk_all`](Self::walk_all) but stops the revwalk after
+    /// collecting `max_commits` atoms, avoiding the cost of diffing every
+    /// commit in a large repository when only a small batch is needed.
+    pub fn walk_limited(&self, max_commits: usize) -> Result<Vec<LoryAtom>, super::GitError> {
+        self.walk_revwalk(None, None, Some(max_commits))
     }
 
     /// Walk commits that touch files under a specific path.
@@ -123,7 +132,7 @@ impl GitParser {
     ///
     /// Returns [`super::GitError`] if the revwalk or diff operations fail.
     pub fn walk_path(&self, path: &Path) -> Result<Vec<LoryAtom>, super::GitError> {
-        self.walk_revwalk(None, Some(path))
+        self.walk_revwalk(None, Some(path), None)
     }
 
     /// Walk commits reachable from HEAD that are newer than `since_hash`.
@@ -144,7 +153,7 @@ impl GitParser {
         self.repo
             .find_commit(oid)
             .map_err(|_| super::GitError::CommitNotFound(since_hash.to_string()))?;
-        self.walk_revwalk(Some(oid), None)
+        self.walk_revwalk(Some(oid), None, None)
     }
 
     /// Read the git note from `refs/notes/lory` for a specific commit.
@@ -323,11 +332,16 @@ impl GitParser {
 
     // ── Internal helpers ───────────────────────────────────────────────
 
-    /// Core revwalk implementation shared by `walk_all`, `walk_path`, and `walk_since`.
+    /// Core revwalk implementation shared by `walk_all`, `walk_limited`,
+    /// `walk_path`, and `walk_since`.
+    ///
+    /// When `max_atoms` is `Some(n)`, the walk stops after collecting `n`
+    /// atoms, avoiding unnecessary diff computation on large histories.
     fn walk_revwalk(
         &self,
         hide_oid: Option<Oid>,
         filter_path: Option<&Path>,
+        max_atoms: Option<usize>,
     ) -> Result<Vec<LoryAtom>, super::GitError> {
         // Handle empty repos (no HEAD).
         let head = match self.repo.head() {
@@ -381,6 +395,12 @@ impl GitParser {
             }
 
             atoms.push(atom);
+
+            if let Some(max) = max_atoms {
+                if atoms.len() >= max {
+                    break;
+                }
+            }
         }
 
         Ok(atoms)

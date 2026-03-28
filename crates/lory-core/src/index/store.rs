@@ -666,7 +666,7 @@ impl IndexStore {
             Ok(dt) => dt.with_timezone(&chrono::Utc),
             Err(e) => {
                 tracing::warn!(
-                    "invalid timestamp {:?} for commit {}: {e}; using epoch",
+                    "invalid timestamp {:?} for commit {:?}: {e}; using epoch",
                     row.timestamp,
                     row.commit_hash
                 );

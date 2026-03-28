@@ -27,22 +27,6 @@ pub struct Cli {
     /// Suppress non-essential output (status messages, hints)
     #[arg(long, global = true)]
     pub quiet: bool,
-
-    /// Control color output
-    #[arg(long, value_enum, global = true, default_value_t = ColorChoice::Auto)]
-    pub color: ColorChoice,
-}
-
-/// Color output mode.
-#[derive(Debug, Clone, Copy, Default, clap::ValueEnum)]
-pub enum ColorChoice {
-    /// Enable color when connected to a terminal
-    #[default]
-    Auto,
-    /// Always enable color
-    Always,
-    /// Never enable color
-    Never,
 }
 
 /// Top-level CLI commands. See spec Section 8 for full descriptions.

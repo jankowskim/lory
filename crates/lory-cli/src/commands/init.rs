@@ -292,8 +292,8 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
         println!("  {{");
         println!("    \"mcpServers\": {{");
         println!("      \"lory\": {{");
-        println!("        \"command\": \"lory\",");
-        println!("        \"args\": [\"mcp\", \"--transport\", \"stdio\"]");
+        println!("        \"command\": \"lory-mcp\",");
+        println!("        \"args\": [\"--transport\", \"stdio\"]");
         println!("      }}");
         println!("    }}");
         println!("  }}");
@@ -316,7 +316,7 @@ const AGENTS_MD_LORY_SECTION: &str = "\
 <!-- lory:begin -->
 ## Using Lory
 
-This repository uses [Lory](https://github.com/lory-ai/lory) for structured decision records.
+This repository uses [Lory](https://github.com/jankowskim/lory) for structured decision records.
 
 ### Quick Reference
 

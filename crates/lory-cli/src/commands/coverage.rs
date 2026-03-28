@@ -28,7 +28,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 
     // Default to repo root if no paths given
     let query_paths = if args.paths.is_empty() {
-        vec![String::new()]
+        vec![".".to_string()]
     } else {
         super::normalize_query_paths(&args.paths, &repo_root)
     };

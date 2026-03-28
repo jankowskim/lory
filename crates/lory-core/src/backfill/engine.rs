@@ -70,6 +70,9 @@ pub struct BackfillCandidate {
     pub message_summary: String,
     pub diff_lines: usize,
     pub skip_reason: Option<String>,
+    /// Truncated diff text cached during dry_run, reused in run() to avoid
+    /// recomputing diffs (lory-n7y).
+    pub diff_text: Option<String>,
 }
 
 /// The backfill engine orchestrates LLM analysis of historical commits.
@@ -96,7 +99,13 @@ impl BackfillEngine {
             eprintln!("warning: --range is not yet implemented; the full history will be processed");
         }
         let parser = GitParser::open(&self.repo_path)?;
-        let atoms = parser.walk_all()?;
+
+        // Walk only enough commits to fill the limit (with headroom for
+        // already-annotated commits that will be skipped). Fixes lory-hbd:
+        // previously walk_all() loaded every commit in the repo even when
+        // --limit was small.
+        let walk_cap = (self.config.limit as usize).saturating_mul(10).max(50);
+        let atoms = parser.walk_limited(walk_cap)?;
 
         let mut candidates = Vec::new();
         for atom in &atoms {
@@ -106,10 +115,12 @@ impl BackfillEngine {
 
             let skip_reason = Self::check_skip_reason(&parser, atom);
 
-            let diff_lines = parser
+            // Cache the truncated diff so run() can reuse it (lory-n7y).
+            let raw_diff = parser
                 .diff_text_for_commit(&atom.commit_hash)
-                .map(|d| d.lines().count())
-                .unwrap_or(0);
+                .unwrap_or_default();
+            let truncated = prompt::truncate_diff(&raw_diff, self.config.max_diff_lines);
+            let diff_lines = truncated.lines().count();
 
             let message_summary = match &atom.body {
                 Some(body) => format!("{}\n{}", atom.intent, body),
@@ -123,6 +134,7 @@ impl BackfillEngine {
                 message_summary,
                 diff_lines,
                 skip_reason,
+                diff_text: Some(truncated),
             });
         }
 
@@ -161,44 +173,57 @@ impl BackfillEngine {
             processed: 0,
         };
 
-        for (i, candidate) in eligible.iter().enumerate() {
-            result.processed += 1;
+        // Batch-compute all diffs in a single spawn_blocking call so we
+        // open the git repo only once (lory-l7u). Reuse cached diff_text
+        // from dry_run when available (lory-n7y).
+        let needs_diff: Vec<String> = eligible
+            .iter()
+            .filter(|c| c.diff_text.is_none())
+            .map(|c| c.commit_hash.clone())
+            .collect();
 
-            // Get diff in blocking context (git2 is not Send)
+        let batch_diffs: std::collections::HashMap<String, String> = if needs_diff.is_empty() {
+            std::collections::HashMap::new()
+        } else {
             let repo_path = self.repo_path.clone();
-            let hash = candidate.commit_hash.clone();
             let max_lines = self.config.max_diff_lines;
-            let diff = tokio::task::spawn_blocking(move || {
+            tokio::task::spawn_blocking(move || {
                 let parser = GitParser::open(&repo_path)?;
-                let raw_diff = parser.diff_text_for_commit(&hash)?;
-                Ok::<String, super::BackfillError>(prompt::truncate_diff(&raw_diff, max_lines))
+                let mut map = std::collections::HashMap::new();
+                for hash in &needs_diff {
+                    let raw = parser.diff_text_for_commit(hash).unwrap_or_default();
+                    map.insert(hash.clone(), prompt::truncate_diff(&raw, max_lines));
+                }
+                Ok::<_, super::BackfillError>(map)
             })
             .await
             .map_err(|e| super::BackfillError::Parse {
-                context: candidate.commit_hash.clone(),
+                context: "batch diff".to_string(),
                 message: format!("task join error: {e}"),
-            })??;
+            })??
+        };
+
+        // Collect notes to write so we can batch them in one spawn_blocking.
+        let mut pending_notes: Vec<(String, String)> = Vec::new();
+
+        for (i, candidate) in eligible.iter().enumerate() {
+            result.processed += 1;
+
+            // Use cached diff from dry_run, or fall back to batch-computed diff.
+            let diff = candidate
+                .diff_text
+                .as_deref()
+                .map(String::from)
+                .or_else(|| batch_diffs.get(&candidate.commit_hash).cloned())
+                .unwrap_or_default();
 
             // Call LLM with retry on rate limit / retryable errors
             let llm_result = call_with_retry(provider, candidate, &diff).await;
 
             match llm_result {
                 Ok(atom) => {
-                    // Write git note
-                    let repo_path = self.repo_path.clone();
-                    let hash = candidate.commit_hash.clone();
                     let note_content = format_note_content(&atom);
-                    tokio::task::spawn_blocking(move || {
-                        let repo = git2::Repository::discover(&repo_path).map_err(|_| {
-                            crate::git::GitError::RepoNotFound(repo_path.display().to_string())
-                        })?;
-                        crate::git::writer::write_lory_note(&repo, &hash, &note_content)
-                    })
-                    .await
-                    .map_err(|e| super::BackfillError::Parse {
-                        context: candidate.commit_hash.clone(),
-                        message: format!("task join error: {e}"),
-                    })??;
+                    pending_notes.push((candidate.commit_hash.clone(), note_content));
 
                     if let Some(cb) = on_progress {
                         cb(i, candidate, Some(&atom));
@@ -223,6 +248,25 @@ impl BackfillEngine {
                 tokio::time::sleep(std::time::Duration::from_millis(self.config.rate_limit_ms))
                     .await;
             }
+        }
+
+        // Batch-write all notes in a single spawn_blocking call (lory-l7u).
+        if !pending_notes.is_empty() {
+            let repo_path = self.repo_path.clone();
+            tokio::task::spawn_blocking(move || {
+                let repo = git2::Repository::discover(&repo_path).map_err(|_| {
+                    crate::git::GitError::RepoNotFound(repo_path.display().to_string())
+                })?;
+                for (hash, note_content) in &pending_notes {
+                    crate::git::writer::write_lory_note(&repo, hash, note_content)?;
+                }
+                Ok::<_, super::BackfillError>(())
+            })
+            .await
+            .map_err(|e| super::BackfillError::Parse {
+                context: "batch note write".to_string(),
+                message: format!("task join error: {e}"),
+            })??;
         }
 
         // Run incremental index sync if we wrote any notes

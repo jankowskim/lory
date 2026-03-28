@@ -77,6 +77,8 @@ pub fn format_prompt(
 ) -> String {
     // Single-pass replacement avoids double-substitution when user content
     // contains placeholder strings like "{diff}" or "{commit_hash}".
+    let escaped_commit_hash = xml_escape(commit_hash);
+    let escaped_timestamp = xml_escape(timestamp);
     let escaped_message = xml_escape(original_message);
     let escaped_author = xml_escape(author);
     let escaped_diff = xml_escape(diff);
@@ -89,8 +91,8 @@ pub fn format_prompt(
         if let Some(end) = remaining[start..].find('}') {
             let placeholder = &remaining[start + 1..start + end];
             let replacement = match placeholder {
-                "commit_hash" => commit_hash,
-                "timestamp" => timestamp,
+                "commit_hash" => &escaped_commit_hash,
+                "timestamp" => &escaped_timestamp,
                 "author" => &escaped_author,
                 "original_message" => &escaped_message,
                 "diff" => &escaped_diff,

@@ -7,13 +7,17 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = ["backfill"]
+default = []
 backfill = ["dep:reqwest", "dep:tokio", "dep:trait-variant"]
 
 [dependencies]
 # Git repository access (libgit2 bindings)
 git2 = "0.20"
 # Embedded SQLite database
+# NOTE (lory-07u): The "bundled" feature statically links SQLite from source.
+# Security patches to SQLite are only picked up when the rusqlite crate is
+# updated in Cargo.lock. Run `cargo update -p rusqlite` periodically or after
+# any SQLite advisory is published.
 rusqlite = { version = "0.39", features = ["bundled"] }
 # Serialization
 serde = { workspace = true }

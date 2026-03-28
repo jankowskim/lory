@@ -35,6 +35,15 @@ pub fn sanitize(s: &str) -> String {
         if ('\u{0080}'..='\u{009F}').contains(&c) {
             continue;
         }
+        // Filter Unicode BiDi control characters
+        if matches!(c,
+            '\u{200B}'..='\u{200F}' |  // zero-width chars + LRM/RLM
+            '\u{202A}'..='\u{202E}' |  // BiDi embeddings/overrides
+            '\u{2066}'..='\u{2069}' |  // BiDi isolates
+            '\u{FEFF}'                  // zero-width no-break space / BOM
+        ) {
+            continue;
+        }
         result.push(c);
     }
     result
@@ -104,6 +113,13 @@ mod tests {
     fn sanitize_preserves_unicode() {
         let input = "日本語 émojis";
         assert_eq!(sanitize(input), input);
+    }
+
+    #[test]
+    fn sanitize_strips_bidi_and_zero_width_chars() {
+        // BiDi overrides and zero-width characters must be stripped
+        let input = "hello\u{202A}\u{202E}\u{200B}\u{FEFF}\u{2066}world";
+        assert_eq!(sanitize(input), "helloworld");
     }
 
     #[test]

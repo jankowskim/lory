@@ -310,6 +310,80 @@ fn lory_coverage_returns_report() {
 }
 
 #[test]
+fn lory_rejected_returns_rejections() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_rejected","arguments":{"path":"src/"}},"id":3}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content");
+    assert!(
+        text.contains("R:") || text.contains("No rejected"),
+        "expected rejection info in output: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_directives_returns_directives() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_directives","arguments":{"path":"src/"}},"id":3}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content");
+    assert!(
+        text.contains("D:") || text.contains("No directives"),
+        "expected directive info in output: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_review_returns_report() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_review","arguments":{"staged":false}},"id":3}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    // Review may return a result or an error (e.g., no changes to review),
+    // but should not crash or hang.
+    assert!(
+        response["result"].is_object() || response["error"].is_object(),
+        "expected result or error from lory_review: {response}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
 fn lory_commit_with_uppercase_enums() {
     let dir = setup_test_repo();
     let mut child = start_server(dir.path());

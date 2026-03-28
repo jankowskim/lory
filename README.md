@@ -86,7 +86,6 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 ### Global Flags
 
 - `--quiet` — suppress non-essential output
-- `--color <auto|always|never>` — control color output
 - `--verbose` — enable verbose logging
 - `--no-index` — skip persistent index, query git directly
 
@@ -117,6 +116,7 @@ cargo build --release --workspace
 - [Technical Specification](docs/lory-spec.md) — full project spec
 - [Agent Developer Guide](docs/AGENT_GUIDE.md) — integration guide for AI agents
 - [Trailer Protocol Reference](docs/PROTOCOL.md) — git trailer format reference
+- [Usage Guide & Evaluation Framework](docs/lory-usage-guide.md)
 - [Changelog](CHANGELOG.md) — version history
 
 ## License

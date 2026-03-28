@@ -57,7 +57,13 @@ impl LoryServer {
 
         let store = IndexStore::open_or_create(&lory_dir)?;
         let mut sync = IndexSync::new(parser, store);
+        // Intentional synchronous sync: ensures the index is fully up-to-date
+        // before the server accepts any tool calls, guaranteeing data consistency.
+        // A full async refactor would allow background sync but adds significant
+        // complexity for minimal benefit (sync is fast for typical repos).
+        eprintln!("lory-mcp: syncing index...");
         sync.ensure_current()?;
+        eprintln!("lory-mcp: index sync complete, server ready");
 
         let config = load_config(&lory_dir).unwrap_or_default();
         let engine = QueryEngine::new(sync.into_store(), config);
