@@ -279,6 +279,12 @@ impl LoryServer {
             .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
             let mut sc = engine.config().stale.clone();
             if let Some(days) = params.older_than_days {
+                if days == 0 {
+                    return Err(McpError::invalid_params(
+                        "older_than_days must be >= 1",
+                        None,
+                    ));
+                }
                 sc.staleness_threshold_days = days;
             }
             (atoms, sc)
@@ -369,13 +375,16 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ReviewParams>,
     ) -> Result<CallToolResult, McpError> {
-        let engine = self.lock_engine()?;
-        review::lory_review(
-            &engine,
-            &self.repo_root,
-            params.base.as_deref(),
-            params.staged.unwrap_or(false),
-        )
+        let result = {
+            let engine = self.lock_engine()?;
+            review::lory_review(
+                &engine,
+                &self.repo_root,
+                params.base.as_deref(),
+                params.staged.unwrap_or(false),
+            )
+        }; // lock drops here
+        result
     }
 }
 

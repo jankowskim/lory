@@ -444,3 +444,83 @@ fn lory_commit_rejects_invalid_enum() {
     drop(stdin);
     let _ = child.wait();
 }
+
+#[test]
+fn lory_stale_returns_results() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_stale","arguments":{"path":"src/"}},"id":3}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    // Should return a successful result (text content), even if no stale constraints found
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_stale: {response}"
+    );
+    assert!(
+        response["result"]["content"][0]["text"].is_string(),
+        "expected text content from lory_stale: {response}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_validate_strict_mode() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_validate","arguments":{"count":1,"strict":true}},"id":3}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content");
+    // Should show PASS or FAIL status
+    assert!(
+        text.contains("PASS") || text.contains("FAIL") || text.contains("WARN"),
+        "expected validation status: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_context_with_since_parameter() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_context","arguments":{"path":"src/","since":"2020-01-01"}},"id":3}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    // Should return a successful result with text content
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_context with since: {response}"
+    );
+    assert!(
+        response["result"]["content"][0]["text"].is_string(),
+        "expected text content from lory_context with since: {response}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}

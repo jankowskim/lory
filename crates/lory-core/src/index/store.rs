@@ -156,6 +156,7 @@ CREATE INDEX IF NOT EXISTS idx_rejections_atom_id ON rejections(atom_id);
 CREATE INDEX IF NOT EXISTS idx_directives_atom_id ON directives(atom_id);
 CREATE INDEX IF NOT EXISTS idx_test_records_atom_id ON test_records(atom_id);
 CREATE INDEX IF NOT EXISTS idx_extensions_atom_id ON extensions(atom_id);
+CREATE INDEX IF NOT EXISTS idx_atoms_timestamp ON atoms(timestamp DESC);
 ";
 
 /// All table names for DROP operations.
@@ -652,6 +653,13 @@ impl IndexStore {
     }
 
     /// Load a full `LoryAtom` from an `AtomRow` by querying all child tables.
+    ///
+    /// TODO(lory-742): This method executes 8 queries per atom (files, constraints,
+    /// rejections, directives, tested, not_tested, related_commits, extensions).
+    /// When called in a loop (e.g. `query_atoms`, `list_atoms`) this creates an
+    /// 8N query pattern that is a performance bottleneck for large result sets.
+    /// Recommend adding a `load_full_atoms_batch` variant that fetches each child
+    /// table with a single `WHERE atom_id IN (...)` query, reducing 8N queries to 8.
     fn load_full_atom(&self, row: &AtomRow) -> Result<LoryAtom, super::IndexError> {
         let files = self.load_files(row.id)?;
         let constraints = self.load_strings(row.id, "constraints", "content")?;

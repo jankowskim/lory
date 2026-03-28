@@ -99,9 +99,11 @@ fn context_nonexistent_path_returns_empty_not_error() {
 
 #[test]
 fn context_format_json_returns_valid_json() {
+    let repo = FixtureRepo::minimal().expect("failed to create fixture repo");
     let output = Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", ".", "--format", "json"])
+        .current_dir(repo.path())
+        .args(["context", "src/auth", "--format", "json"])
         .assert()
         .success();
 
@@ -114,13 +116,23 @@ fn context_format_json_returns_valid_json() {
 
 #[test]
 fn context_format_compact_returns_compact_output() {
-    Command::cargo_bin("lory")
+    let repo = FixtureRepo::minimal().expect("failed to create fixture repo");
+    let output = Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", ".", "--format", "compact"])
+        .current_dir(repo.path())
+        .args(["context", "src/auth", "--format", "compact"])
         .assert()
         .success();
+
+    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(
+        stdout.contains('['),
+        "Compact format should contain [date hash] prefix, got:\n{stdout}"
+    );
 }
 
+// Note: tests flag parsing acceptance only (exit code), not output content.
+// Running against "." is acceptable here since we only verify the flag is recognized.
 #[test]
 fn context_accepts_max_tokens_flag() {
     Command::cargo_bin("lory")
@@ -130,6 +142,8 @@ fn context_accepts_max_tokens_flag() {
         .success();
 }
 
+// Note: tests flag parsing acceptance only (exit code), not output content.
+// Running against "." is acceptable here since we only verify the flag is recognized.
 #[test]
 fn context_accepts_since_flag() {
     Command::cargo_bin("lory")
@@ -271,9 +285,11 @@ fn context_path_with_dotdot_resolves() {
 fn context_output_does_not_contain_esc_byte() {
     // Verify that no ESC (0x1B) bytes appear in human/compact output.
     // Even if commit messages contain them, they should be stripped.
+    let repo = FixtureRepo::minimal().expect("failed to create fixture repo");
     let output = Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", ".", "--format", "human"])
+        .current_dir(repo.path())
+        .args(["context", "src/auth", "--format", "human"])
         .assert()
         .success();
 

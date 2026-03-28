@@ -29,7 +29,7 @@ clap = { version = "4", features = ["derive"] }
 # Schema generation for tool parameters (must match rmcp's schemars version)
 schemars = "1"
 # Git repository access (for stale detection code drift)
-git2 = "0.20"
+git2 = { version = "0.20", default-features = false }
 
 [dev-dependencies]
 assert_cmd = "2"

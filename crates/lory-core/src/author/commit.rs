@@ -351,7 +351,7 @@ fn sanitize_text(s: &str) -> String {
 /// Sanitize a single-line field (intent, constraint, directive, etc.).
 ///
 /// Strips null bytes and collapses to a single line.
-fn sanitize_line(s: &str) -> String {
+pub fn sanitize_line(s: &str) -> String {
     s.replace('\0', "").replace('\n', " ").replace('\r', "")
 }
 

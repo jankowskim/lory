@@ -89,6 +89,9 @@ impl QueryEngine {
     /// Returns [`IndexError`] if the underlying SQLite query fails.
     pub fn context(&self, path: &str, opts: &QueryOpts) -> Result<QueryResult, IndexError> {
         let now = chrono::Utc::now();
+        // NOTE: Single-element Vec allocation per request is intentional for API
+        // consistency — score_atom() accepts a slice to support multi-path queries.
+        // The overhead is negligible (~32 bytes + one String clone).
         let query_paths = vec![path.to_string()];
 
         // 1. Retrieve all matching atoms

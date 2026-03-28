@@ -12,7 +12,7 @@ backfill = ["dep:reqwest", "dep:tokio", "dep:trait-variant"]
 
 [dependencies]
 # Git repository access (libgit2 bindings)
-git2 = "0.20"
+git2 = { version = "0.20", default-features = false }
 # Embedded SQLite database
 # NOTE (lory-07u): The "bundled" feature statically links SQLite from source.
 # Security patches to SQLite are only picked up when the rusqlite crate is

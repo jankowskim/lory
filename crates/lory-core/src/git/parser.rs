@@ -391,8 +391,12 @@ impl GitParser {
             // are skipped entirely to avoid the cost of tree-diffing.
             let message = commit.message().unwrap_or("");
             let trailers = crate::trailer::parse_trailers(message);
-            let has_note = has_notes_ref
-                && self.read_note_by_oid(commit.id())?.is_some();
+            let note_body = if has_notes_ref {
+                self.read_note_by_oid(commit.id())?
+            } else {
+                None
+            };
+            let has_note = note_body.is_some();
 
             if !include_unannotated && trailers.is_empty() && !has_note {
                 continue; // No lory content — skip expensive diff
@@ -414,13 +418,11 @@ impl GitParser {
             // Precedence: note trailers are applied AFTER commit trailers, so for
             // scalar fields (confidence, scope_risk, reversibility) notes win;
             // for list fields (constraints, rejected, directives, etc.) notes append.
-            if has_note {
-                if let Ok(Some(note_body)) = self.read_note_by_oid(commit.id()) {
-                    let note_trailers = crate::trailer::parse_trailers(&note_body);
-                    if !note_trailers.is_empty() {
-                        crate::trailer::apply_trailers(&mut atom, &note_trailers);
-                        atom.source = AtomSource::GitNote;
-                    }
+            if let Some(ref note_body) = note_body {
+                let note_trailers = crate::trailer::parse_trailers(note_body);
+                if !note_trailers.is_empty() {
+                    crate::trailer::apply_trailers(&mut atom, &note_trailers);
+                    atom.source = AtomSource::GitNote;
                 }
             }
 

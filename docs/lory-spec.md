@@ -543,7 +543,8 @@ When a Lory-enabled repo is entered, agents can discover the tool through:
     "coverage": "lory coverage [path] — knowledge coverage map",
     "stale": "lory stale [--older-than <days>] — flag outdated assumptions",
     "commit": "lory commit --from-json <json> — create lory-enriched commit",
-    "validate": "lory validate [--count <n>] — check recent commits"
+    "validate": "lory validate [--count <n>] — check recent commits",
+    "review": "lory review [path] — enforce constraints before commit"
   },
   "trailer_vocabulary": {
     "Constraint": "Rules that shaped a decision",
@@ -952,7 +953,7 @@ relevance(atom, query_path) =
 | Recency | `1.0 - min(1.0, days_old / 365)` | 0.30 |
 | Scope risk | narrow=0.3, moderate=0.6, wide=1.0 | 0.20 |
 | Confidence | low=0.3, medium=0.6, high=1.0 | 0.10 |
-| Path distance | exact=1.0, parent=0.7, grandparent=0.4 | 0.25 |
+| Path distance | exact=1.0, sibling(same parent)=0.85, ancestor=0.7, unrelated=0.3 | 0.25 |
 | Staleness penalty | Inverted staleness score | 0.15 |
 
 Weights are configurable in `.lory/config.toml`.
