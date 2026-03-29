@@ -28,7 +28,7 @@ use super::Format;
 pub fn format_atoms_scored(atoms: &[&LoryAtom], format: Format) -> String {
     let raw = match format {
         Format::Human => {
-            let mut out = String::new();
+            let mut out = String::with_capacity(atoms.len() * 200);
             for (i, atom) in atoms.iter().enumerate() {
                 if i > 0 {
                     out.push('\n');
@@ -40,7 +40,7 @@ pub fn format_atoms_scored(atoms: &[&LoryAtom], format: Format) -> String {
         Format::Json => serde_json::to_string_pretty(atoms)
             .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string()),
         Format::Compact => {
-            let mut out = String::new();
+            let mut out = String::with_capacity(atoms.len() * 200);
             for atom in atoms {
                 format_compact_atom(&mut out, atom);
             }

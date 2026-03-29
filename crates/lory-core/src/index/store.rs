@@ -381,6 +381,9 @@ impl IndexStore {
     /// Retrieve all atoms in the index, ordered by `timestamp DESC`.
     ///
     /// Used by stale detection when no path filter is specified.
+    // TODO(lory-8yfk): Add a LIMIT clause (or pagination) to prevent unbounded result sets
+    // in large repositories. Callers should pass a limit parameter; a sensible default
+    // would be 1000 rows. This affects stale detection and any future full-scan queries.
     pub fn all_atoms(&self) -> Result<Vec<LoryAtom>, super::IndexError> {
         let sql = "SELECT id, commit_hash, timestamp, author_name,
                           author_email, intent, body, confidence, scope_risk,

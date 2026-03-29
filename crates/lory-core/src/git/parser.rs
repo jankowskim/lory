@@ -258,6 +258,8 @@ impl GitParser {
                 '+' | '-' | ' ' => patch.push(line.origin()),
                 _ => {}
             }
+            // Intentionally skip non-UTF8 diff content (binary files);
+            // LLM analysis only needs text diffs.
             if let Ok(content) = std::str::from_utf8(line.content()) {
                 patch.push_str(content);
             }
@@ -371,7 +373,8 @@ impl GitParser {
                         .entry(path_str)
                         .or_insert_with(|| (String::new(), 0));
                     if entry.1 < MAX_DIFF_LINES_PER_FILE {
-                        let content = std::str::from_utf8(line.content()).unwrap_or("");
+                        // Intentionally fall back to "" for non-UTF8 binary diff lines.
+                    let content = std::str::from_utf8(line.content()).unwrap_or("");
                         entry.0.push_str(content);
                         entry.1 += 1;
                     }
@@ -419,8 +422,8 @@ impl GitParser {
             revwalk.hide(oid)?;
         }
 
-        // Check once whether the notes ref exists, to avoid per-commit lookups
-        // against a missing ref (each would trigger a git2 error path).
+        // Intentionally ignore the error here: a missing notes ref simply means
+        // no notes exist yet, which is the common case for fresh repos.
         let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
 
         let mut atoms = Vec::new();
@@ -431,6 +434,8 @@ impl GitParser {
             // Check for trailers/notes BEFORE computing the expensive diff.
             // Commits with no lory content (no known trailers, no git note)
             // are skipped entirely to avoid the cost of tree-diffing.
+            // Intentionally fall back to empty string for non-UTF8 commit messages
+            // (rare in practice; git generally enforces UTF-8).
             let message = commit.message().unwrap_or("");
             let trailers = crate::trailer::parse_trailers(message);
             let note_body = if has_notes_ref {
@@ -482,6 +487,8 @@ impl GitParser {
 
     /// Convert a `git2::Commit` into a [`LoryAtom`].
     fn commit_to_atom(commit: &git2::Commit<'_>, files: Vec<PathBuf>) -> LoryAtom {
+        // Intentionally fall back to "" for non-UTF8 messages/author fields;
+        // git2 returns None only for invalid UTF-8, which is rare.
         let message = commit.message().unwrap_or("");
         let hash = commit.id().to_string();
         let timestamp = git_time_to_chrono(&commit.time());
@@ -620,6 +627,8 @@ fn files_touch_path(files: &[PathBuf], dir_path: &Path) -> bool {
 
 /// Convert a [`git2::Time`] to a [`chrono::DateTime<Utc>`].
 fn git_time_to_chrono(time: &git2::Time) -> chrono::DateTime<chrono::Utc> {
+    // Intentionally fall back to now() for out-of-range timestamps
+    // (e.g., corrupted or far-future commit times).
     chrono::Utc
         .timestamp_opt(time.seconds(), 0)
         .single()

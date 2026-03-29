@@ -492,14 +492,14 @@ mod tests {
         fn add_response(&self, commit_hash: &str, response: &str) {
             self.responses
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .insert(commit_hash.to_string(), Ok(response.to_string()));
         }
 
         fn add_error(&self, commit_hash: &str, err: super::super::BackfillError) {
             self.responses
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .insert(commit_hash.to_string(), Err(err));
         }
     }
@@ -513,7 +513,7 @@ mod tests {
             timestamp: &str,
             author: &str,
         ) -> Result<LoryAtom, super::super::BackfillError> {
-            let responses = self.responses.lock().unwrap();
+            let responses = self.responses.lock().unwrap_or_else(|e| e.into_inner());
             match responses.get(commit_hash) {
                 Some(Ok(response_text)) => {
                     let trailers = prompt::parse_llm_response(response_text);

@@ -310,6 +310,20 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
         }
     }
 
+    if config.query.default_max_tokens == 0 {
+        return Err(ConfigError::Validation(
+            "default_max_tokens must be > 0".to_string(),
+        ));
+    }
+
+    let valid_formats = ["human", "json", "compact"];
+    if !valid_formats.contains(&config.query.default_format.as_str()) {
+        return Err(ConfigError::Validation(format!(
+            "default_format must be one of {:?}, got {:?}",
+            valid_formats, config.query.default_format
+        )));
+    }
+
     if config.llm.batch_size == 0 {
         return Err(ConfigError::Validation(
             "batch_size must be > 0".to_string(),

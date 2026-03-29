@@ -91,9 +91,18 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 | `lory review [--base <ref>\|--staged]` | Check changes against decision context and report violations |
 | `lory commit --from-json <json>` | Create a lory-enriched commit |
 | `lory validate [--count <n>]` | Check recent commits against the protocol |
-| `lory backfill [--dry-run]` | Backfill existing commits via LLM |
+| `lory backfill [--dry-run]` | Backfill existing commits via LLM (see [Backfill Setup](#backfill-setup)) |
 | `lory doctor` | Diagnose installation health |
 | `lory completions <shell>` | Generate shell completions (bash/zsh/fish) |
+
+### Backfill Setup
+
+The `backfill` command uses an LLM to generate structured decision trailers for existing commits. It requires an API key set via environment variable:
+
+- **Anthropic** (default): `ANTHROPIC_API_KEY`
+- **OpenAI**: `OPENAI_API_KEY`
+
+Copy `.env.example` to `.env` and fill in the appropriate key, or export the variable directly in your shell.
 
 ### Global Flags
 
@@ -130,6 +139,15 @@ cargo build --release --workspace
 - [Trailer Protocol Reference](docs/PROTOCOL.md) — git trailer format reference
 - [Usage Guide & Evaluation Framework](docs/lory-usage-guide.md)
 - [Changelog](CHANGELOG.md) — version history
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| "No lory context found" | Run `lory init` first to create the `.lory/` directory and index. |
+| Index out of sync with recent commits | Run `lory init --rebuild` to recreate the index from scratch. |
+| Backfill rate limiting (HTTP 429 errors) | Reduce `--limit` or add wait time between runs. |
+| General health check | Run `lory doctor` to diagnose installation and index issues. |
 
 ## License
 

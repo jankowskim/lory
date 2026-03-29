@@ -14,6 +14,7 @@
 
 use std::fmt::Write;
 
+use chrono::Datelike;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
@@ -31,8 +32,17 @@ pub fn parse_since(
             chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
                 .map(|d| d.and_time(chrono::NaiveTime::MIN))
                 .or_else(|_| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S"))
-                .map(|ndt| ndt.and_utc())
                 .map_err(|e| McpError::invalid_params(format!("invalid 'since' date: {e}"), None))
+                .and_then(|ndt| {
+                    let d = ndt.date();
+                    if d.year() < 2005 || d.year() > 2100 {
+                        return Err(McpError::invalid_params(
+                            "since date out of range (2005-2100)",
+                            None,
+                        ));
+                    }
+                    Ok(ndt.and_utc())
+                })
         })
         .transpose()
 }

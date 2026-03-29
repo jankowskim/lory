@@ -34,6 +34,36 @@ cargo test -p lory-mcp
 cargo test -p lory-core test_name
 ```
 
+## Test Writing Standards
+
+### Organization
+
+- **Unit tests** go in the same file under a `#[cfg(test)]` module.
+- **Integration tests** go in the `tests/` directory at each crate root.
+
+### Naming Convention
+
+Use the pattern `test_<function>_<scenario>_<expected>`:
+
+```rust
+#[test]
+fn test_parse_trailer_missing_value_returns_none() { ... }
+
+#[test]
+fn test_query_context_no_atoms_returns_empty() { ... }
+```
+
+### Fixtures
+
+Use `FixtureRepo` from `tests/common/` for tests that need a git repository. This creates an isolated temp repo with predictable state.
+
+### Coverage
+
+Aim for coverage of core logic paths in `lory-core`. Focus on:
+- Parser edge cases (malformed trailers, empty bodies, unusual encodings)
+- Query engine filtering and relevance scoring
+- Index round-trip correctness (write then read back)
+
 ## Code Style
 
 - **Formatting**: Standard `rustfmt` defaults. Run `cargo fmt` before committing.
