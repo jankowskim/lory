@@ -18,5 +18,10 @@ Thumbs.db
 .dolt/
 *.db
 
+# Environment variable files
+.env
+.env.local
+.env.*.local
+
 # Beads issue snapshots (local-only)
 beads-issues*.md

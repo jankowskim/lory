@@ -93,6 +93,7 @@ impl LoryServer {
 // ── Parameter structs for each tool ─────────────────────────────────
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ContextParams {
     /// File or directory path relative to repo root
     pub path: String,
@@ -103,6 +104,7 @@ pub struct ContextParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ConstraintsParams {
     /// File or directory path relative to repo root
     pub path: String,
@@ -111,6 +113,7 @@ pub struct ConstraintsParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RejectedParams {
     /// File or directory path relative to repo root
     pub path: String,
@@ -119,12 +122,14 @@ pub struct RejectedParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DirectivesParams {
     /// File or directory path relative to repo root
     pub path: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct StaleParams {
     /// File or directory path relative to repo root (optional, scans all if omitted)
     pub path: Option<String>,
@@ -133,12 +138,14 @@ pub struct StaleParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CoverageParams {
     /// File or directory path relative to repo root (optional, scans all if omitted)
     pub path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RejectedInput {
     /// The alternative that was considered
     pub alternative: String,
@@ -147,6 +154,7 @@ pub struct RejectedInput {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CommitParams {
     /// WHY this change was made (commit subject line)
     pub intent: String,
@@ -173,6 +181,7 @@ pub struct CommitParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ValidateParams {
     /// Number of recent commits to validate (default: 5)
     pub count: Option<usize>,
@@ -181,6 +190,7 @@ pub struct ValidateParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ReviewParams {
     /// Base ref to compare against (default: auto-detect merge base)
     pub base: Option<String>,

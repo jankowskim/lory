@@ -49,7 +49,19 @@ Add to your Claude Code MCP configuration:
 }
 ```
 
-This exposes tools like `lory_context`, `lory_constraints`, `lory_rejected`, `lory_directives`, `lory_stale`, `lory_coverage`, `lory_commit`, `lory_validate`, and `lory_review`.
+Available MCP tools:
+
+| Tool | Description |
+|------|-------------|
+| `lory_context` | Get the full decision context (constraints, rejected alternatives, directives) for a code path. |
+| `lory_constraints` | Get only active constraints for a path to understand what rules apply. |
+| `lory_rejected` | Get previously rejected alternatives for a path with reasons to avoid re-exploring dead ends. |
+| `lory_directives` | Get forward-looking warnings and instructions left by previous authors for a code path. |
+| `lory_stale` | Find constraints and assumptions that may be outdated for knowledge hygiene. |
+| `lory_coverage` | Show which files/directories have rich decision context and where knowledge gaps exist. |
+| `lory_commit` | Create a lory-enriched git commit with structured decision context formatted as git trailers. |
+| `lory_validate` | Check recent commits for proper lory format and quality, reporting missing fields and issues. |
+| `lory_review` | Check current changes against decision context, reporting constraint violations and relevant directives. |
 
 See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the full agent developer guide.
 

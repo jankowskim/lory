@@ -7,6 +7,10 @@
 //! - `parse_since` — shared date parsing for the `since` parameter
 //! - `format_*_result` — formatting functions that operate on pre-queried data,
 //!   allowing callers to release the engine lock before formatting.
+//!
+//! **Testing:** These are thin formatting wrappers over `lory-core` (which has its own
+//! unit tests). Functional coverage is provided by the integration tests in
+//! `crates/lory-mcp/tests/mcp_tests.rs`.
 
 use std::fmt::Write;
 

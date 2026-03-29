@@ -1,6 +1,10 @@
 //! MCP authoring tools — `lory_commit`, `lory_validate`.
 //!
 //! Tools for creating and validating Lory-enriched commits via MCP.
+//!
+//! **Testing:** These are thin wrappers over `lory-core` authoring and validation
+//! logic (which has its own unit tests). Functional coverage is provided by the
+//! integration tests in `crates/lory-mcp/tests/mcp_tests.rs`.
 
 use std::fmt::Write;
 use std::path::Path;

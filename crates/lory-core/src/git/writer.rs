@@ -3,6 +3,11 @@
 //! Used by the `author` module to produce commits with structured trailers,
 //! and by the `backfill` module to attach notes to existing commits.
 //! See spec Section 4 (Layer A) and Section 6 (Layer C: Backfill).
+//!
+//! **Testing:** `create_commit` and `write_lory_note` are tested indirectly
+//! through the lifecycle integration tests and MCP integration tests
+//! (`crates/lory-mcp/tests/mcp_tests.rs`) which exercise commit creation
+//! and note writing end-to-end.
 
 use crate::atom::LoryAtom;
 use crate::author::builder::CommitBuilder;

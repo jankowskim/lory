@@ -56,7 +56,12 @@ pub fn detect_stale(
     let mut findings = Vec::new();
     let now = Utc::now();
 
-    for (i, atom) in atoms.iter().enumerate() {
+    // Pre-sort atoms by timestamp ascending so we can slice for newer atoms
+    // instead of filtering (O(N log N) sort + O(N) slices vs O(N²) filters).
+    let mut sorted_atoms: Vec<&LoryAtom> = atoms.iter().collect();
+    sorted_atoms.sort_by_key(|a| a.timestamp);
+
+    for (i, &atom) in sorted_atoms.iter().enumerate() {
         // Collect (score, reason, explanation) from each heuristic.
         let mut best_score: f64 = 0.0;
         let mut best_reason = None;
@@ -74,14 +79,8 @@ pub fn detect_stale(
             );
         }
 
-        // 2. Contradiction — check against newer atoms
-        let all_newer: Vec<&LoryAtom> = atoms
-            .iter()
-            .enumerate()
-            .filter(|&(j, _)| j != i)
-            .map(|(_, a)| a)
-            .filter(|other| other.timestamp > atom.timestamp)
-            .collect();
+        // 2. Contradiction — all atoms after index i are newer (due to sort)
+        let all_newer: Vec<&LoryAtom> = sorted_atoms[i + 1..].to_vec();
         if let Some((by_commit, detail)) = contradiction_score(atom, &all_newer) {
             // Contradiction always scores 1.0
             best_score = 1.0;
@@ -119,7 +118,7 @@ pub fn detect_stale(
         if best_score > 0.0 {
             if let Some(reason) = best_reason {
                 findings.push(StaleFinding {
-                    atom: atom.clone(),
+                    atom: (*atom).clone(),
                     score: best_score,
                     reason,
                     explanation: best_explanation,

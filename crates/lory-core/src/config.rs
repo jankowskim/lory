@@ -30,6 +30,7 @@ pub const DEFAULT_MODEL: &str = "claude-sonnet-4-6";
 /// Note: Only `Deserialize` is derived (not `Serialize`) to prevent
 /// accidental serialization of sensitive config into output.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LoryConfig {
     /// Index settings
     #[serde(default)]
@@ -54,6 +55,7 @@ pub struct LoryConfig {
 
 /// Index behavior settings. See spec Section 12.2.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IndexConfig {
     /// Automatically initialize index on first query
     #[serde(default = "default_true")]
@@ -74,6 +76,7 @@ impl Default for IndexConfig {
 
 /// Query default settings. See spec Section 12.2.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QueryConfig {
     /// Default maximum token budget
     #[serde(default = "default_max_tokens")]
@@ -94,6 +97,7 @@ impl Default for QueryConfig {
 
 /// Stale detection config. See spec Section 10.1.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StaleConfig {
     /// Days after which a constraint is considered potentially stale.
     /// Default: 180.
@@ -126,6 +130,7 @@ impl Default for StaleConfig {
 /// - `path_distance`: `0.25`
 /// - `staleness_penalty`: `0.15`
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScoringWeights {
     /// Weight for recency (newer atoms score higher)
     #[serde(default = "default_recency_weight")]
@@ -161,6 +166,7 @@ impl Default for ScoringWeights {
 /// API keys are loaded exclusively from environment variables
 /// (e.g., `ANTHROPIC_API_KEY`) and are never stored in config files.
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LlmConfig {
     /// LLM model identifier
     #[serde(default = "default_model")]

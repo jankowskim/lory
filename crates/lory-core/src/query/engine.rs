@@ -175,13 +175,13 @@ impl QueryEngine {
     ) -> Result<Vec<RejectionResult>, IndexError> {
         let records = self.store.query_rejections(path)?;
 
+        let kw_lower = keyword.map(|kw| kw.to_lowercase());
         let results: Vec<RejectionResult> = records
             .into_iter()
             .filter(|r| {
-                if let Some(kw) = keyword {
-                    let kw_lower = kw.to_lowercase();
-                    r.alternative.to_lowercase().contains(&kw_lower)
-                        || r.reason.to_lowercase().contains(&kw_lower)
+                if let Some(ref kw) = kw_lower {
+                    r.alternative.to_lowercase().contains(kw)
+                        || r.reason.to_lowercase().contains(kw)
                 } else {
                     true
                 }

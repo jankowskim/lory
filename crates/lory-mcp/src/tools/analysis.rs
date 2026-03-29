@@ -1,6 +1,10 @@
 //! MCP analysis tools — `lory_stale`, `lory_coverage`.
 //!
 //! Tools for analyzing repository health and decision record coverage.
+//!
+//! **Testing:** These are thin wrappers over `lory-core` stale detection and
+//! coverage logic (which has its own unit tests). Functional coverage is provided
+//! by the integration tests in `crates/lory-mcp/tests/mcp_tests.rs`.
 
 use std::fmt::Write;
 use std::path::Path;

@@ -18,7 +18,7 @@ pub struct Args {
     pub range: Option<String>,
 
     /// Maximum number of commits to process
-    #[arg(long)]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=500))]
     pub limit: Option<u32>,
 
     /// Dry run — show what would be backfilled without writing notes

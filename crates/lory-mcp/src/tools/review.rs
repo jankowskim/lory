@@ -1,6 +1,10 @@
 //! MCP review tool — `lory_review`.
 //!
 //! Checks current changes against the decision context and reports findings.
+//!
+//! **Testing:** This is a thin wrapper over `lory-core` review logic (which has
+//! its own unit tests). Functional coverage is provided by the integration tests
+//! in `crates/lory-mcp/tests/mcp_tests.rs`.
 
 use std::fmt::Write;
 use std::path::Path;
