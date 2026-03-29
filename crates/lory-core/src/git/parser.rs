@@ -161,6 +161,45 @@ impl GitParser {
         self.walk_revwalk(Some(oid), None, None, false)
     }
 
+    /// Walk commits in a range specified as `"A..B"` (commits reachable from B
+    /// but not from A).
+    ///
+    /// Both A and B are resolved via `revparse_single`, so they can be commit
+    /// hashes, branch names, tags, or expressions like `HEAD~10`.
+    ///
+    /// Includes unannotated commits (for backfill use).
+    pub fn walk_range(
+        &self,
+        range: &str,
+        max_atoms: Option<usize>,
+    ) -> Result<Vec<LoryAtom>, super::GitError> {
+        let parts: Vec<&str> = range.splitn(2, "..").collect();
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+            return Err(super::GitError::CommitNotFound(format!(
+                "invalid range '{range}' (expected A..B)"
+            )));
+        }
+
+        let from_oid = self
+            .repo
+            .revparse_single(parts[0])
+            .map_err(|_| super::GitError::CommitNotFound(parts[0].to_string()))?
+            .peel_to_commit()
+            .map_err(|_| super::GitError::CommitNotFound(parts[0].to_string()))?
+            .id();
+
+        let to_obj = self
+            .repo
+            .revparse_single(parts[1])
+            .map_err(|_| super::GitError::CommitNotFound(parts[1].to_string()))?;
+        let to_oid = to_obj
+            .peel_to_commit()
+            .map_err(|_| super::GitError::CommitNotFound(parts[1].to_string()))?
+            .id();
+
+        self.walk_revwalk_range(from_oid, to_oid, max_atoms)
+    }
+
     /// Read the git note from `refs/notes/lory` for a specific commit.
     ///
     /// Returns `Ok(None)` if no note exists for the given commit.
@@ -511,6 +550,54 @@ impl GitParser {
         }
 
         Ok(files)
+    }
+
+    /// Range-based revwalk: commits reachable from `to_oid` but not from
+    /// `from_oid` (equivalent to `git log from..to`).
+    fn walk_revwalk_range(
+        &self,
+        from_oid: Oid,
+        to_oid: Oid,
+        max_atoms: Option<usize>,
+    ) -> Result<Vec<LoryAtom>, super::GitError> {
+        let mut revwalk = self.repo.revwalk()?;
+        revwalk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
+        revwalk.push(to_oid)?;
+        revwalk.hide(from_oid)?;
+
+        let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
+
+        let mut atoms = Vec::new();
+        for oid_result in revwalk {
+            if let Some(max) = max_atoms {
+                if atoms.len() >= max {
+                    break;
+                }
+            }
+
+            let oid = oid_result?;
+            let commit = self.repo.find_commit(oid)?;
+            let files = self.files_changed(&commit)?;
+            let mut atom = Self::commit_to_atom(&commit, files);
+
+            // Merge git notes if present.
+            let note_body = if has_notes_ref {
+                self.read_note_by_oid(commit.id())?
+            } else {
+                None
+            };
+            if let Some(ref body) = note_body {
+                let note_trailers = crate::trailer::parse_trailers(body);
+                if !note_trailers.is_empty() {
+                    crate::trailer::apply_trailers(&mut atom, &note_trailers);
+                    atom.source = crate::atom::AtomSource::GitNote;
+                }
+            }
+
+            atoms.push(atom);
+        }
+
+        Ok(atoms)
     }
 
     /// Read note by OID directly (avoids re-parsing the hash string).

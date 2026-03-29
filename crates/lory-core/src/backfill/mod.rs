@@ -30,7 +30,4 @@ pub enum BackfillError {
 
     #[error("failed to parse LLM response for {context}: {message}")]
     Parse { context: String, message: String },
-
-    #[error("--range is not yet implemented")]
-    RangeNotImplemented,
 }

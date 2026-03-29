@@ -95,17 +95,16 @@ impl BackfillEngine {
 
     /// Dry-run: identify candidates without calling LLM or writing notes.
     pub fn dry_run(&self) -> Result<Vec<BackfillCandidate>, super::BackfillError> {
-        if self.config.range.is_some() {
-            return Err(super::BackfillError::RangeNotImplemented);
-        }
         let parser = GitParser::open(&self.repo_path)?;
 
-        // Walk only enough commits to fill the limit (with headroom for
-        // already-annotated commits that will be skipped). Fixes lory-hbd:
-        // previously walk_all() loaded every commit in the repo even when
-        // --limit was small.
         let walk_cap = (self.config.limit as usize).saturating_mul(10).max(50);
-        let atoms = parser.walk_limited(walk_cap)?;
+        let atoms = if let Some(ref range) = self.config.range {
+            // Use git revwalk range filtering (A..B) when --range is specified.
+            parser.walk_range(range, Some(walk_cap))?
+        } else {
+            // Walk from HEAD with a cap to avoid loading full history.
+            parser.walk_limited(walk_cap)?
+        };
 
         let mut candidates = Vec::new();
         for atom in &atoms {
