@@ -479,3 +479,38 @@ fn lifecycle_commit_stdin_rejects_oversized_input() {
         .assert()
         .failure();
 }
+
+// ---------------------------------------------------------------------------
+// 17. lory backfill --dry-run exits successfully
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_backfill_dry_run() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo)
+        .args(["backfill", "--dry-run"])
+        .assert()
+        .success();
+}
+
+// ---------------------------------------------------------------------------
+// 18. lory backfill --provider nonexistent fails
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_backfill_invalid_provider() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    lory_cmd(&repo)
+        .args(["backfill", "--provider", "nonexistent"])
+        .assert()
+        .failure();
+}
+
+// ---------------------------------------------------------------------------
+// Note: lory commit --interactive (issue lory-4mq)
+// ---------------------------------------------------------------------------
+// Interactive mode requires stdin simulation (TTY) which is not feasible in
+// integration tests. Interactive prompt logic is covered by unit tests in
+// crates/lory-cli/src/commands/commit.rs. No integration test added here.

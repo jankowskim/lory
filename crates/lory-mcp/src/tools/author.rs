@@ -9,7 +9,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
 use lory_core::author::builder::CommitBuilder;
-use lory_core::author::commit::sanitize_line;
+use lory_core::author::commit::{sanitize_line, sanitize_text};
 use lory_core::output::sanitize;
 use lory_core::author::validator::{
     CommitValidation, ValidationStatus, ValidationSummary, validate_commit,
@@ -38,7 +38,7 @@ pub fn lory_commit(
     let mut builder = CommitBuilder::new().intent(&sanitize_line(intent));
 
     if let Some(b) = body {
-        builder = builder.body(b);
+        builder = builder.body(sanitize_text(b));
     }
 
     if let Some(cs) = constraints {

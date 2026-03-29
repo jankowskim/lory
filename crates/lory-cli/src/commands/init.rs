@@ -370,20 +370,34 @@ fn generate_agents_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
             existing.find(LORY_BEGIN_MARKER),
             existing.find(LORY_END_MARKER),
         ) {
-            // Replace existing section (include the end marker + trailing newline)
-            let end = end_start + LORY_END_MARKER.len();
-            let end = if existing[end..].starts_with('\n') {
-                end + 1
+            if begin >= end_start {
+                // Markers are corrupted (begin at or after end); fall through to append
+                let mut result = existing;
+                if !result.ends_with('\n') {
+                    result.push('\n');
+                }
+                result.push('\n');
+                result.push_str(AGENTS_MD_LORY_SECTION);
+                if !quiet {
+                    println!("Appended lory section to AGENTS.md (markers were corrupted).");
+                }
+                result
             } else {
-                end
-            };
-            let mut result = existing[..begin].to_string();
-            result.push_str(AGENTS_MD_LORY_SECTION);
-            result.push_str(&existing[end..]);
-            if !quiet {
-                println!("Updated lory section in AGENTS.md.");
+                // Replace existing section (include the end marker + trailing newline)
+                let end = end_start + LORY_END_MARKER.len();
+                let end = if existing[end..].starts_with('\n') {
+                    end + 1
+                } else {
+                    end
+                };
+                let mut result = existing[..begin].to_string();
+                result.push_str(AGENTS_MD_LORY_SECTION);
+                result.push_str(&existing[end..]);
+                if !quiet {
+                    println!("Updated lory section in AGENTS.md.");
+                }
+                result
             }
-            result
         } else {
             // Append at end
             let mut result = existing;

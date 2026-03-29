@@ -358,7 +358,7 @@ fn format_coverage_compact(report: &CoverageReport) -> String {
         let _ = writeln!(
             out,
             "  {} {} atoms (latest: {date})",
-            fc.path, fc.atom_count
+            sanitize(&fc.path), fc.atom_count
         );
     }
     if !report.uncovered.is_empty() {

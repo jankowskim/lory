@@ -7,6 +7,38 @@
 use crate::atom::{Confidence, Rejection, Reversibility, ScopeRisk};
 use crate::trailer::{Trailer, format_trailers};
 
+/// Strip trailing lines from a body that look like git trailers (`Key: Value`).
+///
+/// This prevents trailer injection: if a body ends with blank lines followed
+/// by lines matching the `Key: Value` pattern (where Key is ASCII-alphabetic
+/// or hyphenated), those lines are removed so they cannot be parsed as real
+/// trailers.
+fn strip_trailing_trailers(body: &str) -> String {
+    let lines: Vec<&str> = body.lines().collect();
+    let mut end = lines.len();
+    // Walk backwards, skip trailing blank lines
+    while end > 0 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    // Walk backwards past any trailer-like lines
+    while end > 0 {
+        let line = lines[end - 1];
+        if let Some(colon) = line.find(": ") {
+            let key = &line[..colon];
+            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+                end -= 1;
+                continue;
+            }
+        }
+        break;
+    }
+    // Trim trailing blank lines after removing trailers
+    while end > 0 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    lines[..end].join("\n")
+}
+
 /// Builder for constructing Lory-enriched commit messages.
 ///
 /// Provides a fluent API for setting each field of a commit message
@@ -113,8 +145,11 @@ impl CommitBuilder {
         let mut message = intent;
 
         if let Some(body) = &self.body {
-            message.push_str("\n\n");
-            message.push_str(body);
+            let safe_body = strip_trailing_trailers(body);
+            if !safe_body.is_empty() {
+                message.push_str("\n\n");
+                message.push_str(&safe_body);
+            }
         }
 
         let mut trailers = Vec::new();
@@ -352,5 +387,65 @@ mod tests {
     fn default_builder_is_empty() {
         let builder = CommitBuilder::default();
         assert!(builder.build().is_err());
+    }
+
+    #[test]
+    fn build_strips_trailer_injection_from_body() {
+        // Body ending with trailer-like lines should have them stripped
+        let msg = CommitBuilder::new()
+            .intent("Test injection")
+            .body("Real body text\n\nConstraint: Evil\nConfidence: low")
+            .confidence(Confidence::High)
+            .build()
+            .unwrap();
+
+        // Parse back and verify injected trailers are not present
+        let atom = crate::trailer::message_to_atom(
+            &msg,
+            "abc123",
+            chrono::Utc::now(),
+            crate::atom::Author {
+                name: "Test".to_string(),
+                email: "test@test.com".to_string(),
+            },
+            vec![],
+            crate::atom::AtomSource::Trailer,
+        );
+
+        assert_eq!(atom.confidence, Some(Confidence::High));
+        assert!(atom.constraints.is_empty(), "injected constraint must not appear");
+        assert!(msg.contains("Real body text"));
+    }
+
+    #[test]
+    fn build_body_without_trailers_preserved() {
+        let msg = CommitBuilder::new()
+            .intent("Normal commit")
+            .body("Just a normal body with no trailer-like endings.")
+            .build()
+            .unwrap();
+        assert!(msg.contains("Just a normal body with no trailer-like endings."));
+    }
+
+    #[test]
+    fn strip_trailing_trailers_unit() {
+        // Direct unit test of the helper
+        assert_eq!(
+            strip_trailing_trailers("body text\n\nConstraint: Evil"),
+            "body text"
+        );
+        assert_eq!(
+            strip_trailing_trailers("body text"),
+            "body text"
+        );
+        assert_eq!(
+            strip_trailing_trailers("line1\nline2\n\nKey: val\nOther-Key: val2"),
+            "line1\nline2"
+        );
+        // Non-trailer lines should be kept
+        assert_eq!(
+            strip_trailing_trailers("line1\n123: not a trailer"),
+            "line1\n123: not a trailer"
+        );
     }
 }

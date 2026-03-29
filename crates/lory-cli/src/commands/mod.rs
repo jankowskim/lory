@@ -85,11 +85,11 @@ pub fn normalize_query_paths(paths: &[String], repo_root: &Path) -> Vec<String> 
                 normalize_path(&cwd.join(p))
             };
             let rel = abs.strip_prefix(repo_root).unwrap_or(Path::new(p));
-            let mut s = rel.to_string_lossy().to_string();
-            // Ensure directory paths end with /
-            if !s.is_empty() && !s.contains('.') && !s.ends_with('/') {
-                s.push('/');
-            }
+            let s = rel.to_string_lossy().to_string();
+            // Do NOT guess whether a path is a directory based on dots.
+            // The dot heuristic mis-classified extensionless files like
+            // "Makefile" as directories (lory-234).  Let the query layer
+            // handle prefix vs exact matching instead.
             s
         })
         .collect()

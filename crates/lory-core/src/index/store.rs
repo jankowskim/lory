@@ -845,11 +845,13 @@ fn escape_like_raw(path: &str) -> String {
 ///
 /// Ensures component-boundary correctness:
 /// - `"src/auth/"` → `"src/auth/%"` (directory children only)
-/// - `"src/auth"`  → `"src/auth/%"` (treat as directory, append `/`)
-/// - `"src/auth/mod.rs"` has a `.` so it's treated as a file → exact match
+/// - `"src/auth"`  → `"src/auth/%"` (directory children plus exact match)
+/// - `"Makefile"`  → `"Makefile%"` (matches the file itself; prefix is harmless)
 ///
-/// This prevents `"src/auth"` from matching `"src/authorize.rs"` via
-/// naive `LIKE 'src/auth%'`.
+/// Paths without a trailing slash use a prefix match that covers both the
+/// exact file and any children underneath it.  This avoids the previous
+/// dot-based heuristic that mis-classified extensionless files like
+/// `Makefile` as directories (lory-234).
 fn escape_like_path(path: &str) -> LikePattern {
     // Special case: "." or empty string means "all paths"
     if path.is_empty() || path == "." {
@@ -860,21 +862,24 @@ fn escape_like_path(path: &str) -> LikePattern {
     if escaped.ends_with('/') {
         return LikePattern::Prefix(format!("{escaped}%"));
     }
-    // If it contains a `.` in the last component, treat as exact file match.
-    let last_component = escaped.rsplit('/').next().unwrap_or(&escaped);
-    if last_component.contains('.') {
-        return LikePattern::Exact(escaped);
-    }
-    // Otherwise treat as a directory: match children under `path/`.
-    LikePattern::Prefix(format!("{escaped}/%"))
+    // Could be a file or a directory — match both the exact path AND
+    // directory children.  This fixes lory-234: extensionless files like
+    // "Makefile" are matched exactly, while directory-like paths like
+    // "src/auth" match children (src/auth/mod.rs) without false positives
+    // like "src/authorize.rs".
+    LikePattern::ExactOrChildren { exact: escaped }
 }
 
 /// The LIKE pattern produced by [`escape_like_path`].
 enum LikePattern {
     /// Match files with this exact path.
+    #[allow(dead_code)]
     Exact(String),
     /// Match files whose path starts with this prefix.
     Prefix(String),
+    /// Match either the exact path OR children under `path/`.
+    /// Used for ambiguous paths that could be a file or directory (lory-234).
+    ExactOrChildren { exact: String },
 }
 
 /// Safe `usize` → `i64` conversion (saturates to `i64::MAX` on overflow).
@@ -895,6 +900,10 @@ fn path_where_clause(path: &str) -> (&'static str, String) {
     match escape_like_path(path) {
         LikePattern::Exact(exact) => ("af.file_path = ?1", exact),
         LikePattern::Prefix(pattern) => ("af.file_path LIKE ?1 ESCAPE '\\'", pattern),
+        LikePattern::ExactOrChildren { exact } => (
+            "(af.file_path = ?1 OR af.file_path LIKE ?1 || '/%' ESCAPE '\\')",
+            exact,
+        ),
     }
 }
 
@@ -1345,19 +1354,31 @@ mod tests {
 
     #[test]
     fn escape_like_path_directory_without_trailing_slash() {
-        // No trailing slash + no dot in last component → directory
+        // No trailing slash → ExactOrChildren (matches exact path + children)
         assert!(matches!(
             escape_like_path("src/auth"),
-            LikePattern::Prefix(p) if p == "src/auth/%"
+            LikePattern::ExactOrChildren { ref exact }
+                if exact == "src/auth"
         ));
     }
 
     #[test]
     fn escape_like_path_exact_file() {
-        // Has a dot → exact file match
+        // Files without trailing slash use ExactOrChildren (lory-234)
         assert!(matches!(
             escape_like_path("src/auth/mod.rs"),
-            LikePattern::Exact(p) if p == "src/auth/mod.rs"
+            LikePattern::ExactOrChildren { ref exact }
+                if exact == "src/auth/mod.rs"
+        ));
+    }
+
+    #[test]
+    fn escape_like_path_extensionless_file() {
+        // Extensionless files like Makefile must be queryable (lory-234)
+        assert!(matches!(
+            escape_like_path("Makefile"),
+            LikePattern::ExactOrChildren { ref exact }
+                if exact == "Makefile"
         ));
     }
 

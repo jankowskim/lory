@@ -185,8 +185,8 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
 
     for rejection in &atom.rejected {
         let keywords = extract_keywords(&rejection.alternative);
-        if keywords.is_empty() {
-            continue;
+        if keywords.len() < 3 {
+            continue; // Not enough keywords for reliable matching
         }
 
         for (newer, text) in &newer_with_text {
@@ -196,7 +196,7 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
                 .count();
             let ratio = matched as f64 / keywords.len() as f64;
 
-            if ratio >= 0.5 {
+            if ratio >= 0.75 {
                 let short_hash = &newer.commit_hash[..7.min(newer.commit_hash.len())];
                 let detail = format!(
                     "Rejected alternative {:?} was contradicted by {} {:?}",
@@ -402,7 +402,7 @@ mod tests {
         }];
 
         let mut newer = make_atom(50, "bbb2222bbb2222");
-        newer.intent = "Implement background token refresh".to_string();
+        newer.intent = "Implement background token refresh with timer".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
@@ -460,8 +460,8 @@ mod tests {
 
     #[test]
     fn contradiction_common_short_words_not_over_matching() {
-        // Rejected alternative with common short words should still
-        // produce meaningful keywords, not match everything.
+        // Rejected alternative with common short words should not trigger
+        // contradiction when fewer than 3 keywords are extracted.
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
             alternative: "Use the add method".to_string(),
@@ -470,13 +470,14 @@ mod tests {
 
         // "method" is the only keyword (>= 4 chars, not a stop word).
         // "Use"=3, "the"=stop, "add"=3 → only "method" remains.
+        // With min-3-keyword guard, this is skipped as unreliable.
         let mut newer = make_atom(50, "bbb2222bbb2222");
         newer.intent = "Refactor method dispatch".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
-        // 1/1 keywords match → flagged. This is correct: "method" is significant.
-        assert!(result.is_some());
+        // Only 1 keyword extracted — below the minimum of 3, so no contradiction.
+        assert!(result.is_none());
     }
 
     #[test]

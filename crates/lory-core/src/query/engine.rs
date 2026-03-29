@@ -400,10 +400,11 @@ impl std::fmt::Display for CoverageReport {
             let empty = BAR_WIDTH - filled;
             let bar: String = "█".repeat(filled) + &"░".repeat(empty);
             let label = coverage_label(fc.atom_count, max_atoms);
+            let safe_path = crate::output::sanitize(&fc.path);
             writeln!(
                 f,
                 "{:<pad$}{} {} atoms{}",
-                fc.path,
+                safe_path,
                 bar,
                 fc.atom_count,
                 label,
@@ -413,8 +414,9 @@ impl std::fmt::Display for CoverageReport {
 
         // Uncovered files
         for path in &self.uncovered {
+            let safe_path = crate::output::sanitize(path);
             let bar = "░".repeat(BAR_WIDTH);
-            writeln!(f, "{path:<pad$}{bar} 0 atoms (no lory)")?;
+            writeln!(f, "{safe_path:<pad$}{bar} 0 atoms (no lory)")?;
         }
 
         Ok(())

@@ -328,7 +328,7 @@ fn prompt_enum<T: FromStr, R: BufRead, W: Write>(
 /// - Collapses sequences of 2+ blank lines into a single blank line
 ///   (prevents trailer injection via body field — a blank line before
 ///   trailer-like lines would cause the parser to treat them as trailers)
-fn sanitize_text(s: &str) -> String {
+pub fn sanitize_text(s: &str) -> String {
     let without_nulls = s.replace('\0', "");
     // Collapse 2+ consecutive blank lines into exactly one blank line.
     // A "blank line" is a line containing only whitespace.

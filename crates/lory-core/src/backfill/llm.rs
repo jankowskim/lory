@@ -11,6 +11,9 @@ use crate::atom::LoryAtom;
 
 use super::prompt;
 
+/// Anthropic API version header value.
+const ANTHROPIC_API_VERSION: &str = "2023-06-01";
+
 /// Trait for LLM providers used by the backfill engine.
 ///
 /// Implementations handle API authentication, request formatting,
@@ -79,6 +82,7 @@ impl AnthropicClient {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| super::BackfillError::Llm {
                 provider: "anthropic".to_string(),
@@ -116,7 +120,7 @@ impl LlmProvider for AnthropicClient {
             .client
             .post("https://api.anthropic.com/v1/messages")
             .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
+            .header("anthropic-version", ANTHROPIC_API_VERSION)
             .header("content-type", "application/json")
             .json(&body)
             .send()
@@ -212,6 +216,7 @@ impl OpenAIClient {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| super::BackfillError::Llm {
                 provider: "openai".to_string(),

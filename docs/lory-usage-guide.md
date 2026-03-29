@@ -581,8 +581,8 @@ problem, we expect:
 
 ## 7. Configuration Reference
 
-All configuration lives in `.lory/config.toml`, created by `lory init`. Every field
-is optional — missing fields use sensible defaults.
+All configuration lives in `.lory/config.toml`, which must be created manually if
+needed. Every field is optional — missing fields use sensible defaults.
 
 ### Quick overview
 

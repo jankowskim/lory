@@ -25,3 +25,17 @@ deny = [
     # platforms and is not needed (we do not use HTTP/3).
     { crate = "quinn" },
 ]
+
+# TODO(lory-b5s): Several transitive dependencies pull in WASM-related crates
+# (e.g. wasm-bindgen, js-sys) that are unnecessary for a CLI/server tool.
+# Investigate replacing or feature-gating the upstream crates that cause this.
+#
+# TODO(lory-3h0): The dependency tree includes multiple versions of windows-sys
+# (fragmentation). This is a common issue in the Rust ecosystem and is driven
+# by transitive deps upgrading at different rates. Monitor and consolidate
+# when upstream crates align on a single windows-sys version.
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

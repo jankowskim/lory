@@ -322,27 +322,30 @@ impl GitParser {
         /// unbounded memory growth on large diffs (see beads issue lory-b6l).
         const MAX_DIFF_LINES_PER_FILE: usize = 500;
 
-        let mut file_diffs = std::collections::HashMap::new();
-        let mut line_counts: std::collections::HashMap<String, usize> =
+        let mut file_diffs: std::collections::HashMap<String, (String, usize)> =
             std::collections::HashMap::new();
         diff.print(git2::DiffFormat::Patch, |delta, _hunk, line| {
             if line.origin() == '+' {
                 if let Some(path) = delta.new_file().path() {
                     let path_str = path.to_string_lossy().to_string();
-                    let count = line_counts.entry(path_str.clone()).or_insert(0);
-                    if *count < MAX_DIFF_LINES_PER_FILE {
+                    let entry = file_diffs
+                        .entry(path_str)
+                        .or_insert_with(|| (String::new(), 0));
+                    if entry.1 < MAX_DIFF_LINES_PER_FILE {
                         let content = std::str::from_utf8(line.content()).unwrap_or("");
-                        file_diffs
-                            .entry(path_str)
-                            .or_insert_with(String::new)
-                            .push_str(content);
-                        *count += 1;
+                        entry.0.push_str(content);
+                        entry.1 += 1;
                     }
                 }
             }
             true
         })?;
-        Ok(super::DiffContent { file_diffs })
+        Ok(super::DiffContent {
+            file_diffs: file_diffs
+                .into_iter()
+                .map(|(k, (v, _))| (k, v))
+                .collect(),
+        })
     }
 
     // ── Internal helpers ───────────────────────────────────────────────

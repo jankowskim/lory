@@ -282,6 +282,28 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
         )));
     }
 
+    const MAX_STALENESS_THRESHOLD_DAYS: u64 = 3650;
+    if config.stale.staleness_threshold_days > MAX_STALENESS_THRESHOLD_DAYS {
+        return Err(ConfigError::Validation(
+            format!("staleness_threshold_days must be <= {MAX_STALENESS_THRESHOLD_DAYS}")
+        ));
+    }
+
+    const MAX_SINGLE_WEIGHT: f64 = 0.6;
+    for (name, val) in [
+        ("recency_weight", w.recency_weight),
+        ("scope_risk_weight", w.scope_risk_weight),
+        ("confidence_weight", w.confidence_weight),
+        ("path_distance_weight", w.path_distance_weight),
+        ("staleness_penalty_weight", w.staleness_penalty_weight),
+    ] {
+        if val > MAX_SINGLE_WEIGHT {
+            return Err(ConfigError::Validation(format!(
+                "scoring weight {name} must be <= {MAX_SINGLE_WEIGHT}, got {val}"
+            )));
+        }
+    }
+
     if config.llm.batch_size == 0 {
         return Err(ConfigError::Validation(
             "batch_size must be > 0".to_string(),

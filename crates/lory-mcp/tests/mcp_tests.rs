@@ -413,8 +413,19 @@ fn lory_commit_with_uppercase_enums() {
         "expected commit success: {text}"
     );
 
+    // Verify trailers were written with normalized (lowercase) enum values
     drop(stdin);
     let _ = child.wait();
+
+    let log_output = Command::new("git")
+        .args(["-C", dir.path().to_str().unwrap(), "log", "-1", "--format=%B"])
+        .output()
+        .expect("git log failed");
+    let commit_msg = String::from_utf8_lossy(&log_output.stdout);
+    assert!(
+        commit_msg.contains("Confidence: high"),
+        "expected normalized 'Confidence: high' trailer in commit, got:\n{commit_msg}"
+    );
 }
 
 #[test]
@@ -463,9 +474,12 @@ fn lory_stale_returns_results() {
         response["result"].is_object(),
         "expected result from lory_stale: {response}"
     );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_stale");
     assert!(
-        response["result"]["content"][0]["text"].is_string(),
-        "expected text content from lory_stale: {response}"
+        text.contains("STALE") || text.contains("No stale") || text.contains("stale"),
+        "expected stale-related content in output: {text}"
     );
 
     drop(stdin);
@@ -516,9 +530,12 @@ fn lory_context_with_since_parameter() {
         response["result"].is_object(),
         "expected result from lory_context with since: {response}"
     );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_context with since");
     assert!(
-        response["result"]["content"][0]["text"].is_string(),
-        "expected text content from lory_context with since: {response}"
+        text.contains("[") || text.contains("No decision") || text.contains("C:") || text.contains("D:"),
+        "expected context or empty message in output: {text}"
     );
 
     drop(stdin);
