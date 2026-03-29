@@ -6,6 +6,11 @@
 
 [advisories]
 version = 2
+ignore = [
+    # number_prefix is unmaintained but pulled in transitively by indicatif.
+    # No safe upgrade available; indicatif has not migrated to unit-prefix yet.
+    { id = "RUSTSEC-2025-0119", reason = "number_prefix is transitive dep via indicatif; no upgrade path yet" },
+]
 
 [licenses]
 allow = [
