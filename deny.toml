@@ -5,7 +5,7 @@
 #   - bans:        block specific problematic crates
 
 [advisories]
-vulnerability = "deny"
+version = 2
 
 [licenses]
 allow = [
@@ -15,15 +15,17 @@ allow = [
     "BSD-3-Clause",
     "ISC",
     "Unicode-3.0",
+    "Unicode-DFS-2016",
     "OpenSSL",
     "Zlib",
+    "CDLA-Permissive-2.0",
 ]
 
 [bans]
 deny = [
     # quinn pulls in a large QUIC stack that causes build issues on some
     # platforms and is not needed (we do not use HTTP/3).
-    { crate = "quinn" },
+    { name = "quinn" },
 ]
 
 # TODO(lory-b5s): Several transitive dependencies pull in WASM-related crates
