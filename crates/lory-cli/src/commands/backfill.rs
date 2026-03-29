@@ -4,8 +4,9 @@
 //! context, then attaches the results as git notes (non-destructive).
 //! See spec Section 8: `lory backfill` and Section 6 (Layer C).
 
+use std::io::Write;
+
 use clap::Args as ClapArgs;
-use indicatif::{ProgressBar, ProgressStyle};
 
 use lory_core::backfill::engine::{BackfillConfig, BackfillEngine};
 use lory_core::backfill::llm::{AnthropicClient, OpenAIClient};
@@ -161,24 +162,17 @@ async fn run_with_provider<P: lory_core::backfill::llm::LlmProvider>(
     eligible_count: usize,
     candidates: Vec<lory_core::backfill::engine::BackfillCandidate>,
 ) -> Result<(), lory_core::LoryError> {
-    let pb = ProgressBar::new(eligible_count as u64);
-    pb.set_style(
-        ProgressStyle::default_bar()
-            .template("{spinner:.green} [{bar:40.cyan/blue}] {pos}/{len} {msg}")
-            .expect("static progress bar template is valid")
-            .progress_chars("█░"),
-    );
+    let processed = std::sync::atomic::AtomicUsize::new(0);
+    let total = eligible_count;
 
-    let progress_cb = move |_idx: usize,
-                            candidate: &lory_core::backfill::engine::BackfillCandidate,
-                            atom: Option<&lory_core::atom::LoryAtom>| {
+    let progress_cb = |_idx: usize,
+                       candidate: &lory_core::backfill::engine::BackfillCandidate,
+                       atom: Option<&lory_core::atom::LoryAtom>| {
+        let n = processed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let short_hash = &candidate.commit_hash[..7.min(candidate.commit_hash.len())];
-        if atom.is_some() {
-            pb.set_message(format!("{short_hash} ✓"));
-        } else {
-            pb.set_message(format!("{short_hash} (skipped)"));
-        }
-        pb.inc(1);
+        let status = if atom.is_some() { "✓" } else { "skipped" };
+        eprint!("\r  Processing {n}/{total} — {short_hash} {status}   ");
+        let _ = std::io::stderr().flush();
     };
 
     let result = engine
