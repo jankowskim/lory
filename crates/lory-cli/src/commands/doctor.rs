@@ -253,9 +253,12 @@ fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut V
 /// Returns `true` if the gitignore pattern covers `.lory/index.db`.
 ///
 /// Recognises the exact entry as well as broader patterns that subsume it:
-/// `.lory/`, `.lory`, and `.lory/*`.
+/// `.lory/`, `.lory`, `.lory/*`, `.lory/**`, and `*.db`.
 fn covers_lory_index_db(pattern: &str) -> bool {
-    matches!(pattern, ".lory/index.db" | ".lory/" | ".lory" | ".lory/*")
+    matches!(
+        pattern,
+        ".lory/index.db" | ".lory/" | ".lory" | ".lory/*" | "*.db" | ".lory/**"
+    )
 }
 
 fn find_mcp_binary() -> bool {
@@ -268,6 +271,46 @@ fn which(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&path_var)
         .map(|dir| dir.join(name))
         .find(|candidate| candidate.is_file())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covers_lory_index_db_exact() {
+        assert!(covers_lory_index_db(".lory/index.db"));
+    }
+
+    #[test]
+    fn covers_lory_index_db_directory() {
+        assert!(covers_lory_index_db(".lory/"));
+    }
+
+    #[test]
+    fn covers_lory_index_db_star() {
+        assert!(covers_lory_index_db(".lory/*"));
+    }
+
+    #[test]
+    fn covers_lory_index_db_bare() {
+        assert!(covers_lory_index_db(".lory"));
+    }
+
+    #[test]
+    fn covers_lory_index_db_glob_db() {
+        assert!(covers_lory_index_db("*.db"));
+    }
+
+    #[test]
+    fn covers_lory_index_db_recursive() {
+        assert!(covers_lory_index_db(".lory/**"));
+    }
+
+    #[test]
+    fn covers_lory_index_db_unrelated() {
+        assert!(!covers_lory_index_db("target/"));
+    }
 }
 
 fn print_report(checks: &[Check], next_steps: &[String]) {

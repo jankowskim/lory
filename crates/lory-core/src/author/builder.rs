@@ -7,12 +7,28 @@
 use crate::atom::{Confidence, Rejection, Reversibility, ScopeRisk};
 use crate::trailer::{Trailer, format_trailers};
 
-/// Strip trailing lines from a body that look like git trailers (`Key: Value`).
+/// Known Lory trailer keys that `strip_trailing_trailers` will recognise.
+///
+/// Only these keys are stripped from the body to prevent trailer injection.
+/// Generic `Key: Value` lines (e.g. "See: https://example.com") are left
+/// intact so they are not falsely removed.
+const KNOWN_TRAILER_KEYS: &[&str] = &[
+    "Constraint",
+    "Rejected",
+    "Confidence",
+    "Scope-risk",
+    "Reversibility",
+    "Directive",
+    "Tested",
+    "Not-tested",
+];
+
+/// Strip trailing lines from a body that match known Lory trailer keys.
 ///
 /// This prevents trailer injection: if a body ends with blank lines followed
-/// by lines matching the `Key: Value` pattern (where Key is ASCII-alphabetic
-/// or hyphenated), those lines are removed so they cannot be parsed as real
-/// trailers.
+/// by lines whose key is one of the known Lory trailer keys, those lines are
+/// removed so they cannot be parsed as real trailers. Lines with unknown keys
+/// (e.g. "See:", "Note:", "Ref:") are left in place.
 fn strip_trailing_trailers(body: &str) -> String {
     let lines: Vec<&str> = body.lines().collect();
     let mut end = lines.len();
@@ -20,12 +36,12 @@ fn strip_trailing_trailers(body: &str) -> String {
     while end > 0 && lines[end - 1].trim().is_empty() {
         end -= 1;
     }
-    // Walk backwards past any trailer-like lines
+    // Walk backwards past any lines whose key is a known Lory trailer
     while end > 0 {
         let line = lines[end - 1];
         if let Some(colon) = line.find(": ") {
             let key = &line[..colon];
-            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+            if KNOWN_TRAILER_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key)) {
                 end -= 1;
                 continue;
             }
@@ -439,13 +455,42 @@ mod tests {
             "body text"
         );
         assert_eq!(
-            strip_trailing_trailers("line1\nline2\n\nKey: val\nOther-Key: val2"),
+            strip_trailing_trailers("line1\nline2\n\nConstraint: val\nConfidence: high"),
             "line1\nline2"
         );
         // Non-trailer lines should be kept
         assert_eq!(
             strip_trailing_trailers("line1\n123: not a trailer"),
             "line1\n123: not a trailer"
+        );
+    }
+
+    #[test]
+    fn strip_trailing_trailers_preserves_url_body() {
+        // "See: https://example.com" is NOT a known Lory trailer key,
+        // so it must not be stripped.
+        assert_eq!(
+            strip_trailing_trailers("Check this out\n\nSee: https://example.com"),
+            "Check this out\n\nSee: https://example.com"
+        );
+    }
+
+    #[test]
+    fn strip_trailing_trailers_strips_known_key() {
+        // "Constraint: Evil" IS a known Lory trailer key and should be stripped.
+        assert_eq!(
+            strip_trailing_trailers("Real body\n\nConstraint: Evil"),
+            "Real body"
+        );
+    }
+
+    #[test]
+    fn strip_trailing_trailers_preserves_unknown_key_only_body() {
+        // A body that is entirely trailer-like lines from unknown keys
+        // should NOT be stripped.
+        assert_eq!(
+            strip_trailing_trailers("Note: remember this\nRef: some-ref\nSee: link"),
+            "Note: remember this\nRef: some-ref\nSee: link"
         );
     }
 }

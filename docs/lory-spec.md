@@ -102,7 +102,9 @@ lory/
 │   │       │   └── budget.rs   # Token budget management
 │   │       ├── author/
 │   │       │   ├── mod.rs
-│   │       │   └── builder.rs  # Commit message builder
+│   │       │   ├── builder.rs  # Commit message builder
+│   │       │   ├── commit.rs   # Commit execution
+│   │       │   └── validator.rs # Commit validation
 │   │       ├── review/
 │   │       │   ├── mod.rs      # ReviewReport, ReviewFinding, ReviewSeverity
 │   │       │   └── checker.rs  # Diff review engine — keyword matching
@@ -148,13 +150,15 @@ lory/
 │               ├── review.rs    # lory_review
 │               └── author.rs    # lory_commit, lory_validate
 │
-├── tests/                   # Integration tests
+├── crates/lory-cli/tests/   # CLI integration tests
 │   ├── fixtures/            # Test repos with known lory
-│   ├── cli_tests.rs
+│   └── cli_tests.rs
+│
+├── crates/lory-mcp/tests/   # MCP integration tests
 │   └── mcp_tests.rs
 │
 └── docs/
-    ├── SPEC.md              # This document
+    ├── lory-spec.md         # This document
     ├── PROTOCOL.md          # Trailer format reference
     └── AGENT_GUIDE.md       # Guide for agent developers
 ```
@@ -486,16 +490,29 @@ lory backfill [--range <range>] [--limit <n>] [--dry-run] [--model <model>] [--p
 
 ### 6.3 LLM Prompt Template
 
+The actual template used is `BACKFILL_PROMPT_TEMPLATE` in
+`crates/lory-core/src/backfill/prompt.rs`. User-controlled content (commit
+messages, diffs, author names) is wrapped in XML delimiter tags to mitigate
+prompt injection. Before insertion, all user content is XML-escaped via
+`xml_escape()` (replacing `&`, `<`, `>`) so that user text cannot break out of
+its enclosing XML tags.
+
 ```
 You are analyzing a historical git commit to extract decision context.
 
+<commit_metadata>
 COMMIT: {commit_hash}
 DATE: {timestamp}
 AUTHOR: {author}
-MESSAGE: {original_message}
+</commit_metadata>
 
-DIFF:
+<commit_message>
+{original_message}
+</commit_message>
+
+<diff>
 {diff}
+</diff>
 
 Extract structured decision context from this commit. For each field, only include
 it if there is genuine evidence in the diff or message. Do not fabricate.
@@ -631,8 +648,6 @@ GLOBAL OPTIONS:
     --no-index              Skip index, query git directly (slower)
     --verbose               Enable verbose logging
     --quiet                 Suppress non-essential output
-    --color <WHEN>          Color output: auto, always, never [default: auto]
-
 NOTE: --format and --max-tokens are per-command options (see individual command docs).
 ```
 
@@ -1003,6 +1018,7 @@ drift_threshold = 0.70
 
 [llm]
 model = "claude-sonnet-4-6"
+provider = "anthropic"
 batch_size = 10
 ```
 
@@ -1050,7 +1066,8 @@ file, never logged, and never included in error messages.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `model` | string | `"claude-sonnet-4-6"` | LLM model for backfill. Supports Anthropic models (`claude-*`) and OpenAI models (`gpt-*`). The model is selected based on the key prefix. |
+| `model` | string | `"claude-sonnet-4-6"` | LLM model for backfill. Model name is independent of provider selection — any model string is passed through to the chosen provider's API. |
+| `provider` | string | `"anthropic"` | LLM provider for backfill. Options: `"anthropic"` or `"openai"`. Overridden by `--provider` on the CLI. The provider is **not** auto-detected from the model name; it must be set explicitly if you want a non-default provider. |
 | `batch_size` | integer | `10` | Number of commits to process per `lory backfill` run. Use `--limit` on the CLI to override. |
 
 **Note:** `max_diff_lines` (default: 500) and `rate_limit_ms` (default: 500ms) are
@@ -1163,8 +1180,8 @@ owner's responsibility.
 | `ANTHROPIC_API_KEY` | Anthropic API key for backfill | backfill engine |
 | `OPENAI_API_KEY` | OpenAI API key for backfill | backfill engine |
 
-**Note:** `LORY_NO_INDEX`, `LORY_FORMAT`, and `NO_COLOR` are not currently implemented.
-Use the CLI flags `--no-index`, `--format`, and `--color never` respectively.
+**Note:** `LORY_NO_INDEX` and `LORY_FORMAT` are not currently implemented.
+Use the CLI flags `--no-index` and `--format` respectively.
 
 ---
 

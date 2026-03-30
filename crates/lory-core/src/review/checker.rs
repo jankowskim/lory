@@ -24,36 +24,25 @@ fn tokenize_corpus(corpus: &str) -> HashSet<&str> {
         .collect()
 }
 
-/// Check whether a keyword matches the corpus token set, normalizing
-/// hyphens and underscores so that `rate-limit` matches `rate_limit`.
+/// Check whether a keyword matches the corpus token set.
 ///
-/// For a plain (non-hyphenated) keyword the check is a simple set lookup.
-/// For a hyphenated keyword like `rate-limit`, we additionally check whether
-/// **all** sub-parts appear in the corpus (e.g. `rate` and `limit`).
+/// Keywords are pre-normalized by [`extract_keywords`] (hyphens → underscores),
+/// and `tokenize_corpus` splits on non-alphanumeric characters, so both sides
+/// use a consistent representation.  For a plain keyword the check is a single
+/// set lookup.  For a compound keyword like `rate_limit`, we also check whether
+/// **all** sub-parts appear individually in the corpus (e.g. `rate` and `limit`).
 fn keyword_matches(kw: &str, corpus_words: &HashSet<&str>) -> bool {
-    // Direct hit (covers the common case).
+    // Direct hit (covers the common case — single-word keywords).
     if corpus_words.contains(kw) {
         return true;
     }
-    // Try the opposite separator: swap hyphens ↔ underscores.
-    if kw.contains('-') {
-        let alt = kw.replace('-', "_");
-        if corpus_words.contains(alt.as_str()) {
-            return true;
-        }
-        // Also check whether all sub-parts individually appear.
-        if kw.split('-').all(|part| part.len() > 2 && corpus_words.contains(part)) {
-            return true;
-        }
-    }
-    if kw.contains('_') {
-        let alt = kw.replace('_', "-");
-        if corpus_words.contains(alt.as_str()) {
-            return true;
-        }
-        if kw.split('_').all(|part| part.len() > 2 && corpus_words.contains(part)) {
-            return true;
-        }
+    // Compound keyword: check whether every sub-part appears in the corpus.
+    if kw.contains('_')
+        && kw
+            .split('_')
+            .all(|part| part.len() > 2 && corpus_words.contains(part))
+    {
+        return true;
     }
     false
 }

@@ -33,9 +33,8 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
     let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
     let parser = GitParser::open(&cwd)?;
 
-    // Walk all commits and take the first N
-    let all_atoms = parser.walk_all()?;
-    let atoms: Vec<_> = all_atoms.into_iter().take(args.count).collect();
+    // Walk only the first N commits (avoids traversing the entire history).
+    let atoms = parser.walk_limited(args.count)?;
 
     if atoms.is_empty() {
         eprintln!("No commits found.");

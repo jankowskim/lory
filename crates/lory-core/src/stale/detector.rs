@@ -215,6 +215,9 @@ pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
     text.split_whitespace()
         .map(str::to_lowercase)
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
+        // Normalize hyphens to underscores so keyword_matches() can do a
+        // simple direct comparison without per-call String allocations.
+        .map(|w| w.replace('-', "_"))
         .filter(|w| w.len() >= 4)
         .filter(|w| !stop_words().contains(w.as_str()))
         .collect()

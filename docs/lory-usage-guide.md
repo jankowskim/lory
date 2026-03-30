@@ -652,8 +652,8 @@ default_format = "compact"
 | `ANTHROPIC_API_KEY` | API key for Anthropic models (backfill). **Never commit this.** |
 | `OPENAI_API_KEY` | API key for OpenAI models (backfill). **Never commit this.** |
 
-**Note:** `LORY_NO_INDEX`, `LORY_FORMAT`, and `NO_COLOR` are not currently implemented.
-Use the CLI flags `--no-index`, `--format`, and `--color never` respectively.
+**Note:** `LORY_NO_INDEX` and `LORY_FORMAT` are not currently implemented.
+Use the CLI flags `--no-index` and `--format` respectively.
 
 ---
 
