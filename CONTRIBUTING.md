@@ -72,17 +72,6 @@ Aim for coverage of core logic paths in `lory-core`. Focus on:
 - **Error handling**: Use `thiserror` for error types in `lory-core`. Binary crates can use `anyhow` or propagate core errors.
 - **Testing**: Unit tests go in the same file (`#[cfg(test)]` module). Integration tests go in `tests/`.
 
-## Development Workflow
-
-Development follows the milestone plan in [`docs/lory-spec.md`](docs/lory-spec.md) Section 13:
-
-1. **M0 — Skeleton** (this milestone): Project structure, CI, empty modules that compile
-2. **M1 — Read path**: Trailer parsing, git reading, SQLite index, basic `lory context` query
-3. **M2 — Write path**: `lory commit`, `lory validate`, git hooks
-4. **M3 — Backfill**: LLM-powered backfill engine, `lory backfill` command
-5. **M4 — MCP server**: Full MCP tool implementation via `rmcp`
-6. **M5 — Polish**: Stale detection, coverage reporting, shell completions, docs
-
 ### PR Guidelines
 
 - One logical change per PR
