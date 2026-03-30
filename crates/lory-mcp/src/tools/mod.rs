@@ -211,18 +211,20 @@ impl LoryServer {
         Parameters(params): Parameters<ContextParams>,
     ) -> Result<CallToolResult, McpError> {
         let since_dt = query::parse_since(params.since.as_deref())?;
+        // Cap max_tokens to prevent unbounded output (lory-3ua8).
+        let max_tokens = params.max_tokens.map(|t| t.min(32_000));
         // Hold lock only for DB query, release before formatting
         let (result, max_tokens) = {
             let engine = self.lock_engine()?;
             let opts = lory_core::query::engine::QueryOpts {
-                max_tokens: params.max_tokens,
+                max_tokens,
                 since: since_dt,
                 format: lory_core::query::OutputFormat::Compact,
             };
             let r = engine
                 .context(&params.path, &opts)
                 .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-            (r, params.max_tokens)
+            (r, max_tokens)
         }; // lock drops here
         query::format_context_result(result, &params.path, max_tokens)
     }

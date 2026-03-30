@@ -646,7 +646,6 @@ COMMANDS:
 
 GLOBAL OPTIONS:
     --no-index              Skip index, query git directly (slower)
-    --verbose               Enable verbose logging
     --quiet                 Suppress non-essential output
 NOTE: --format and --max-tokens are per-command options (see individual command docs).
 ```
@@ -1018,7 +1017,6 @@ drift_threshold = 0.70
 
 [llm]
 model = "claude-sonnet-4-6"
-provider = "anthropic"
 batch_size = 10
 ```
 
@@ -1067,8 +1065,9 @@ file, never logged, and never included in error messages.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `model` | string | `"claude-sonnet-4-6"` | LLM model for backfill. Model name is independent of provider selection — any model string is passed through to the chosen provider's API. |
-| `provider` | string | `"anthropic"` | LLM provider for backfill. Options: `"anthropic"` or `"openai"`. Overridden by `--provider` on the CLI. The provider is **not** auto-detected from the model name; it must be set explicitly if you want a non-default provider. |
 | `batch_size` | integer | `10` | Number of commits to process per `lory backfill` run. Use `--limit` on the CLI to override. |
+
+**Note:** The LLM provider is set via the `--provider` CLI flag only (not configurable in the config file).
 
 **Note:** `max_diff_lines` (default: 500) and `rate_limit_ms` (default: 500ms) are
 currently hardcoded defaults in `BackfillConfig` and not yet configurable via config file.
@@ -1100,7 +1099,7 @@ AI coding agent how to use lory in that specific repository.
 `lory init` appends the following block to `AGENTS.md`:
 
 ```markdown
-<!-- lory:begin — do not edit this section manually, managed by `lory init` -->
+<!-- lory:begin -->
 ## Lory — Decision Context
 
 This project uses **lory** for decision tracking in commits. Run `lory init` to get started.

@@ -17,6 +17,19 @@ use lory_core::output::sanitize;
 use lory_core::query::engine::QueryEngine;
 use lory_core::review::{FindingKind, ReviewSeverity};
 
+/// Validate a git ref string to prevent injection of dangerous revparse syntax.
+fn validate_git_ref(s: &str) -> bool {
+    // Allow hex hashes
+    if s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+        return true;
+    }
+    // Allow simple refs: alphanumeric, /, -, _, ., ~, ^
+    s.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.~^".contains(c))
+        && !s.contains("@{")
+        && !s.contains(":/")
+        && !s.is_empty()
+}
+
 /// Check current changes against decision context.
 pub fn lory_review(
     engine: &QueryEngine,
@@ -34,7 +47,15 @@ pub fn lory_review(
         (dc, "HEAD".to_string(), "staged".to_string())
     } else {
         let resolved_base = match base {
-            Some(b) => b.to_string(),
+            Some(b) => {
+                if !validate_git_ref(b) {
+                    return Err(McpError::invalid_params(
+                        format!("invalid git ref: {b}"),
+                        None,
+                    ));
+                }
+                b.to_string()
+            }
             None => parser
                 .auto_merge_base()
                 .map_err(|e| McpError::internal_error(format!("merge base error: {e}"), None))?,

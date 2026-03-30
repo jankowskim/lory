@@ -23,6 +23,8 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
+use tracing::warn;
+
 use chrono::{DateTime, Utc};
 
 use crate::atom::LoryAtom;
@@ -163,6 +165,15 @@ pub fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTime<Utc>
 /// Returns `Some((commit_hash, explanation))` if a contradiction is found,
 /// or `None` otherwise. Score is always 1.0 when detected.
 ///
+/// # Adversarial risk (lory-2cnb)
+///
+/// A malicious committer can craft commit messages that keyword-match a
+/// rejected alternative, causing a false-positive contradiction that marks the
+/// original constraint as stale. Contradictions should therefore be treated as
+/// **warnings** (surfacing review candidates) rather than automatic
+/// suppressions of constraints. Downstream consumers must not silently discard
+/// constraints solely because a contradiction was detected.
+///
 /// See spec Section 10.1 — Contradiction Detection.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
@@ -248,23 +259,29 @@ fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom) -> f64 {
 
     // Try to find the atom's commit tree
     let Ok(atom_oid) = git2::Oid::from_str(&atom.commit_hash) else {
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: invalid OID, returning 0.0");
         return 0.0;
     };
     let Ok(atom_commit) = repo.find_commit(atom_oid) else {
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: commit not found, returning 0.0");
         return 0.0;
     };
     let Ok(old_tree) = atom_commit.tree() else {
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot read commit tree, returning 0.0");
         return 0.0;
     };
 
     // Get HEAD tree
     let Ok(head_ref) = repo.head() else {
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot resolve HEAD, returning 0.0");
         return 0.0;
     };
     let Ok(head_commit) = head_ref.peel_to_commit() else {
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: HEAD is not a commit, returning 0.0");
         return 0.0;
     };
     let Ok(new_tree) = head_commit.tree() else {
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot read HEAD tree, returning 0.0");
         return 0.0;
     };
 
@@ -275,10 +292,12 @@ fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom) -> f64 {
     }
 
     let Ok(diff) = repo.diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut opts)) else {
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: tree-to-tree diff failed, returning 0.0");
         return 0.0;
     };
 
     let Ok(stats) = diff.stats() else {
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: diff stats failed, returning 0.0");
         return 0.0;
     };
 

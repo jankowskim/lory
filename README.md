@@ -107,7 +107,6 @@ Copy `.env.example` to `.env` and fill in the appropriate key, or export the var
 ### Global Flags
 
 - `--quiet` — suppress non-essential output
-- `--verbose` — enable verbose logging
 - `--no-index` — skip persistent index, query git directly
 
 ## Build & Run

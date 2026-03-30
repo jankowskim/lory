@@ -12,6 +12,10 @@ backfill = ["dep:reqwest", "dep:tokio", "dep:trait-variant"]
 
 [dependencies]
 # Git repository access (libgit2 bindings)
+# NOTE (lory-xvrx): git2 bundles libgit2 via libgit2-sys (C library compiled
+# from source). Security patches to libgit2 are only picked up when git2 /
+# libgit2-sys is updated in Cargo.lock. Run `cargo update -p git2` periodically
+# or after any libgit2 advisory is published.
 git2 = { version = "0.20", default-features = false }
 # Embedded SQLite database
 # NOTE (lory-07u): The "bundled" feature statically links SQLite from source.
@@ -36,6 +40,10 @@ tracing = { workspace = true }
 # add the "http3" feature — it pulls in quinn, which causes build issues on
 # some platforms. If quinn appears in Cargo.lock, run `cargo update` to clean
 # stale transitive deps.
+# NOTE (lory-imq1): reqwest with "rustls" pulls in aws-lc-sys transitively
+# (via aws-lc-rs, the default crypto backend for rustls). aws-lc-sys compiles
+# a C/ASM library from source. Run `cargo update -p aws-lc-sys` periodically
+# or after any aws-lc advisory is published.
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"], optional = true }
 # Async runtime (needed by backfill, optional)
 tokio = { workspace = true, optional = true }

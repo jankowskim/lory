@@ -168,15 +168,6 @@ fn context_requires_at_least_one_path() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn global_verbose_flag_accepted() {
-    Command::cargo_bin("lory")
-        .unwrap()
-        .args(["--verbose", "context", "."])
-        .assert()
-        .success();
-}
-
-#[test]
 fn global_no_index_flag_accepted() {
     Command::cargo_bin("lory")
         .unwrap()

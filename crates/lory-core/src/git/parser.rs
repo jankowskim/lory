@@ -180,6 +180,23 @@ impl GitParser {
             )));
         }
 
+        // Validate both halves to prevent revparse injection
+        for part in &parts {
+            let valid = if part.len() == 40 && part.chars().all(|c| c.is_ascii_hexdigit()) {
+                true
+            } else {
+                part.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.~^".contains(c))
+                    && !part.contains("@{")
+                    && !part.contains(":/")
+                    && !part.is_empty()
+            };
+            if !valid {
+                return Err(super::GitError::CommitNotFound(format!(
+                    "invalid ref '{part}' in range"
+                )));
+            }
+        }
+
         let from_oid = self
             .repo
             .revparse_single(parts[0])

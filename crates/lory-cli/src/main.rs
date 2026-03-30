@@ -16,10 +16,6 @@ pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
 
-    /// Enable verbose logging
-    #[arg(long, global = true)]
-    pub verbose: bool,
-
     /// Skip index, query git directly (slower)
     #[arg(long, global = true)]
     pub no_index: bool,

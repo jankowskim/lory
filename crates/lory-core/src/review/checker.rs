@@ -5,7 +5,7 @@
 //! constraint violations and rejection re-implementations.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::git::DiffContent;
 use crate::index::IndexError;
@@ -80,6 +80,10 @@ pub fn run_review(
     // Utc::now() on every constraint in every file.
     let today = chrono::Utc::now().date_naive();
 
+    // Pre-compute keyword extraction results to avoid redundant calls when the
+    // same constraint or rejection content appears for multiple files (lory-c2qz).
+    let mut keyword_cache: HashMap<String, Vec<String>> = HashMap::new();
+
     // TODO(lory-2as): This loop issues 3 SQL queries per file (constraints,
     // rejections, directives).  For large diffs this is an N+1 pattern.
     // Future optimisation: add batch query methods to QueryEngine/IndexStore
@@ -91,7 +95,10 @@ pub fn run_review(
         // 1. Constraints
         let constraints = engine.constraints(path, true)?;
         for cr in &constraints {
-            let keywords = extract_keywords(&cr.record.content);
+            let keywords = keyword_cache
+                .entry(cr.record.content.clone())
+                .or_insert_with(|| extract_keywords(&cr.record.content))
+                .clone();
             if keywords.len() < MIN_KEYWORDS {
                 continue;
             }
@@ -137,7 +144,10 @@ pub fn run_review(
         // 2. Rejections
         let rejections = engine.rejected(path, None)?;
         for rr in &rejections {
-            let keywords = extract_keywords(&rr.record.alternative);
+            let keywords = keyword_cache
+                .entry(rr.record.alternative.clone())
+                .or_insert_with(|| extract_keywords(&rr.record.alternative))
+                .clone();
             if keywords.len() < MIN_KEYWORDS {
                 continue;
             }

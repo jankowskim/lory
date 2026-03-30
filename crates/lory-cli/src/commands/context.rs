@@ -69,7 +69,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    all_atoms.dedup_by(|a, b| a.atom.commit_hash == b.atom.commit_hash);
+    let mut seen = std::collections::HashSet::new();
+    all_atoms.retain(|a| seen.insert(a.atom.commit_hash.clone()));
 
     if all_atoms.is_empty() {
         let paths_display = args.paths.join(", ");

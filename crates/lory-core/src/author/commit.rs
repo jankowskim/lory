@@ -63,6 +63,9 @@ pub enum CommitError {
 
     #[error("{0}")]
     Builder(#[from] crate::author::builder::CommitBuilderError),
+
+    #[error("invalid path: {0}")]
+    InvalidPath(String),
 }
 
 /// Parse a JSON string into a `CommitBuilder` ready for `build()`.
@@ -189,7 +192,20 @@ pub fn create_commit(
     match files {
         Some(paths) => {
             for path in paths {
-                index.add_path(std::path::Path::new(path))?;
+                let p = std::path::Path::new(path);
+                // Reject paths with .. components (path traversal)
+                if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                    return Err(CommitError::InvalidPath(format!(
+                        "path contains '..': {path}"
+                    )));
+                }
+                // Reject absolute paths
+                if p.is_absolute() {
+                    return Err(CommitError::InvalidPath(format!(
+                        "absolute path not allowed: {path}"
+                    )));
+                }
+                index.add_path(p)?;
             }
         }
         None => {

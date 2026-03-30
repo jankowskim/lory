@@ -83,6 +83,7 @@ impl AnthropicClient {
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(30))
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .build()
             .map_err(|e| super::BackfillError::Llm {
                 provider: "anthropic".to_string(),
@@ -217,6 +218,7 @@ impl OpenAIClient {
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(30))
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .build()
             .map_err(|e| super::BackfillError::Llm {
                 provider: "openai".to_string(),

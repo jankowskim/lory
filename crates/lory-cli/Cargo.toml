@@ -12,6 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 # Core business logic
+# NOTE (lory-680d): The "backfill" feature is intentionally always enabled for
+# the CLI. All CLI users may need the `lory backfill` command, and gating it
+# behind a compile-time feature flag would complicate distribution without
+# meaningful binary-size savings (reqwest/tokio are already needed).
 lory-core = { path = "../lory-core", features = ["backfill"] }
 # CLI argument parsing (derive-based)
 clap = { version = "4", features = ["derive"] }
