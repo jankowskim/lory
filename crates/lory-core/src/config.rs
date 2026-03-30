@@ -174,6 +174,14 @@ pub struct LlmConfig {
     /// Default batch size for backfill
     #[serde(default = "default_batch_size")]
     pub batch_size: u32,
+    /// Anthropic API version header override (lory-c400).
+    /// If None, falls back to the built-in ANTHROPIC_API_VERSION constant.
+    #[serde(default)]
+    pub api_version: Option<String>,
+    /// Base URL override for LLM API requests (lory-6rlf).
+    /// If None, falls back to provider-specific defaults.
+    #[serde(default)]
+    pub base_url: Option<String>,
 }
 
 // Manual Debug impl to prevent future API key leakage
@@ -182,6 +190,8 @@ impl fmt::Debug for LlmConfig {
         f.debug_struct("LlmConfig")
             .field("model", &self.model)
             .field("batch_size", &self.batch_size)
+            .field("api_version", &self.api_version)
+            .field("base_url", &self.base_url)
             .finish()
     }
 }
@@ -191,6 +201,8 @@ impl Default for LlmConfig {
         Self {
             model: default_model(),
             batch_size: default_batch_size(),
+            api_version: None,
+            base_url: None,
         }
     }
 }

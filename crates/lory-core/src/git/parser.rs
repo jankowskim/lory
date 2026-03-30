@@ -18,6 +18,7 @@
 //! - **Shallow clones**: Revwalk stops at the shallow boundary; no error
 //!   is raised, but fewer atoms may be returned.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use chrono::TimeZone;
@@ -443,6 +444,19 @@ impl GitParser {
         // no notes exist yet, which is the common case for fresh repos.
         let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
 
+        // Pre-read all noted OIDs into a HashSet so the loop below can do an
+        // O(1) membership check instead of issuing one find_note() call per
+        // commit (lory-rt35).  The `repo.notes()` iterator yields (note_oid,
+        // annotated_oid) pairs — we only need the annotated_oid set.
+        let noted_oids: HashSet<Oid> = if has_notes_ref {
+            self.repo
+                .notes(Some(super::LORY_NOTES_REF))
+                .map(|iter| iter.filter_map(|r| r.ok()).map(|(_note, target)| target).collect())
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
+
         let mut atoms = Vec::new();
         for oid_result in revwalk {
             let oid = oid_result?;
@@ -455,12 +469,12 @@ impl GitParser {
             // (rare in practice; git generally enforces UTF-8).
             let message = commit.message().unwrap_or("");
             let trailers = crate::trailer::parse_trailers(message);
-            let note_body = if has_notes_ref {
-                self.read_note_by_oid(commit.id())?
+            let has_note = noted_oids.contains(&oid);
+            let note_body = if has_note {
+                self.read_note_by_oid(oid)?
             } else {
                 None
             };
-            let has_note = note_body.is_some();
 
             if !include_unannotated && trailers.is_empty() && !has_note {
                 continue; // No lory content — skip expensive diff
@@ -540,6 +554,9 @@ impl GitParser {
             .diff_tree_to_tree(parent_tree.as_ref(), Some(&commit_tree), None)?;
 
         let mut files = Vec::new();
+        // Track seen paths for O(1) dedup in the rename/copy branch,
+        // avoiding O(N^2) Vec::contains lookups (lory-rs6i).
+        let mut seen: HashSet<PathBuf> = HashSet::new();
         for delta in diff.deltas() {
             let new_path = delta.new_file().path();
             let old_path = delta.old_file().path();
@@ -549,11 +566,14 @@ impl GitParser {
                 // walk_path and the query engine can match either location.
                 git2::Delta::Renamed | git2::Delta::Copied => {
                     if let Some(p) = old_path {
-                        files.push(PathBuf::from(p));
+                        let pb = PathBuf::from(p);
+                        if seen.insert(pb.clone()) {
+                            files.push(pb);
+                        }
                     }
                     if let Some(p) = new_path {
                         let new = PathBuf::from(p);
-                        if !files.contains(&new) {
+                        if seen.insert(new.clone()) {
                             files.push(new);
                         }
                     }
@@ -591,6 +611,16 @@ impl GitParser {
 
         let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
 
+        // Pre-read noted OIDs for O(1) lookup (lory-rt35).
+        let noted_oids: HashSet<Oid> = if has_notes_ref {
+            self.repo
+                .notes(Some(super::LORY_NOTES_REF))
+                .map(|iter| iter.filter_map(|r| r.ok()).map(|(_note, target)| target).collect())
+                .unwrap_or_default()
+        } else {
+            HashSet::new()
+        };
+
         let mut atoms = Vec::new();
         for oid_result in revwalk {
             if let Some(max) = max_atoms {
@@ -605,8 +635,8 @@ impl GitParser {
             let mut atom = Self::commit_to_atom(&commit, files);
 
             // Merge git notes if present.
-            let note_body = if has_notes_ref {
-                self.read_note_by_oid(commit.id())?
+            let note_body = if noted_oids.contains(&oid) {
+                self.read_note_by_oid(oid)?
             } else {
                 None
             };

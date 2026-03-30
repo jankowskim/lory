@@ -304,6 +304,12 @@ impl LoryServer {
                         None,
                     ));
                 }
+                if days > 3650 {
+                    return Err(McpError::invalid_params(
+                        "older_than_days must be <= 3650",
+                        None,
+                    ));
+                }
                 sc.staleness_threshold_days = days;
             }
             (atoms, sc)
@@ -343,8 +349,13 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<CoverageParams>,
     ) -> Result<CallToolResult, McpError> {
-        let engine = self.lock_engine()?;
-        analysis::lory_coverage(&engine, params.path.as_deref())
+        let report = {
+            let engine = self.lock_engine()?;
+            engine
+                .coverage(params.path.as_deref().unwrap_or(""))
+                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?
+        }; // lock drops here
+        analysis::format_coverage_result(report, params.path.as_deref())
     }
 
     #[tool(

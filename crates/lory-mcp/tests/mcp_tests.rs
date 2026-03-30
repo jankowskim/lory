@@ -7,6 +7,68 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+// ── Security edge case tests (lory-57ap) ────────────────────────────────
+
+#[test]
+fn lory_stale_older_than_days_exceeds_max_returns_error() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // older_than_days = 5000 exceeds the 3650 cap
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_stale","arguments":{"older_than_days":5000}},"id":10}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["error"].is_object(),
+        "expected error for older_than_days > 3650: {response}"
+    );
+    let err_msg = response["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains("3650"),
+        "error should mention the 3650 limit: {err_msg}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_commit_path_traversal_in_files_returns_error() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // Stage a change so there is something to commit
+    std::fs::write(dir.path().join("src/auth.rs"), "fn auth() { /* v3 */ }").unwrap();
+    Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(dir.path())
+        .output()
+        .expect("git add failed");
+
+    // Attempt to commit with a path-traversal file path
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Sneaky commit","files":["../../etc/passwd"]}},"id":11}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    // Should return an error due to path traversal rejection
+    assert!(
+        response["error"].is_object(),
+        "expected error for path traversal in files: {response}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
 /// Helper: start lory-mcp as a subprocess in a temp git repo with .lory/ initialized.
 fn start_server(repo_dir: &std::path::Path) -> std::process::Child {
     let bin = assert_cmd::cargo::cargo_bin("lory-mcp");

@@ -24,7 +24,26 @@ pub fn sanitize(s: &str) -> String {
                     }
                 }
             }
-            // If not CSI, just skip the ESC
+            // OSC (']'), DCS ('P'), APC ('_'), PM ('^') — consume until BEL or ST (ESC \)
+            else if matches!(chars.peek(), Some(&']') | Some(&'P') | Some(&'_') | Some(&'^'))
+            {
+                chars.next(); // consume the introducer character
+                while let Some(&next) = chars.peek() {
+                    if next == '\x07' {
+                        chars.next(); // consume BEL terminator
+                        break;
+                    }
+                    if next == '\x1b' {
+                        chars.next(); // consume ESC
+                        if chars.peek() == Some(&'\\') {
+                            chars.next(); // consume \ (ST terminator)
+                        }
+                        break;
+                    }
+                    chars.next(); // consume body character
+                }
+            }
+            // If not CSI/OSC/DCS/APC/PM, just skip the ESC
             continue;
         }
         // Filter other ASCII control chars (except newline/tab)
@@ -113,6 +132,41 @@ mod tests {
     fn sanitize_preserves_unicode() {
         let input = "日本語 émojis";
         assert_eq!(sanitize(input), input);
+    }
+
+    #[test]
+    fn sanitize_strips_osc_sequence_with_bel() {
+        // OSC: ESC ] ... BEL
+        let input = "before\x1b]0;evil title\x07after";
+        assert_eq!(sanitize(input), "beforeafter");
+    }
+
+    #[test]
+    fn sanitize_strips_osc_sequence_with_st() {
+        // OSC: ESC ] ... ESC backslash (ST)
+        let input = "before\x1b]0;evil title\x1b\\after";
+        assert_eq!(sanitize(input), "beforeafter");
+    }
+
+    #[test]
+    fn sanitize_strips_dcs_sequence() {
+        // DCS: ESC P ... ST
+        let input = "before\x1bPmalicious\x1b\\after";
+        assert_eq!(sanitize(input), "beforeafter");
+    }
+
+    #[test]
+    fn sanitize_strips_apc_sequence() {
+        // APC: ESC _ ... ST
+        let input = "before\x1b_payload\x07after";
+        assert_eq!(sanitize(input), "beforeafter");
+    }
+
+    #[test]
+    fn sanitize_strips_pm_sequence() {
+        // PM: ESC ^ ... ST
+        let input = "before\x1b^payload\x1b\\after";
+        assert_eq!(sanitize(input), "beforeafter");
     }
 
     #[test]

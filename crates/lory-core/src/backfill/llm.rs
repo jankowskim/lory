@@ -42,13 +42,20 @@ pub struct AnthropicClient {
     client: reqwest::Client,
     model: String,
     api_key: String,
+    api_version: String,
+    base_url: String,
 }
+
+/// Default Anthropic API base URL.
+const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 
 impl fmt::Debug for AnthropicClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AnthropicClient")
             .field("model", &self.model)
             .field("api_key", &"[REDACTED]")
+            .field("api_version", &self.api_version)
+            .field("base_url", &self.base_url)
             .finish_non_exhaustive()
     }
 }
@@ -68,7 +75,10 @@ fn validate_model(model: &str, provider: &str) -> Result<(), super::BackfillErro
 
 impl AnthropicClient {
     /// Create a new client reading `ANTHROPIC_API_KEY` from the environment.
-    pub fn from_env(model: &str) -> Result<Self, super::BackfillError> {
+    ///
+    /// `api_version` overrides the Anthropic API version header (lory-c400).
+    /// `base_url` overrides the default API base URL (lory-6rlf).
+    pub fn from_env(model: &str, api_version: Option<&str>, base_url: Option<&str>) -> Result<Self, super::BackfillError> {
         validate_model(model, "anthropic")?;
 
         let api_key =
@@ -96,6 +106,8 @@ impl AnthropicClient {
             client,
             model: model.to_string(),
             api_key,
+            api_version: api_version.unwrap_or(ANTHROPIC_API_VERSION).to_string(),
+            base_url: base_url.unwrap_or(ANTHROPIC_BASE_URL).to_string(),
         })
     }
 }
@@ -117,11 +129,12 @@ impl LlmProvider for AnthropicClient {
             "messages": [{"role": "user", "content": prompt_text}]
         });
 
+        let url = format!("{}/v1/messages", self.base_url);
         let response = self
             .client
-            .post("https://api.anthropic.com/v1/messages")
+            .post(&url)
             .header("x-api-key", &self.api_key)
-            .header("anthropic-version", ANTHROPIC_API_VERSION)
+            .header("anthropic-version", &self.api_version)
             .header("content-type", "application/json")
             .json(&body)
             .send()
@@ -187,10 +200,14 @@ impl LlmProvider for AnthropicClient {
 ///
 /// Uses the `https://api.openai.com/v1/chat/completions` endpoint.
 /// API key is loaded from the `OPENAI_API_KEY` environment variable.
+/// Default OpenAI API base URL.
+const OPENAI_BASE_URL: &str = "https://api.openai.com";
+
 pub struct OpenAIClient {
     client: reqwest::Client,
     model: String,
     api_key: String,
+    base_url: String,
 }
 
 impl fmt::Debug for OpenAIClient {
@@ -198,13 +215,16 @@ impl fmt::Debug for OpenAIClient {
         f.debug_struct("OpenAIClient")
             .field("model", &self.model)
             .field("api_key", &"[REDACTED]")
+            .field("base_url", &self.base_url)
             .finish_non_exhaustive()
     }
 }
 
 impl OpenAIClient {
     /// Create a new client reading `OPENAI_API_KEY` from the environment.
-    pub fn from_env(model: &str) -> Result<Self, super::BackfillError> {
+    ///
+    /// `base_url` overrides the default API base URL (lory-6rlf).
+    pub fn from_env(model: &str, base_url: Option<&str>) -> Result<Self, super::BackfillError> {
         validate_model(model, "openai")?;
 
         let api_key = std::env::var("OPENAI_API_KEY").map_err(|_| super::BackfillError::Llm {
@@ -231,6 +251,7 @@ impl OpenAIClient {
             client,
             model: model.to_string(),
             api_key,
+            base_url: base_url.unwrap_or(OPENAI_BASE_URL).to_string(),
         })
     }
 }
@@ -252,9 +273,10 @@ impl LlmProvider for OpenAIClient {
             "messages": [{"role": "user", "content": prompt_text}]
         });
 
+        let url = format!("{}/v1/chat/completions", self.base_url);
         let response = self
             .client
-            .post("https://api.openai.com/v1/chat/completions")
+            .post(&url)
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("content-type", "application/json")
             .json(&body)
@@ -370,7 +392,7 @@ mod tests {
         if std::env::var("ANTHROPIC_API_KEY").is_ok() {
             return; // Cannot test missing-key path when key is present
         }
-        let result = AnthropicClient::from_env("claude-sonnet-4-6");
+        let result = AnthropicClient::from_env("claude-sonnet-4-6", None, None);
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("ANTHROPIC_API_KEY"));
@@ -381,7 +403,7 @@ mod tests {
         if std::env::var("OPENAI_API_KEY").is_ok() {
             return;
         }
-        let result = OpenAIClient::from_env("gpt-5.4");
+        let result = OpenAIClient::from_env("gpt-5.4", None);
         assert!(result.is_err());
         let err = result.unwrap_err().to_string();
         assert!(err.contains("OPENAI_API_KEY"));
@@ -394,6 +416,8 @@ mod tests {
             client: reqwest::Client::new(),
             model: "test-model".to_string(),
             api_key: "sk-secret-key-12345".to_string(),
+            api_version: "2023-06-01".to_string(),
+            base_url: "https://api.anthropic.com".to_string(),
         };
         let debug = format!("{client:?}");
         assert!(debug.contains("REDACTED"));
@@ -406,6 +430,7 @@ mod tests {
             client: reqwest::Client::new(),
             model: "test-model".to_string(),
             api_key: "sk-openai-secret-99999".to_string(),
+            base_url: "https://api.openai.com".to_string(),
         };
         let debug = format!("{client:?}");
         assert!(debug.contains("REDACTED"));

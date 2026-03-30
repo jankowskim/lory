@@ -646,7 +646,7 @@ COMMANDS:
 
 GLOBAL OPTIONS:
     --no-index              Skip index, query git directly (slower)
-    --quiet                 Suppress non-essential output
+    --quiet                 Suppress non-essential output (currently only affects `init`)
 NOTE: --format and --max-tokens are per-command options (see individual command docs).
 ```
 

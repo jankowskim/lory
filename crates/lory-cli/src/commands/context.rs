@@ -56,7 +56,12 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         ..Default::default()
     };
 
-    // Query each path and merge results
+    // Query each path and merge results.
+    // TODO(lory-dfrb): When multiple paths overlap (e.g. "src/" and "src/auth/"),
+    // the same atom can be returned by both queries. The post-loop dedup below
+    // handles this by commit_hash, but ideally the QueryEngine would accept
+    // multiple paths in a single call and deduplicate at the query level,
+    // avoiding redundant SQL round-trips and intermediate allocations.
     let mut all_atoms = Vec::new();
     for path in &query_paths {
         let result = engine.context(path, &opts)?;

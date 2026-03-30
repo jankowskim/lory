@@ -138,12 +138,12 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         match args.provider.as_str() {
             "anthropic" => {
                 let provider =
-                    AnthropicClient::from_env(&model).map_err(lory_core::LoryError::Backfill)?;
+                    AnthropicClient::from_env(&model, config.llm.api_version.as_deref(), config.llm.base_url.as_deref()).map_err(lory_core::LoryError::Backfill)?;
                 run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
             "openai" => {
                 let provider =
-                    OpenAIClient::from_env(&model).map_err(lory_core::LoryError::Backfill)?;
+                    OpenAIClient::from_env(&model, config.llm.base_url.as_deref()).map_err(lory_core::LoryError::Backfill)?;
                 run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
             other => {

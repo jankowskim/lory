@@ -11,7 +11,7 @@
 //!     scores = []
 //!     scores.push(time_based_score(atom, config.staleness_threshold_days))
 //!     if let Some(commit) = contradiction_score(atom, newer_atoms):
-//!         scores.push((1.0, Contradicted { by_commit: commit }))
+//!         scores.push((0.5, Contradicted { by_commit: commit }))
 //!     scores.push(code_drift_score(repo, atom, config.drift_threshold))
 //!     final_score = max(scores)
 //!     if final_score > 0.0:
@@ -63,6 +63,13 @@ pub fn detect_stale(
     let mut sorted_atoms: Vec<&LoryAtom> = atoms.iter().collect();
     sorted_atoms.sort_by_key(|a| a.timestamp);
 
+    // Resolve HEAD tree once before the loop to avoid redundant lookups (lory-m5hr)
+    let head_tree = repo
+        .head()
+        .ok()
+        .and_then(|r| r.peel_to_commit().ok())
+        .and_then(|c| c.tree().ok());
+
     for (i, &atom) in sorted_atoms.iter().enumerate() {
         // Collect (score, reason, explanation) from each heuristic.
         let mut best_score: f64 = 0.0;
@@ -84,8 +91,8 @@ pub fn detect_stale(
         // 2. Contradiction — all atoms after index i are newer (due to sort)
         let all_newer: Vec<&LoryAtom> = sorted_atoms[i + 1..].to_vec();
         if let Some((by_commit, detail)) = contradiction_score(atom, &all_newer) {
-            // Contradiction always scores 1.0
-            best_score = 1.0;
+            // Contradiction scores 0.5 for keyword-based matches (lory-ju6p)
+            best_score = 0.5;
             best_reason = Some(StaleReason::Contradicted {
                 by_commit: by_commit.clone(),
             });
@@ -93,7 +100,7 @@ pub fn detect_stale(
         }
 
         // 3. Code drift — compute ratio once, derive score from it
-        let raw_ratio = code_drift_ratio(repo, atom);
+        let raw_ratio = code_drift_ratio(repo, atom, head_tree.as_ref());
         let drift = if config.drift_threshold > 0.0 {
             (raw_ratio / config.drift_threshold).min(1.0)
         } else {
@@ -163,7 +170,7 @@ pub fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTime<Utc>
 /// Contradiction detection: check if a rejected alternative was later implemented.
 ///
 /// Returns `Some((commit_hash, explanation))` if a contradiction is found,
-/// or `None` otherwise. Score is always 1.0 when detected.
+/// or `None` otherwise. Score is 0.5 for keyword-based matches (lory-ju6p).
 ///
 /// # Adversarial risk (lory-2cnb)
 ///
@@ -195,7 +202,7 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
 
     for rejection in &atom.rejected {
         let keywords = extract_keywords(&rejection.alternative);
-        if keywords.len() < 3 {
+        if keywords.len() < 5 {
             continue; // Not enough keywords for reliable matching
         }
 
@@ -244,15 +251,18 @@ pub fn code_drift_score(repo: &git2::Repository, atom: &LoryAtom, threshold: f64
     if atom.files_changed.is_empty() || threshold <= 0.0 {
         return 0.0;
     }
-    let ratio = code_drift_ratio(repo, atom);
+    let ratio = code_drift_ratio(repo, atom, None);
     (ratio / threshold).min(1.0)
 }
 
 /// Compute the raw drift ratio for an atom (`changed_lines` / `total_lines`).
 ///
+/// If `pre_resolved_head` is `Some`, uses that tree as HEAD (avoids redundant
+/// HEAD resolution per atom — lory-m5hr). Otherwise resolves HEAD from the repo.
+///
 /// Returns 0.0 if there's nothing to compare (no files, or git errors).
 #[allow(clippy::cast_precision_loss)]
-fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom) -> f64 {
+fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom, pre_resolved_head: Option<&git2::Tree<'_>>) -> f64 {
     if atom.files_changed.is_empty() {
         return 0.0;
     }
@@ -271,18 +281,25 @@ fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom) -> f64 {
         return 0.0;
     };
 
-    // Get HEAD tree
-    let Ok(head_ref) = repo.head() else {
-        warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot resolve HEAD, returning 0.0");
-        return 0.0;
-    };
-    let Ok(head_commit) = head_ref.peel_to_commit() else {
-        warn!(commit = %atom.commit_hash, "code_drift_ratio: HEAD is not a commit, returning 0.0");
-        return 0.0;
-    };
-    let Ok(new_tree) = head_commit.tree() else {
-        warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot read HEAD tree, returning 0.0");
-        return 0.0;
+    // Use pre-resolved HEAD tree if available, otherwise resolve from repo (lory-m5hr)
+    let fallback_tree;
+    let new_tree = if let Some(head_tree) = pre_resolved_head {
+        head_tree
+    } else {
+        let Ok(head_ref) = repo.head() else {
+            warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot resolve HEAD, returning 0.0");
+            return 0.0;
+        };
+        let Ok(head_commit) = head_ref.peel_to_commit() else {
+            warn!(commit = %atom.commit_hash, "code_drift_ratio: HEAD is not a commit, returning 0.0");
+            return 0.0;
+        };
+        let Ok(tree) = head_commit.tree() else {
+            warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot read HEAD tree, returning 0.0");
+            return 0.0;
+        };
+        fallback_tree = tree;
+        &fallback_tree
     };
 
     // Compute diff between atom's commit and HEAD, limited to the atom's files
@@ -291,7 +308,7 @@ fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom) -> f64 {
         opts.pathspec(path);
     }
 
-    let Ok(diff) = repo.diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut opts)) else {
+    let Ok(diff) = repo.diff_tree_to_tree(Some(&old_tree), Some(new_tree), Some(&mut opts)) else {
         warn!(commit = %atom.commit_hash, "code_drift_ratio: tree-to-tree diff failed, returning 0.0");
         return 0.0;
     };
@@ -418,12 +435,12 @@ mod tests {
     fn contradiction_rejected_alt_later_implemented() {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background refresh on timer".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler".to_string(),
             reason: "race condition".to_string(),
         }];
 
         let mut newer = make_atom(50, "bbb2222bbb2222");
-        newer.intent = "Implement background token refresh with timer".to_string();
+        newer.intent = "Implement background token refresh using periodic timer scheduler".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
@@ -452,13 +469,13 @@ mod tests {
     fn contradiction_ignores_older_atoms() {
         let mut atom = make_atom(100, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background refresh on timer".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler".to_string(),
             reason: "race condition".to_string(),
         }];
 
         // This atom is older, so it should not be in newer_atoms
         let mut older = make_atom(200, "bbb2222bbb2222");
-        older.intent = "Implement background token refresh".to_string();
+        older.intent = "Implement background token refresh using periodic timer scheduler".to_string();
 
         // newer_atoms is empty (older shouldn't be included)
         let newer_refs: Vec<&LoryAtom> = vec![];
@@ -482,7 +499,7 @@ mod tests {
     #[test]
     fn contradiction_common_short_words_not_over_matching() {
         // Rejected alternative with common short words should not trigger
-        // contradiction when fewer than 3 keywords are extracted.
+        // contradiction when fewer than 5 keywords are extracted.
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
             alternative: "Use the add method".to_string(),
@@ -491,13 +508,13 @@ mod tests {
 
         // "method" is the only keyword (>= 4 chars, not a stop word).
         // "Use"=3, "the"=stop, "add"=3 → only "method" remains.
-        // With min-3-keyword guard, this is skipped as unreliable.
+        // With min-5-keyword guard, this is skipped as unreliable.
         let mut newer = make_atom(50, "bbb2222bbb2222");
         newer.intent = "Refactor method dispatch".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
-        // Only 1 keyword extracted — below the minimum of 3, so no contradiction.
+        // Only 1 keyword extracted — below the minimum of 5, so no contradiction.
         assert!(result.is_none());
     }
 
@@ -515,13 +532,13 @@ mod tests {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.files_changed = vec![PathBuf::from("src/auth/mod.rs")];
         atom.rejected = vec![Rejection {
-            alternative: "Background refresh on timer".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler".to_string(),
             reason: "race condition".to_string(),
         }];
 
         let mut newer = make_atom(50, "bbb2222bbb2222");
         newer.files_changed = vec![PathBuf::from("src/scheduler/refresh.rs")];
-        newer.intent = "Implement background token refresh with timer".to_string();
+        newer.intent = "Implement background token refresh using periodic timer scheduler".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
@@ -535,15 +552,15 @@ mod tests {
     fn contradiction_multiple_newer_matches_returns_most_recent() {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background refresh on timer".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler".to_string(),
             reason: "race condition".to_string(),
         }];
 
         let mut newer1 = make_atom(100, "bbb2222bbb2222");
-        newer1.intent = "Implement background token refresh".to_string();
+        newer1.intent = "Implement background token refresh using periodic timer scheduler".to_string();
 
         let mut newer2 = make_atom(50, "ccc3333ccc3333");
-        newer2.intent = "Refactor background refresh timer logic".to_string();
+        newer2.intent = "Refactor background token refresh periodic timer scheduler logic".to_string();
 
         let newer_refs = vec![&newer1, &newer2];
         let result = contradiction_score(&atom, &newer_refs);

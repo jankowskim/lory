@@ -57,6 +57,14 @@ const REJECTION_THRESHOLD: f64 = 0.5;
 /// Prevents single-keyword false positives.
 const MIN_KEYWORDS: usize = 2;
 
+/// Maximum number of findings returned by a single review run (lory-ceyr).
+///
+/// Without a cap, a large diff touching many constrained paths could produce
+/// hundreds of findings, overwhelming the consumer (human or AI agent) and
+/// bloating token budgets. 50 is chosen as a pragmatic limit — enough to
+/// surface all meaningful signals in practice, while keeping output readable.
+const MAX_FINDINGS: usize = 50;
+
 /// Check a diff against the decision context index and report findings.
 ///
 /// For each file in the diff:
@@ -89,6 +97,11 @@ pub fn run_review(
     // Future optimisation: add batch query methods to QueryEngine/IndexStore
     // that accept a slice of paths and return results keyed by path.
     for (path, added_lines) in &diff.file_diffs {
+        // Stop accumulating once we hit the cap (lory-ceyr).
+        if findings.len() >= MAX_FINDINGS {
+            break;
+        }
+
         let corpus = added_lines.to_lowercase();
         let corpus_words = tokenize_corpus(&corpus);
 

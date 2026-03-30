@@ -67,7 +67,20 @@ pub fn create_commit(
     match files {
         Some(paths) => {
             for path in paths {
-                index.add_path(std::path::Path::new(path))?;
+                let p = std::path::Path::new(path);
+                if p.components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(super::GitError::InvalidPath(format!(
+                        "path contains '..': {path}"
+                    )));
+                }
+                if p.is_absolute() {
+                    return Err(super::GitError::InvalidPath(format!(
+                        "absolute path not allowed: {path}"
+                    )));
+                }
+                index.add_path(p)?;
             }
         }
         None => {

@@ -13,7 +13,6 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
 use lory_core::output::sanitize;
-use lory_core::query::engine::QueryEngine;
 use lory_core::stale::{StaleFinding, StaleReason};
 
 /// Find stale constraints from pre-loaded atoms and config.
@@ -52,13 +51,14 @@ pub fn lory_stale_from_atoms(
     )]))
 }
 
-/// Show knowledge coverage map.
-pub fn lory_coverage(engine: &QueryEngine, path: Option<&str>) -> Result<CallToolResult, McpError> {
-    let query_path = path.unwrap_or("");
-    let report = engine
-        .coverage(query_path)
-        .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-
+/// Format a pre-fetched coverage report into MCP output.
+///
+/// This variant allows callers to release the engine lock before formatting,
+/// reducing mutex contention.
+pub fn format_coverage_result(
+    report: lory_core::query::engine::CoverageReport,
+    _path: Option<&str>,
+) -> Result<CallToolResult, McpError> {
     let text = format_coverage_compact(&report);
     Ok(CallToolResult::success(vec![Content::text(
         text.trim_end(),

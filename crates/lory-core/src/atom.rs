@@ -127,7 +127,13 @@ impl From<CommitHash> for String {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoryAtom {
-    /// Full git commit hash (40 hex characters)
+    /// Full git commit hash (40 hex characters).
+    ///
+    /// `String` is used deliberately rather than a newtype wrapper to maintain
+    /// flexibility across different hash formats (SHA-1, SHA-256) and sources
+    /// (git OIDs, synthetic hashes from backfill). A newtype would add
+    /// conversion boilerplate at every serialization boundary with marginal
+    /// type-safety benefit, since the hash is opaque outside of git lookups.
     pub commit_hash: String,
 
     /// Commit timestamp (RFC 3339 / ISO 8601 when serialized)

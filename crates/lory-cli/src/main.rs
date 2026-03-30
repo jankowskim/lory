@@ -20,7 +20,8 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_index: bool,
 
-    /// Suppress non-essential output (status messages, hints)
+    /// Suppress non-essential output (status messages, hints).
+    /// Note: currently only affects the `init` subcommand (lory-w4tz).
     #[arg(long, global = true)]
     pub quiet: bool,
 }

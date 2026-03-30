@@ -39,6 +39,9 @@ pub enum GitError {
 
     #[error("nothing to commit (no staged changes)")]
     NothingToCommit,
+
+    #[error("invalid path: {0}")]
+    InvalidPath(String),
 }
 
 /// Parsed diff content mapping file paths to their added lines.

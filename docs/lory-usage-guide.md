@@ -657,4 +657,30 @@ Use the CLI flags `--no-index` and `--format` respectively.
 
 ---
 
+## 8. Troubleshooting & Maintenance
+
+### `lory doctor`
+
+If lory commands produce unexpected results or errors, run the built-in
+diagnostic command:
+
+```bash
+lory doctor
+```
+
+`lory doctor` checks the health of your lory installation and repository
+setup. It verifies that the `.lory/` directory exists and is well-formed,
+that the index can be opened and queried, that git notes refs are readable,
+and that the configuration (if any) parses correctly. Any issues are reported
+with a suggested fix.
+
+Run `lory doctor` when:
+
+- `lory init` succeeded but subsequent commands fail
+- The index seems stale or out of sync after a rebase or force-push
+- You suspect `.lory/config.toml` has a syntax error
+- Backfill produced unexpected results
+
+---
+
 *End of document.*
