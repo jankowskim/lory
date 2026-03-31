@@ -172,7 +172,7 @@ pub fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
         if r.reason.is_empty() {
             let _ = writeln!(out, "  R: {alt}");
         } else {
-            let _ = writeln!(out, "  R: {alt} -> {}", sanitize(&r.reason));
+            let _ = writeln!(out, "  R: {alt} \u{2192} {}", sanitize(&r.reason));
         }
     }
 
@@ -235,7 +235,7 @@ pub fn format_rejections_compact(results: &[RejectionResult]) -> String {
         } else {
             let _ = writeln!(
                 out,
-                "R: {alt} -> {} ({hash} {date})",
+                "R: {alt} \u{2192} {} ({hash} {date})",
                 sanitize(&rr.record.reason)
             );
         }

@@ -87,13 +87,13 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 | `lory rejected <path>` | Show previously rejected alternatives |
 | `lory directives <path>` | Show forward-looking warnings |
 | `lory coverage [path]` | Report knowledge coverage statistics |
-| `lory export [--since <date>]` | Export decision context as JSONL |
+| `lory export [paths] [--since <date>] [--trailer-type <type>] [--format json\|human]` | Export decision context as JSONL or text |
 | `lory preflight` | Combined pre-PR check (validate + stale + coverage + review) |
-| `lory stale [--older-than <days>]` | Detect outdated assumptions |
+| `lory stale [paths] [--older-than <days>] [--threshold <0.0-1.0>]` | Detect outdated assumptions |
 | `lory review [--base <ref>\|--staged]` | Check changes against decision context and report violations |
 | `lory commit --from-json <json>` | Create a lory-enriched commit |
 | `lory validate [--count <n>]` | Check recent commits against the protocol |
-| `lory backfill [--dry-run]` | Backfill existing commits via LLM (see [Backfill Setup](#backfill-setup)) |
+| `lory backfill [--range <rev>] [--limit <n>] [--model <name>] [--provider <name>] [--dry-run]` | Backfill existing commits via LLM (see [Backfill Setup](#backfill-setup)) |
 | `lory doctor` | Diagnose installation health |
 | `lory completions <shell>` | Generate shell completions (bash/zsh/fish) |
 

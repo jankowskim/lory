@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use lory_core::output::{extract_date, sanitize, short_hash};
+use lory_core::output::{extract_date, format_rejections_compact, sanitize, short_hash};
 use lory_core::query::engine::RejectionResult;
 
 use super::Format;
@@ -56,23 +56,4 @@ fn format_rejections_json(results: &[RejectionResult], paths: &[String]) -> Stri
     });
     serde_json::to_string_pretty(&obj)
         .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
-}
-
-fn format_rejections_compact(results: &[RejectionResult]) -> String {
-    let mut out = String::new();
-    for rr in results {
-        let short_hash = short_hash(&rr.record.commit_hash, 7);
-        let date = extract_date(&rr.record.timestamp);
-        let alt = sanitize(&rr.record.alternative);
-        if rr.record.reason.is_empty() {
-            let _ = writeln!(out, "R: {alt} ({short_hash} {date})");
-        } else {
-            let _ = writeln!(
-                out,
-                "R: {alt} → {} ({short_hash} {date})",
-                sanitize(&rr.record.reason)
-            );
-        }
-    }
-    out
 }

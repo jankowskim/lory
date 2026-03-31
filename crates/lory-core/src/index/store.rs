@@ -1109,9 +1109,6 @@ fn escape_like_path(path: &str) -> LikePattern {
 
 /// The LIKE pattern produced by [`escape_like_path`].
 enum LikePattern {
-    /// Match files with this exact path.
-    #[allow(dead_code)]
-    Exact(String),
     /// Match files whose path starts with this prefix.
     Prefix(String),
     /// Match either the exact path OR children under `path/`.
@@ -1135,7 +1132,6 @@ fn usize_from_i64(n: i64) -> usize {
 /// fragment (not user input) and `param` is the parameterized value.
 fn path_where_clause(path: &str) -> (&'static str, String) {
     match escape_like_path(path) {
-        LikePattern::Exact(exact) => ("af.file_path = ?1", exact),
         LikePattern::Prefix(pattern) => ("af.file_path LIKE ?1 ESCAPE '\\'", pattern),
         LikePattern::ExactOrChildren { exact } => (
             "(af.file_path = ?1 OR af.file_path LIKE ?1 || '/%' ESCAPE '\\')",
@@ -1159,10 +1155,6 @@ fn path_where_clause_batch(paths: &[&str]) -> (String, Vec<String>) {
     for path in paths {
         let idx = params.len() + 1; // 1-based SQL parameter index
         match escape_like_path(path) {
-            LikePattern::Exact(exact) => {
-                clauses.push(format!("af.file_path = ?{idx}"));
-                params.push(exact);
-            }
             LikePattern::Prefix(pattern) => {
                 clauses.push(format!("af.file_path LIKE ?{idx} ESCAPE '\\'"));
                 params.push(pattern);
@@ -1802,5 +1794,123 @@ mod tests {
                 "content_hash should be populated on insert"
             );
         }
+    }
+
+    // ── Test: query_constraints_batch ────────────────────────────────
+
+    #[test]
+    fn query_constraints_batch_returns_results_for_multiple_paths() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let mut atom_auth = test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]);
+        atom_auth.constraints = vec!["Auth constraint one".to_string()];
+        store.insert_atom(&atom_auth).unwrap();
+
+        let mut atom_db = test_atom("bbb2222bbb2222", &["src/db/pool.rs"]);
+        atom_db.constraints = vec!["DB constraint one".to_string()];
+        store.insert_atom(&atom_db).unwrap();
+
+        let results = store
+            .query_constraints_batch(&["src/auth/", "src/db/"])
+            .unwrap();
+        assert_eq!(results.len(), 2);
+
+        let contents: Vec<&str> = results.iter().map(|r| r.content.as_str()).collect();
+        assert!(contents.contains(&"Auth constraint one"));
+        assert!(contents.contains(&"DB constraint one"));
+    }
+
+    #[test]
+    fn query_constraints_batch_empty_paths_returns_empty() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let mut atom = test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]);
+        atom.constraints = vec!["Should not appear".to_string()];
+        store.insert_atom(&atom).unwrap();
+
+        let results = store.query_constraints_batch(&[]).unwrap();
+        assert!(results.is_empty());
+    }
+
+    // ── Test: query_rejections_batch ────────────────────────────────
+
+    #[test]
+    fn query_rejections_batch_returns_results_for_multiple_paths() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let mut atom_auth = test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]);
+        atom_auth.rejected = vec![Rejection {
+            alternative: "Token extension".to_string(),
+            reason: "security risk".to_string(),
+        }];
+        store.insert_atom(&atom_auth).unwrap();
+
+        let mut atom_db = test_atom("bbb2222bbb2222", &["src/db/pool.rs"]);
+        atom_db.rejected = vec![Rejection {
+            alternative: "Connection pooling".to_string(),
+            reason: "performance overhead".to_string(),
+        }];
+        store.insert_atom(&atom_db).unwrap();
+
+        let results = store
+            .query_rejections_batch(&["src/auth/", "src/db/"])
+            .unwrap();
+        assert_eq!(results.len(), 2);
+
+        let alternatives: Vec<&str> = results.iter().map(|r| r.alternative.as_str()).collect();
+        assert!(alternatives.contains(&"Token extension"));
+        assert!(alternatives.contains(&"Connection pooling"));
+    }
+
+    // ── Test: query_directives_batch ────────────────────────────────
+
+    #[test]
+    fn query_directives_batch_returns_results_for_multiple_paths() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        let mut atom_auth = test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]);
+        atom_auth.directives = vec!["Auth directive".to_string()];
+        store.insert_atom(&atom_auth).unwrap();
+
+        let mut atom_db = test_atom("bbb2222bbb2222", &["src/db/pool.rs"]);
+        atom_db.directives = vec!["DB directive".to_string()];
+        store.insert_atom(&atom_db).unwrap();
+
+        let results = store
+            .query_directives_batch(&["src/auth/", "src/db/"])
+            .unwrap();
+        assert_eq!(results.len(), 2);
+
+        let contents: Vec<&str> = results.iter().map(|r| r.content.as_str()).collect();
+        assert!(contents.contains(&"Auth directive"));
+        assert!(contents.contains(&"DB directive"));
+    }
+
+    // ── Test: all_atoms pagination ──────────────────────────────────
+
+    #[test]
+    fn all_atoms_with_limit_returns_at_most_n() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        for i in 0..5 {
+            let hash = format!("hash{i:08}hash");
+            store.insert_atom(&test_atom(&hash, &["src/a.rs"])).unwrap();
+        }
+
+        let results = store.all_atoms(Some(3)).unwrap();
+        assert_eq!(results.len(), 3);
+    }
+
+    #[test]
+    fn all_atoms_none_limit_returns_all() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        for i in 0..5 {
+            let hash = format!("hash{i:08}hash");
+            store.insert_atom(&test_atom(&hash, &["src/a.rs"])).unwrap();
+        }
+
+        let results = store.all_atoms(None).unwrap();
+        assert_eq!(results.len(), 5);
     }
 }

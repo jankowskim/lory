@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use lory_core::output::{extract_date, sanitize, short_hash};
+use lory_core::output::{extract_date, format_directives_compact, sanitize, short_hash};
 use lory_core::query::engine::DirectiveResult;
 
 use super::Format;
@@ -50,18 +50,4 @@ fn format_directives_json(results: &[DirectiveResult], paths: &[String]) -> Stri
     });
     serde_json::to_string_pretty(&obj)
         .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
-}
-
-fn format_directives_compact(results: &[DirectiveResult]) -> String {
-    let mut out = String::new();
-    for dr in results {
-        let short_hash = short_hash(&dr.record.commit_hash, 7);
-        let date = extract_date(&dr.record.timestamp);
-        let _ = writeln!(
-            out,
-            "D: {} ({short_hash} {date})",
-            sanitize(&dr.record.content)
-        );
-    }
-    out
 }

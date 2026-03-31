@@ -1161,4 +1161,148 @@ mod tests {
             "case-insensitive duplicates should be deduped: {all_constraints:?}"
         );
     }
+
+    // ── constraints_batch() ─────────────────────────────────────────
+
+    #[test]
+    fn constraints_batch_returns_results_for_multiple_paths() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut atom_auth = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        atom_auth.constraints = vec!["Auth constraint".to_string()];
+        engine.store.insert_atom(&atom_auth).unwrap();
+
+        let mut atom_db = make_atom("bbb2222bbb2222", &["src/db/pool.rs"], 5);
+        atom_db.constraints = vec!["DB constraint".to_string()];
+        engine.store.insert_atom(&atom_db).unwrap();
+
+        let results = engine
+            .constraints_batch(&["src/auth/", "src/db/"], false)
+            .unwrap();
+        assert_eq!(results.len(), 2);
+
+        let contents: Vec<&str> = results.iter().map(|r| r.record.content.as_str()).collect();
+        assert!(contents.contains(&"Auth constraint"));
+        assert!(contents.contains(&"DB constraint"));
+    }
+
+    #[test]
+    fn constraints_batch_filters_stale_when_not_included() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        // Stale atom (200 days ago, > default 180 threshold)
+        let mut stale = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 200);
+        stale.constraints = vec!["Stale constraint".to_string()];
+        engine.store.insert_atom(&stale).unwrap();
+
+        // Fresh atom
+        let mut fresh = make_atom("bbb2222bbb2222", &["src/db/pool.rs"], 5);
+        fresh.constraints = vec!["Fresh constraint".to_string()];
+        engine.store.insert_atom(&fresh).unwrap();
+
+        let results = engine
+            .constraints_batch(&["src/auth/", "src/db/"], false)
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].record.content, "Fresh constraint");
+    }
+
+    #[test]
+    fn constraints_batch_includes_stale_when_requested() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut stale = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 200);
+        stale.constraints = vec!["Stale constraint".to_string()];
+        engine.store.insert_atom(&stale).unwrap();
+
+        let results = engine.constraints_batch(&["src/auth/"], true).unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].is_stale);
+    }
+
+    // ── rejected_batch() ────────────────────────────────────────────
+
+    #[test]
+    fn rejected_batch_returns_results_for_multiple_paths() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut atom_auth = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        atom_auth.rejected = vec![Rejection {
+            alternative: "Token extension".to_string(),
+            reason: "security risk".to_string(),
+        }];
+        engine.store.insert_atom(&atom_auth).unwrap();
+
+        let mut atom_db = make_atom("bbb2222bbb2222", &["src/db/pool.rs"], 5);
+        atom_db.rejected = vec![Rejection {
+            alternative: "Connection pooling".to_string(),
+            reason: "performance overhead".to_string(),
+        }];
+        engine.store.insert_atom(&atom_db).unwrap();
+
+        let results = engine
+            .rejected_batch(&["src/auth/", "src/db/"], None)
+            .unwrap();
+        assert_eq!(results.len(), 2);
+
+        let alternatives: Vec<&str> = results
+            .iter()
+            .map(|r| r.record.alternative.as_str())
+            .collect();
+        assert!(alternatives.contains(&"Token extension"));
+        assert!(alternatives.contains(&"Connection pooling"));
+    }
+
+    #[test]
+    fn rejected_batch_filters_by_keyword() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        atom.rejected = vec![
+            Rejection {
+                alternative: "Token extension".to_string(),
+                reason: "security risk".to_string(),
+            },
+            Rejection {
+                alternative: "Background refresh".to_string(),
+                reason: "race condition".to_string(),
+            },
+        ];
+        engine.store.insert_atom(&atom).unwrap();
+
+        let results = engine
+            .rejected_batch(&["src/auth/"], Some("token"))
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].record.alternative.contains("Token"));
+    }
+
+    // ── directives_batch() ──────────────────────────────────────────
+
+    #[test]
+    fn directives_batch_returns_results_for_multiple_paths() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut atom_auth = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5);
+        atom_auth.directives = vec!["Auth directive".to_string()];
+        engine.store.insert_atom(&atom_auth).unwrap();
+
+        let mut atom_db = make_atom("bbb2222bbb2222", &["src/db/pool.rs"], 5);
+        atom_db.directives = vec!["DB directive".to_string()];
+        engine.store.insert_atom(&atom_db).unwrap();
+
+        let results = engine.directives_batch(&["src/auth/", "src/db/"]).unwrap();
+        assert_eq!(results.len(), 2);
+
+        let contents: Vec<&str> = results.iter().map(|r| r.record.content.as_str()).collect();
+        assert!(contents.contains(&"Auth directive"));
+        assert!(contents.contains(&"DB directive"));
+    }
+
+    #[test]
+    fn directives_batch_empty_paths_returns_empty() {
+        let (engine, _dir) = test_engine_with_store();
+        let results = engine.directives_batch(&[]).unwrap();
+        assert!(results.is_empty());
+    }
 }

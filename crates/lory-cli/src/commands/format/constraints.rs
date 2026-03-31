@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use lory_core::output::{extract_date, sanitize, short_hash};
+use lory_core::output::{extract_date, format_constraints_compact, sanitize, short_hash};
 use lory_core::query::engine::ConstraintResult;
 
 use super::Format;
@@ -63,19 +63,4 @@ fn format_constraints_json(results: &[ConstraintResult], paths: &[String]) -> St
     });
     serde_json::to_string_pretty(&obj)
         .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
-}
-
-fn format_constraints_compact(results: &[ConstraintResult]) -> String {
-    let mut out = String::new();
-    for cr in results {
-        let short_hash = short_hash(&cr.record.commit_hash, 7);
-        let date = extract_date(&cr.record.timestamp);
-        let stale = if cr.is_stale { " [stale]" } else { "" };
-        let _ = writeln!(
-            out,
-            "C: {} ({short_hash} {date}){stale}",
-            sanitize(&cr.record.content)
-        );
-    }
-    out
 }

@@ -1,11 +1,12 @@
 //! Tests for output formatters.
 
 use super::*;
-use crate::commands::format::atoms::{format_compact_atom, format_human_atom};
+use crate::commands::format::atoms::format_human_atom;
 use lory_core::LoryAtom;
 use lory_core::atom::{AtomSource, Author, Confidence, Rejection, Reversibility, ScopeRisk};
 use lory_core::index::store::ConstraintRecord;
 use lory_core::output::floor_char_boundary;
+use lory_core::output::format_compact_atom;
 use lory_core::query::engine::ConstraintResult;
 use lory_core::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
 use std::path::PathBuf;
