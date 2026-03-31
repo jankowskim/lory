@@ -26,11 +26,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
     let query_paths = super::normalize_query_paths(&args.paths, &repo_root);
 
-    let mut all_results = Vec::new();
-    for path in &query_paths {
-        let results = engine.directives(path)?;
-        all_results.extend(results);
-    }
+    let path_refs: Vec<&str> = query_paths.iter().map(|s| s.as_str()).collect();
+    let mut all_results = engine.directives_batch(&path_refs)?;
     super::sort_dedup_by_key(&mut all_results, |r| {
         (r.record.commit_hash.clone(), r.record.content.clone())
     });

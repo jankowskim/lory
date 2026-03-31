@@ -118,10 +118,17 @@ pub fn format_prompt(
     result
 }
 
+/// Maximum length (in chars) for a single trailer value.
+///
+/// Values exceeding this limit are silently dropped to prevent resource
+/// exhaustion from compromised or manipulated LLM responses.
+pub const MAX_TRAILER_VALUE_LEN: usize = 5000;
+
 /// Parse the LLM response (trailer-formatted text) into trailer key-value pairs.
 ///
 /// Validates that returned trailers match expected keys and value formats.
 /// Invalid lines are skipped to prevent injection of arbitrary data.
+/// Values exceeding [`MAX_TRAILER_VALUE_LEN`] are rejected.
 #[must_use]
 pub fn parse_llm_response(response: &str) -> Vec<(String, String)> {
     let valid_keys = [
@@ -145,7 +152,7 @@ pub fn parse_llm_response(response: &str) -> Vec<(String, String)> {
             // Only accept known trailer keys to prevent injection.
             // Normalize to canonical casing so trailers_to_atom matches exactly.
             if let Some(canonical) = valid_keys.iter().find(|k| k.eq_ignore_ascii_case(key)) {
-                if !value.is_empty() {
+                if !value.is_empty() && value.len() <= MAX_TRAILER_VALUE_LEN {
                     Some((canonical.to_string(), value.to_string()))
                 } else {
                     None
@@ -490,5 +497,24 @@ mod tests {
             &trailers,
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_llm_response_rejects_overly_long_values() {
+        let long_value = "x".repeat(5001);
+        let response = format!("Constraint: {long_value}");
+        let trailers = parse_llm_response(&response);
+        assert!(
+            trailers.is_empty(),
+            "should reject values exceeding MAX_TRAILER_VALUE_LEN"
+        );
+    }
+
+    #[test]
+    fn parse_llm_response_accepts_values_at_limit() {
+        let value = "x".repeat(5000);
+        let response = format!("Constraint: {value}");
+        let trailers = parse_llm_response(&response);
+        assert_eq!(trailers.len(), 1);
     }
 }

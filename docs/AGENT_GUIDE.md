@@ -33,6 +33,8 @@ lory directives <path>     # Forward-looking warnings from past authors
 lory stale                 # Detect outdated assumptions
 lory review --base main    # Check changes against decision context
 lory validate --count 5    # Check recent commits for proper format
+lory export [paths]        # Export decision context as JSONL or text
+lory preflight             # Combined pre-PR check (validate+stale+coverage+review)
 
 ### Before Modifying Code
 
@@ -127,11 +129,75 @@ lory review --base main --format json  # Structured output for CI parsing
 
 When `--base` is omitted, lory auto-detects the merge base with `main` or `master`.
 
+### Exporting Decision Context
+
+Use `lory export` to export decision context as JSONL (default) or human-readable
+text. Useful for sharing context between repos, archiving, or piping into
+external tools.
+
+```bash
+lory export                              # Export all atoms as JSONL
+lory export src/auth/                    # Export atoms for a specific path
+lory export --since 2024-01-01           # Only atoms after a date
+lory export --since "2 weeks ago"        # Relative dates work too
+lory export --trailer-type constraint    # Only atoms with constraints
+lory export --trailer-type rejection     # Only atoms with rejections
+lory export --trailer-type directive     # Only atoms with directives
+lory export --format human               # Human-readable output instead of JSONL
+lory export src/ lib/ --since yesterday  # Multiple paths, filtered by date
+```
+
+Flags:
+- `--since <date>` — Only include atoms after this date (ISO date or relative like `yesterday`, `2 weeks ago`)
+- `--trailer-type <type>` — Filter by trailer type: `constraint`, `rejection`, or `directive`
+- `--format <fmt>` — Output format: `json` (default, JSONL) or `human` (readable text)
+
+Each JSONL line is a complete atom object. Human format shows a summary line
+per atom with indented trailers (C: constraint, R: rejection, D: directive).
+
+### Pre-PR Preflight Check
+
+Use `lory preflight` to run all checks in one command before opening a PR.
+It runs validate, stale, coverage, and review and reports a pass/fail summary.
+Each check runs independently — a failure in one does not prevent the others
+from executing.
+
+```bash
+lory preflight                # Run all checks, human-readable output
+lory preflight --strict       # Exit non-zero on any finding (for CI)
+lory preflight --format json  # Structured JSON output for CI parsing
+```
+
+Flags:
+- `--strict` — Exit with non-zero code on any finding (useful for CI gates)
+- `--format <fmt>` — Output format: `human` (default) or `json`
+
+The four checks performed:
+1. **validate** — Checks last 10 commits for trailers (PASS if all have them, WARN otherwise)
+2. **stale** — Detects stale atoms (PASS if none, WARN otherwise)
+3. **coverage** — Reports percentage of files with decision context (PASS if >= 50%, WARN otherwise)
+4. **review** — Checks staged changes (or branch diff) for constraint violations (PASS/FAIL)
+
+Example output:
+
+```
+=== lory preflight ===
+
+  [PASS] validate: 10/10 recent commits have trailers
+  [PASS] stale: 0 stale atoms detected
+  [WARN] coverage: 42% of files have decision context
+  [PASS] review: 0 findings (0 violations)
+
+  Overall: ISSUES FOUND (1 issue(s))
+```
+
 ### Periodic Checks
 
 - **Coverage gaps**: `lory coverage src/` — find files with little or no
   decision context.
 - **Stale assumptions**: `lory stale` — flag constraints that may be outdated.
+  When scanning large repos, results are limited to 1000 atoms; specify a path
+  (e.g. `lory stale src/auth/`) to narrow scope.
 - **Validation**: `lory validate` — check recent commits for Lory format quality.
 - **Review**: `lory review --base main` — check current branch for decision context violations.
 
@@ -201,7 +267,7 @@ This exposes the following MCP tools:
 | `lory_constraints` | Active constraints only                                  |
 | `lory_rejected`    | Previously rejected alternatives with reasons            |
 | `lory_directives`  | Forward-looking warnings for a path                      |
-| `lory_stale`       | Find potentially outdated constraints                    |
+| `lory_stale`       | Find potentially outdated constraints (limited to 1000 atoms; specify a path to narrow scope) |
 | `lory_coverage`    | Knowledge coverage map                                   |
 | `lory_commit`      | Create a lory-enriched commit from structured JSON       |
 | `lory_validate`    | Check recent commits for format quality                  |
@@ -244,7 +310,9 @@ will read `AGENTS.md` rather than parsing `manifest.json`.
     "stale": "lory stale [--older-than <days>] — flag outdated assumptions",
     "review": "lory review [--base <ref>|--staged] — check changes against decision context",
     "commit": "lory commit --from-json <json> — create lory-enriched commit",
-    "validate": "lory validate [--count <n>] — check recent commits"
+    "validate": "lory validate [--count <n>] — check recent commits",
+    "export": "lory export [paths] [--since <date>] [--trailer-type <type>] [--format json|human] — export decision context",
+    "preflight": "lory preflight [--strict] [--format human|json] — combined pre-PR check"
   },
   "trailer_vocabulary": {
     "Constraint": "Rules that shaped a decision",

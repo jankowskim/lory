@@ -450,19 +450,32 @@ impl IndexStore {
     /// Retrieve all atoms in the index, ordered by `timestamp DESC`.
     ///
     /// Used by stale detection when no path filter is specified.
-    // TODO(lory-8yfk): Add a LIMIT clause (or pagination) to prevent unbounded result sets
-    // in large repositories. Callers should pass a limit parameter; a sensible default
-    // would be 1000 rows. This affects stale detection and any future full-scan queries.
-    pub fn all_atoms(&self) -> Result<Vec<LoryAtom>, super::IndexError> {
-        let sql = "SELECT id, commit_hash, timestamp, author_name,
+    /// When `limit` is `Some(n)`, at most `n` rows are returned.
+    pub fn all_atoms(&self, limit: Option<usize>) -> Result<Vec<LoryAtom>, super::IndexError> {
+        let sql = if limit.is_some() {
+            "SELECT id, commit_hash, timestamp, author_name,
                           author_email, intent, body, confidence, scope_risk,
                           reversibility, source
                    FROM atoms
-                   ORDER BY timestamp DESC";
-        let mut stmt = self.conn.prepare_cached(sql)?;
-        let rows = stmt
-            .query_map([], Self::map_atom_row)?
-            .collect::<Result<Vec<_>, _>>()?;
+                   ORDER BY timestamp DESC
+                   LIMIT ?"
+                .to_string()
+        } else {
+            "SELECT id, commit_hash, timestamp, author_name,
+                          author_email, intent, body, confidence, scope_risk,
+                          reversibility, source
+                   FROM atoms
+                   ORDER BY timestamp DESC"
+                .to_string()
+        };
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let rows = if let Some(n) = limit {
+            stmt.query_map([n as i64], Self::map_atom_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            stmt.query_map([], Self::map_atom_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
         let mut atoms = Vec::with_capacity(rows.len());
         for row in &rows {
             atoms.push(self.load_full_atom(row)?);
@@ -555,6 +568,120 @@ impl IndexStore {
             })?
             .collect::<Result<Vec<_>, _>>()?;
 
+        Ok(records)
+    }
+
+    /// Query constraints matching any of the given paths in a single SQL query.
+    ///
+    /// More efficient than calling [`query_constraints`] in a loop when
+    /// multiple paths are involved (eliminates N+1 query pattern).
+    pub fn query_constraints_batch(
+        &self,
+        paths: &[&str],
+    ) -> Result<Vec<ConstraintRecord>, super::IndexError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (where_clause, params) = path_where_clause_batch(paths);
+        let sql = format!(
+            "SELECT DISTINCT c.content, a.commit_hash, a.timestamp, a.confidence, c.content_hash
+             FROM constraints c
+             JOIN atoms a ON c.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
+            .iter()
+            .map(|p| p as &dyn rusqlite::types::ToSql)
+            .collect();
+        let records = stmt
+            .query_map(param_refs.as_slice(), |row| {
+                Ok(ConstraintRecord {
+                    content: row.get(0)?,
+                    commit_hash: row.get(1)?,
+                    timestamp: row.get(2)?,
+                    confidence: row.get(3)?,
+                    content_hash: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(records)
+    }
+
+    /// Query rejections matching any of the given paths in a single SQL query.
+    ///
+    /// More efficient than calling [`query_rejections`] in a loop.
+    pub fn query_rejections_batch(
+        &self,
+        paths: &[&str],
+    ) -> Result<Vec<RejectionRecord>, super::IndexError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (where_clause, params) = path_where_clause_batch(paths);
+        let sql = format!(
+            "SELECT DISTINCT r.alternative, r.reason, a.commit_hash, a.timestamp, r.content_hash
+             FROM rejections r
+             JOIN atoms a ON r.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
+            .iter()
+            .map(|p| p as &dyn rusqlite::types::ToSql)
+            .collect();
+        let records = stmt
+            .query_map(param_refs.as_slice(), |row| {
+                Ok(RejectionRecord {
+                    alternative: row.get(0)?,
+                    reason: row.get(1)?,
+                    commit_hash: row.get(2)?,
+                    timestamp: row.get(3)?,
+                    content_hash: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(records)
+    }
+
+    /// Query directives matching any of the given paths in a single SQL query.
+    ///
+    /// More efficient than calling [`query_directives`] in a loop.
+    pub fn query_directives_batch(
+        &self,
+        paths: &[&str],
+    ) -> Result<Vec<DirectiveRecord>, super::IndexError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (where_clause, params) = path_where_clause_batch(paths);
+        let sql = format!(
+            "SELECT DISTINCT d.content, a.commit_hash, a.timestamp, d.content_hash
+             FROM directives d
+             JOIN atoms a ON d.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
+            .iter()
+            .map(|p| p as &dyn rusqlite::types::ToSql)
+            .collect();
+        let records = stmt
+            .query_map(param_refs.as_slice(), |row| {
+                Ok(DirectiveRecord {
+                    content: row.get(0)?,
+                    commit_hash: row.get(1)?,
+                    timestamp: row.get(2)?,
+                    content_hash: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(records)
     }
 
@@ -1015,6 +1142,45 @@ fn path_where_clause(path: &str) -> (&'static str, String) {
             exact,
         ),
     }
+}
+
+/// Build a SQL WHERE clause fragment for multiple paths, ORed together.
+///
+/// Returns `(where_clause, params)` where `where_clause` uses numbered
+/// placeholders (`?1`, `?2`, ...) and `params` is the ordered list of values.
+///
+/// If `paths` is empty, returns a clause that matches nothing.
+fn path_where_clause_batch(paths: &[&str]) -> (String, Vec<String>) {
+    if paths.is_empty() {
+        return ("0".to_string(), Vec::new());
+    }
+    let mut clauses = Vec::with_capacity(paths.len());
+    let mut params = Vec::with_capacity(paths.len());
+    for path in paths {
+        let idx = params.len() + 1; // 1-based SQL parameter index
+        match escape_like_path(path) {
+            LikePattern::Exact(exact) => {
+                clauses.push(format!("af.file_path = ?{idx}"));
+                params.push(exact);
+            }
+            LikePattern::Prefix(pattern) => {
+                clauses.push(format!("af.file_path LIKE ?{idx} ESCAPE '\\'"));
+                params.push(pattern);
+            }
+            LikePattern::ExactOrChildren { exact } => {
+                clauses.push(format!(
+                    "(af.file_path = ?{idx} OR af.file_path LIKE ?{idx} || '/%' ESCAPE '\\')"
+                ));
+                params.push(exact);
+            }
+        }
+    }
+    let combined = if clauses.len() == 1 {
+        clauses.into_iter().next().unwrap()
+    } else {
+        format!("({})", clauses.join(" OR "))
+    };
+    (combined, params)
 }
 
 // ═══════════════════════════════════════════════════════════════════════

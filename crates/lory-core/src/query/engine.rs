@@ -258,6 +258,64 @@ impl QueryEngine {
             .collect())
     }
 
+    /// Batch variant of [`constraints`] — queries all paths in a single SQL call.
+    ///
+    /// Eliminates the N+1 query pattern when multiple paths are involved.
+    pub fn constraints_batch(
+        &self,
+        paths: &[&str],
+        include_stale: bool,
+    ) -> Result<Vec<ConstraintResult>, IndexError> {
+        let records = self.store.query_constraints_batch(paths)?;
+        let threshold_days = self.config.stale.staleness_threshold_days;
+        let now = chrono::Utc::now();
+
+        let results = records
+            .into_iter()
+            .map(|record| {
+                let is_stale = is_timestamp_stale(&record.timestamp, now, threshold_days);
+                ConstraintResult { record, is_stale }
+            })
+            .filter(|cr| include_stale || !cr.is_stale)
+            .collect();
+
+        Ok(results)
+    }
+
+    /// Batch variant of [`rejected`] — queries all paths in a single SQL call.
+    pub fn rejected_batch(
+        &self,
+        paths: &[&str],
+        keyword: Option<&str>,
+    ) -> Result<Vec<RejectionResult>, IndexError> {
+        let records = self.store.query_rejections_batch(paths)?;
+
+        let kw_lower = keyword.map(|kw| kw.to_lowercase());
+        let results: Vec<RejectionResult> = records
+            .into_iter()
+            .filter(|r| {
+                if let Some(ref kw) = kw_lower {
+                    r.alternative.to_lowercase().contains(kw)
+                        || r.reason.to_lowercase().contains(kw)
+                } else {
+                    true
+                }
+            })
+            .map(|record| RejectionResult { record })
+            .collect();
+
+        Ok(results)
+    }
+
+    /// Batch variant of [`directives`] — queries all paths in a single SQL call.
+    pub fn directives_batch(&self, paths: &[&str]) -> Result<Vec<DirectiveResult>, IndexError> {
+        let records = self.store.query_directives_batch(paths)?;
+        Ok(records
+            .into_iter()
+            .map(|record| DirectiveResult { record })
+            .collect())
+    }
+
     /// Knowledge coverage map.
     ///
     /// Reports files under `path` that have associated lory atoms, along

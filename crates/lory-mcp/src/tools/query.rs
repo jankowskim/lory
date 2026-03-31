@@ -18,7 +18,6 @@ use chrono::Datelike;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
-use lory_core::LoryAtom;
 use lory_core::query::engine::{ConstraintResult, DirectiveResult, QueryResult, RejectionResult};
 
 /// Parse an optional ISO date string into a `chrono::DateTime<Utc>`.
@@ -146,102 +145,8 @@ pub fn format_directives_result(
     )]))
 }
 
-// ── Compact formatters (mirrors lory-cli format.rs, compact mode) ───
-
-fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
-    let short_hash = short_hash(&atom.commit_hash, 7);
-    let date = atom.timestamp.format("%Y-%m-%d");
-    let compacted_tag = if compacted { " [compacted]" } else { "" };
-    let _ = writeln!(
-        out,
-        "[{date} {short_hash}]{compacted_tag} {}",
-        sanitize(&atom.intent)
-    );
-
-    for c in &atom.constraints {
-        let _ = writeln!(out, "  C: {}", sanitize(c));
-    }
-
-    for r in &atom.rejected {
-        let alt = sanitize(&r.alternative);
-        if r.reason.is_empty() {
-            let _ = writeln!(out, "  R: {alt}");
-        } else {
-            let _ = writeln!(out, "  R: {alt} -> {}", sanitize(&r.reason));
-        }
-    }
-
-    for d in &atom.directives {
-        let _ = writeln!(out, "  D: {}", sanitize(d));
-    }
-
-    for rel in &atom.related {
-        let short = lory_core::output::short_hash(&rel.commit_hash, 7);
-        let _ = writeln!(out, "  {}: {short}", rel.kind.compact_tag());
-    }
-
-    let mut meta = Vec::new();
-    if let Some(ref c) = atom.confidence {
-        meta.push(format!("confidence={c}"));
-    }
-    if let Some(ref s) = atom.scope_risk {
-        meta.push(format!("scope-risk={s}"));
-    }
-    if let Some(ref r) = atom.reversibility {
-        meta.push(format!("reversibility={r}"));
-    }
-    if !meta.is_empty() {
-        let _ = writeln!(out, "  {}", meta.join(" "));
-    }
-}
-
-fn format_constraints_compact(results: &[ConstraintResult]) -> String {
-    let mut out = String::new();
-    for cr in results {
-        let short_hash = short_hash(&cr.record.commit_hash, 7);
-        let date = extract_date(&cr.record.timestamp);
-        let stale = if cr.is_stale { " [stale]" } else { "" };
-        let _ = writeln!(
-            out,
-            "C: {} ({short_hash} {date}){stale}",
-            sanitize(&cr.record.content)
-        );
-    }
-    out
-}
-
-fn format_rejections_compact(results: &[RejectionResult]) -> String {
-    let mut out = String::new();
-    for rr in results {
-        let short_hash = short_hash(&rr.record.commit_hash, 7);
-        let date = extract_date(&rr.record.timestamp);
-        let alt = sanitize(&rr.record.alternative);
-        if rr.record.reason.is_empty() {
-            let _ = writeln!(out, "R: {alt} ({short_hash} {date})");
-        } else {
-            let _ = writeln!(
-                out,
-                "R: {alt} -> {} ({short_hash} {date})",
-                sanitize(&rr.record.reason)
-            );
-        }
-    }
-    out
-}
-
-fn format_directives_compact(results: &[DirectiveResult]) -> String {
-    let mut out = String::new();
-    for dr in results {
-        let short_hash = short_hash(&dr.record.commit_hash, 7);
-        let date = extract_date(&dr.record.timestamp);
-        let _ = writeln!(
-            out,
-            "D: {} ({short_hash} {date})",
-            sanitize(&dr.record.content)
-        );
-    }
-    out
-}
-
 // Re-use shared output utilities from lory-core.
-use lory_core::output::{apply_token_budget, extract_date, sanitize, short_hash};
+use lory_core::output::{
+    apply_token_budget, format_compact_atom, format_constraints_compact, format_directives_compact,
+    format_rejections_compact, sanitize,
+};

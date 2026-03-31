@@ -288,12 +288,16 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<StaleParams>,
     ) -> Result<CallToolResult, McpError> {
+        // Limit atom count when scanning the whole repository to avoid
+        // unbounded memory/CPU usage (see beads issue lory-ajj).
+        const MAX_STALE_ATOMS: usize = 1000;
+
         // Hold the lock only for DB reads, release before CPU-intensive stale detection
         let (atoms, stale_config) = {
             let engine = self.lock_engine()?;
             let atoms = match params.path.as_deref() {
                 Some(p) => engine.store().query_by_path(p),
-                None => engine.store().all_atoms(),
+                None => engine.store().all_atoms(Some(MAX_STALE_ATOMS)),
             }
             .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
             let mut sc = engine.config().stale.clone();
@@ -315,9 +319,6 @@ impl LoryServer {
             (atoms, sc)
         }; // lock released here
 
-        // Limit atom count when scanning the whole repository to avoid
-        // unbounded memory/CPU usage (see beads issue lory-ajj).
-        const MAX_STALE_ATOMS: usize = 1000;
         let (atoms, truncated) = if atoms.len() > MAX_STALE_ATOMS {
             (atoms[..MAX_STALE_ATOMS].to_vec(), true)
         } else {

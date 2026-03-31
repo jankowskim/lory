@@ -143,6 +143,117 @@ pub fn extract_date(timestamp: &str) -> &str {
     timestamp.split('T').next().unwrap_or(timestamp)
 }
 
+// ── Compact formatters (shared by CLI and MCP) ─────────────────────────
+
+use std::fmt::Write;
+
+use crate::LoryAtom;
+use crate::query::engine::{ConstraintResult, DirectiveResult, RejectionResult};
+
+/// Write a single atom in compact format to `out`.
+///
+/// When `compacted` is true, a `[compacted]` marker is appended to the header.
+pub fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
+    let hash = short_hash(&atom.commit_hash, 7);
+    let date = atom.timestamp.format("%Y-%m-%d");
+    let compacted_tag = if compacted { " [compacted]" } else { "" };
+    let _ = writeln!(
+        out,
+        "[{date} {hash}]{compacted_tag} {}",
+        sanitize(&atom.intent)
+    );
+
+    for c in &atom.constraints {
+        let _ = writeln!(out, "  C: {}", sanitize(c));
+    }
+
+    for r in &atom.rejected {
+        let alt = sanitize(&r.alternative);
+        if r.reason.is_empty() {
+            let _ = writeln!(out, "  R: {alt}");
+        } else {
+            let _ = writeln!(out, "  R: {alt} -> {}", sanitize(&r.reason));
+        }
+    }
+
+    for d in &atom.directives {
+        let _ = writeln!(out, "  D: {}", sanitize(d));
+    }
+
+    for t in &atom.tested {
+        let _ = writeln!(out, "  T: {}", sanitize(t));
+    }
+    for t in &atom.not_tested {
+        let _ = writeln!(out, "  NT: {}", sanitize(t));
+    }
+
+    for rel in &atom.related {
+        let short = short_hash(&rel.commit_hash, 7);
+        let _ = writeln!(out, "  {}: {short}", rel.kind.compact_tag());
+    }
+
+    let mut meta = Vec::new();
+    if let Some(ref c) = atom.confidence {
+        meta.push(format!("confidence={c}"));
+    }
+    if let Some(ref s) = atom.scope_risk {
+        meta.push(format!("scope-risk={s}"));
+    }
+    if let Some(ref r) = atom.reversibility {
+        meta.push(format!("reversibility={r}"));
+    }
+    if !meta.is_empty() {
+        let _ = writeln!(out, "  {}", meta.join(" "));
+    }
+}
+
+/// Format constraint results in compact form.
+pub fn format_constraints_compact(results: &[ConstraintResult]) -> String {
+    let mut out = String::new();
+    for cr in results {
+        let hash = short_hash(&cr.record.commit_hash, 7);
+        let date = extract_date(&cr.record.timestamp);
+        let stale = if cr.is_stale { " [stale]" } else { "" };
+        let _ = writeln!(
+            out,
+            "C: {} ({hash} {date}){stale}",
+            sanitize(&cr.record.content)
+        );
+    }
+    out
+}
+
+/// Format rejection results in compact form.
+pub fn format_rejections_compact(results: &[RejectionResult]) -> String {
+    let mut out = String::new();
+    for rr in results {
+        let hash = short_hash(&rr.record.commit_hash, 7);
+        let date = extract_date(&rr.record.timestamp);
+        let alt = sanitize(&rr.record.alternative);
+        if rr.record.reason.is_empty() {
+            let _ = writeln!(out, "R: {alt} ({hash} {date})");
+        } else {
+            let _ = writeln!(
+                out,
+                "R: {alt} -> {} ({hash} {date})",
+                sanitize(&rr.record.reason)
+            );
+        }
+    }
+    out
+}
+
+/// Format directive results in compact form.
+pub fn format_directives_compact(results: &[DirectiveResult]) -> String {
+    let mut out = String::new();
+    for dr in results {
+        let hash = short_hash(&dr.record.commit_hash, 7);
+        let date = extract_date(&dr.record.timestamp);
+        let _ = writeln!(out, "D: {} ({hash} {date})", sanitize(&dr.record.content));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

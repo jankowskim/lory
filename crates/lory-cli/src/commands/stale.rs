@@ -33,7 +33,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 
     // Get atoms — either filtered by path or all
     let atoms = if args.paths.is_empty() {
-        engine.store().all_atoms()?
+        engine.store().all_atoms(None)?
     } else {
         let query_paths = super::normalize_query_paths(&args.paths, &repo_root);
         let mut all = Vec::new();
