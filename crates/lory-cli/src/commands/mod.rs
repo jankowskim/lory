@@ -134,9 +134,7 @@ pub fn parse_since(
     since: &Option<String>,
 ) -> Result<Option<chrono::DateTime<chrono::Utc>>, lory_core::LoryError> {
     let Some(s) = since else { return Ok(None) };
-    let date = parse_date(s).map_err(|msg| {
-        lory_core::git::GitError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))
-    })?;
+    let date = parse_date(s).map_err(lory_core::LoryError::Other)?;
     Ok(Some(
         date.and_hms_opt(0, 0, 0)
             .expect("midnight is always valid")

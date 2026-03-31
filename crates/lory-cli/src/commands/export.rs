@@ -76,10 +76,10 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             match args.format {
                 Format::Json => {
                     let json = serde_json::to_string(atom).map_err(|e| {
-                        lory_core::git::GitError::Io(std::io::Error::other(format!(
+                        lory_core::LoryError::Other(format!(
                             "JSON serialization failed for {}: {e}",
                             atom.commit_hash
-                        )))
+                        ))
                     })?;
                     println!("{json}");
                 }

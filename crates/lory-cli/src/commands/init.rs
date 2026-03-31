@@ -190,7 +190,7 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
 
     // Merge CLI --custom-trailer args (override existing on conflict)
     for input in &args.custom_trailers {
-        let (key, desc) = parse_custom_trailer(input).map_err(lory_core::index::IndexError::Io)?;
+        let (key, desc) = parse_custom_trailer(input).map_err(lory_core::LoryError::Other)?;
         custom_trailers.insert(key, desc);
     }
 

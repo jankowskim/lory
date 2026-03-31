@@ -67,4 +67,9 @@ pub enum LoryError {
     #[cfg(feature = "backfill")]
     #[error(transparent)]
     Backfill(#[from] backfill::BackfillError),
+
+    /// Generic error for CLI/adapter-level failures that don't fit a
+    /// specific core category (e.g., date parsing, serialization).
+    #[error("{0}")]
+    Other(String),
 }
