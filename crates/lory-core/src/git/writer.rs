@@ -146,3 +146,193 @@ pub fn write_lory_note(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::atom::{AtomSource, Author};
+    use std::path::Path;
+
+    /// A temporary git repository for testing.
+    struct TestRepo {
+        _dir: tempfile::TempDir,
+        repo: git2::Repository,
+    }
+
+    impl TestRepo {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("failed to create tempdir");
+            let repo = git2::Repository::init(dir.path()).expect("failed to init repo");
+
+            let mut config = repo.config().expect("failed to get config");
+            config
+                .set_str("user.name", "Test Author")
+                .expect("failed to set user.name");
+            config
+                .set_str("user.email", "test@example.com")
+                .expect("failed to set user.email");
+
+            Self { _dir: dir, repo }
+        }
+
+        fn path(&self) -> &Path {
+            self.repo.workdir().expect("not a bare repo")
+        }
+
+        /// Write a file to the working directory (without staging).
+        fn write_file(&self, rel_path: &str, contents: &str) {
+            let full_path = self.path().join(rel_path);
+            if let Some(parent) = full_path.parent() {
+                std::fs::create_dir_all(parent).expect("failed to create dirs");
+            }
+            std::fs::write(&full_path, contents).expect("failed to write file");
+        }
+
+        /// Create a commit directly (bypassing `create_commit`), for test setup.
+        fn seed_commit(&self, message: &str, files: &[(&str, &str)]) -> git2::Oid {
+            let mut index = self.repo.index().expect("failed to get index");
+            for (path, contents) in files {
+                self.write_file(path, contents);
+                index
+                    .add_path(Path::new(path))
+                    .expect("failed to add to index");
+            }
+            index.write().expect("failed to write index");
+            let tree_oid = index.write_tree().expect("failed to write tree");
+            let tree = self.repo.find_tree(tree_oid).expect("failed to find tree");
+            let sig = self.repo.signature().expect("failed to get signature");
+            let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+            let parents: Vec<&git2::Commit<'_>> = parent.as_ref().map_or(vec![], |c| vec![c]);
+            self.repo
+                .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+                .expect("failed to create commit")
+        }
+    }
+
+    /// Build a minimal valid `LoryAtom` with the given intent.
+    fn minimal_atom(intent: &str) -> LoryAtom {
+        LoryAtom {
+            commit_hash: String::new(),
+            timestamp: chrono::Utc::now(),
+            author: Author {
+                name: "Test".to_string(),
+                email: "test@example.com".to_string(),
+            },
+            files_changed: vec![],
+            intent: intent.to_string(),
+            body: None,
+            constraints: vec![],
+            rejected: vec![],
+            confidence: None,
+            scope_risk: None,
+            reversibility: None,
+            directives: vec![],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: AtomSource::Trailer,
+        }
+    }
+
+    #[test]
+    fn create_commit_succeeds_with_valid_input() {
+        let t = TestRepo::new();
+        t.write_file("hello.txt", "world");
+
+        let oid = create_commit(
+            &t.repo,
+            &minimal_atom("add greeting file"),
+            Some(&["hello.txt"]),
+        );
+        assert!(oid.is_ok(), "expected Ok, got {:?}", oid);
+
+        // The returned OID should match HEAD
+        let head_oid = t.repo.head().unwrap().peel_to_commit().unwrap().id();
+        assert_eq!(oid.unwrap(), head_oid);
+    }
+
+    #[test]
+    fn create_commit_rejects_path_with_parent_dir() {
+        let t = TestRepo::new();
+        t.write_file("hello.txt", "world");
+
+        let result = create_commit(
+            &t.repo,
+            &minimal_atom("sneaky commit"),
+            Some(&["../etc/passwd"]),
+        );
+        assert!(
+            matches!(result, Err(super::super::GitError::InvalidPath(ref msg)) if msg.contains("..")),
+            "expected InvalidPath with '..', got {:?}",
+            result,
+        );
+    }
+
+    #[test]
+    fn create_commit_rejects_absolute_path() {
+        let t = TestRepo::new();
+        t.write_file("hello.txt", "world");
+
+        let result = create_commit(
+            &t.repo,
+            &minimal_atom("sneaky commit"),
+            Some(&["/etc/passwd"]),
+        );
+        assert!(
+            matches!(result, Err(super::super::GitError::InvalidPath(ref msg)) if msg.contains("absolute")),
+            "expected InvalidPath with 'absolute', got {:?}",
+            result,
+        );
+    }
+
+    #[test]
+    fn create_commit_returns_nothing_to_commit_when_tree_unchanged() {
+        let t = TestRepo::new();
+        t.seed_commit("initial", &[("file.txt", "content")]);
+
+        // No new changes staged — should get NothingToCommit
+        let result = create_commit(&t.repo, &minimal_atom("empty change"), None);
+        assert!(
+            matches!(result, Err(super::super::GitError::NothingToCommit)),
+            "expected NothingToCommit, got {:?}",
+            result,
+        );
+    }
+
+    #[test]
+    fn write_lory_note_creates_note() {
+        let t = TestRepo::new();
+        let oid = t.seed_commit("initial commit", &[("a.txt", "a")]);
+
+        let result = write_lory_note(&t.repo, &oid.to_string(), "test note content");
+        assert!(result.is_ok(), "expected Ok, got {:?}", result);
+
+        // Verify the note exists and has correct content
+        let note = t
+            .repo
+            .find_note(Some(super::super::LORY_NOTES_REF), oid)
+            .expect("note should exist");
+        assert_eq!(note.message().unwrap(), "test note content");
+    }
+
+    #[test]
+    fn write_lory_note_skips_existing_note() {
+        let t = TestRepo::new();
+        let oid = t.seed_commit("initial commit", &[("a.txt", "a")]);
+
+        write_lory_note(&t.repo, &oid.to_string(), "original note")
+            .expect("first write should succeed");
+
+        // Write again — should succeed silently without overwriting
+        let result = write_lory_note(&t.repo, &oid.to_string(), "replacement note");
+        assert!(result.is_ok(), "expected Ok, got {:?}", result);
+
+        // Verify the original note is still there
+        let note = t
+            .repo
+            .find_note(Some(super::super::LORY_NOTES_REF), oid)
+            .expect("note should exist");
+        assert_eq!(note.message().unwrap(), "original note");
+    }
+}

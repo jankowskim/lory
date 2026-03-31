@@ -88,6 +88,15 @@ impl LoryServer {
             .lock()
             .map_err(|e| McpError::internal_error(format!("engine lock poisoned: {e}"), None))
     }
+
+    /// Acquire the engine lock and run a query, mapping errors to MCP errors.
+    fn with_engine<T>(
+        &self,
+        f: impl FnOnce(&QueryEngine) -> Result<T, lory_core::index::IndexError>,
+    ) -> Result<T, McpError> {
+        let engine = self.lock_engine()?;
+        f(&engine).map_err(|e| McpError::internal_error(format!("query error: {e}"), None))
+    }
 }
 
 // ── Parameter structs for each tool ─────────────────────────────────
@@ -213,19 +222,12 @@ impl LoryServer {
         let since_dt = query::parse_since(params.since.as_deref())?;
         // Cap max_tokens to prevent unbounded output (lory-3ua8).
         let max_tokens = params.max_tokens.map(|t| t.min(32_000));
-        // Hold lock only for DB query, release before formatting
-        let (result, max_tokens) = {
-            let engine = self.lock_engine()?;
-            let opts = lory_core::query::engine::QueryOpts {
-                max_tokens,
-                since: since_dt,
-                format: lory_core::query::OutputFormat::Compact,
-            };
-            let r = engine
-                .context(&params.path, &opts)
-                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-            (r, max_tokens)
-        }; // lock drops here
+        let opts = lory_core::query::engine::QueryOpts {
+            max_tokens,
+            since: since_dt,
+            format: lory_core::query::OutputFormat::Compact,
+        };
+        let result = self.with_engine(|e| e.context(&params.path, &opts))?;
         query::format_context_result(result, &params.path, max_tokens)
     }
 
@@ -237,12 +239,8 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ConstraintsParams>,
     ) -> Result<CallToolResult, McpError> {
-        let results = {
-            let engine = self.lock_engine()?;
-            engine
-                .constraints(&params.path, params.include_stale.unwrap_or(false))
-                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?
-        }; // lock drops here
+        let results = self
+            .with_engine(|e| e.constraints(&params.path, params.include_stale.unwrap_or(false)))?;
         query::format_constraints_result(results, &params.path)
     }
 
@@ -254,12 +252,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<RejectedParams>,
     ) -> Result<CallToolResult, McpError> {
-        let results = {
-            let engine = self.lock_engine()?;
-            engine
-                .rejected(&params.path, params.keyword.as_deref())
-                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?
-        }; // lock drops here
+        let results = self.with_engine(|e| e.rejected(&params.path, params.keyword.as_deref()))?;
         query::format_rejected_result(results, &params.path, params.keyword.as_deref())
     }
 
@@ -271,12 +264,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<DirectivesParams>,
     ) -> Result<CallToolResult, McpError> {
-        let results = {
-            let engine = self.lock_engine()?;
-            engine
-                .directives(&params.path)
-                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?
-        }; // lock drops here
+        let results = self.with_engine(|e| e.directives(&params.path))?;
         query::format_directives_result(results, &params.path)
     }
 
@@ -350,12 +338,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<CoverageParams>,
     ) -> Result<CallToolResult, McpError> {
-        let report = {
-            let engine = self.lock_engine()?;
-            engine
-                .coverage(params.path.as_deref().unwrap_or(""))
-                .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?
-        }; // lock drops here
+        let report = self.with_engine(|e| e.coverage(params.path.as_deref().unwrap_or("")))?;
         analysis::format_coverage_result(report, params.path.as_deref())
     }
 
