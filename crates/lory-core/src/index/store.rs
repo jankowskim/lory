@@ -483,6 +483,82 @@ impl IndexStore {
         Ok(atoms)
     }
 
+    /// Run a path-scoped query against a child table (constraints, rejections, directives).
+    ///
+    /// The `from_table` string includes the alias (e.g. `"constraints c"`).
+    /// The table/column names are compile-time constants from our own schema,
+    /// so string formatting is safe here.
+    fn query_child_table<T, F>(
+        &self,
+        path: &str,
+        select_columns: &str,
+        from_table: &str,
+        map_row: F,
+    ) -> Result<Vec<T>, super::IndexError>
+    where
+        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        let alias = from_table.split_whitespace().last().unwrap_or(from_table);
+        let (where_clause, param) = path_where_clause(path);
+        let sql = format!(
+            "SELECT DISTINCT {select_columns}
+             FROM {from_table}
+             JOIN atoms a ON {alias}.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let records = stmt
+            .query_map([param.as_str()], map_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(records)
+    }
+
+    /// Batch variant of [`Self::query_child_table`] for multiple paths.
+    ///
+    /// Includes the empty-check and `MAX_BATCH_PATHS` validation.
+    fn query_child_table_batch<T, F>(
+        &self,
+        paths: &[&str],
+        select_columns: &str,
+        from_table: &str,
+        map_row: F,
+    ) -> Result<Vec<T>, super::IndexError>
+    where
+        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        if paths.len() > MAX_BATCH_PATHS {
+            return Err(super::IndexError::SyncError(format!(
+                "batch query limited to {} paths, got {}",
+                MAX_BATCH_PATHS,
+                paths.len()
+            )));
+        }
+        let alias = from_table.split_whitespace().last().unwrap_or(from_table);
+        let (where_clause, params) = path_where_clause_batch(paths);
+        let sql = format!(
+            "SELECT DISTINCT {select_columns}
+             FROM {from_table}
+             JOIN atoms a ON {alias}.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
+            .iter()
+            .map(|p| p as &dyn rusqlite::types::ToSql)
+            .collect();
+        let records = stmt
+            .query_map(param_refs.as_slice(), map_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(records)
+    }
+
     /// Query constraints that apply to files matching a path.
     ///
     /// Uses the same component-boundary semantics as [`IndexStore::query_by_path`].
@@ -490,19 +566,11 @@ impl IndexStore {
         &self,
         path: &str,
     ) -> Result<Vec<ConstraintRecord>, super::IndexError> {
-        let (where_clause, param) = path_where_clause(path);
-        let sql = format!(
-            "SELECT DISTINCT c.content, a.commit_hash, a.timestamp, a.confidence, c.content_hash
-             FROM constraints c
-             JOIN atoms a ON c.atom_id = a.id
-             JOIN atom_files af ON a.id = af.atom_id
-             WHERE {where_clause}
-             ORDER BY a.timestamp DESC"
-        );
-        let mut stmt = self.conn.prepare_cached(&sql)?;
-
-        let records = stmt
-            .query_map([param.as_str()], |row| {
+        self.query_child_table(
+            path,
+            "c.content, a.commit_hash, a.timestamp, a.confidence, c.content_hash",
+            "constraints c",
+            |row| {
                 Ok(ConstraintRecord {
                     content: row.get(0)?,
                     commit_hash: row.get(1)?,
@@ -510,27 +578,17 @@ impl IndexStore {
                     confidence: row.get(3)?,
                     content_hash: row.get(4)?,
                 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(records)
+            },
+        )
     }
 
     /// Query rejections that apply to files matching a path.
     pub fn query_rejections(&self, path: &str) -> Result<Vec<RejectionRecord>, super::IndexError> {
-        let (where_clause, param) = path_where_clause(path);
-        let sql = format!(
-            "SELECT DISTINCT r.alternative, r.reason, a.commit_hash, a.timestamp, r.content_hash
-             FROM rejections r
-             JOIN atoms a ON r.atom_id = a.id
-             JOIN atom_files af ON a.id = af.atom_id
-             WHERE {where_clause}
-             ORDER BY a.timestamp DESC"
-        );
-        let mut stmt = self.conn.prepare_cached(&sql)?;
-
-        let records = stmt
-            .query_map([param.as_str()], |row| {
+        self.query_child_table(
+            path,
+            "r.alternative, r.reason, a.commit_hash, a.timestamp, r.content_hash",
+            "rejections r",
+            |row| {
                 Ok(RejectionRecord {
                     alternative: row.get(0)?,
                     reason: row.get(1)?,
@@ -538,37 +596,25 @@ impl IndexStore {
                     timestamp: row.get(3)?,
                     content_hash: row.get(4)?,
                 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(records)
+            },
+        )
     }
 
     /// Query directives that apply to files matching a path.
     pub fn query_directives(&self, path: &str) -> Result<Vec<DirectiveRecord>, super::IndexError> {
-        let (where_clause, param) = path_where_clause(path);
-        let sql = format!(
-            "SELECT DISTINCT d.content, a.commit_hash, a.timestamp, d.content_hash
-             FROM directives d
-             JOIN atoms a ON d.atom_id = a.id
-             JOIN atom_files af ON a.id = af.atom_id
-             WHERE {where_clause}
-             ORDER BY a.timestamp DESC"
-        );
-        let mut stmt = self.conn.prepare_cached(&sql)?;
-
-        let records = stmt
-            .query_map([param.as_str()], |row| {
+        self.query_child_table(
+            path,
+            "d.content, a.commit_hash, a.timestamp, d.content_hash",
+            "directives d",
+            |row| {
                 Ok(DirectiveRecord {
                     content: row.get(0)?,
                     commit_hash: row.get(1)?,
                     timestamp: row.get(2)?,
                     content_hash: row.get(3)?,
                 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok(records)
+            },
+        )
     }
 
     /// Query constraints matching any of the given paths in a single SQL query.
@@ -579,32 +625,11 @@ impl IndexStore {
         &self,
         paths: &[&str],
     ) -> Result<Vec<ConstraintRecord>, super::IndexError> {
-        if paths.is_empty() {
-            return Ok(Vec::new());
-        }
-        if paths.len() > MAX_BATCH_PATHS {
-            return Err(super::IndexError::SyncError(format!(
-                "batch query limited to {} paths, got {}",
-                MAX_BATCH_PATHS,
-                paths.len()
-            )));
-        }
-        let (where_clause, params) = path_where_clause_batch(paths);
-        let sql = format!(
-            "SELECT DISTINCT c.content, a.commit_hash, a.timestamp, a.confidence, c.content_hash
-             FROM constraints c
-             JOIN atoms a ON c.atom_id = a.id
-             JOIN atom_files af ON a.id = af.atom_id
-             WHERE {where_clause}
-             ORDER BY a.timestamp DESC"
-        );
-        let mut stmt = self.conn.prepare_cached(&sql)?;
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
-            .iter()
-            .map(|p| p as &dyn rusqlite::types::ToSql)
-            .collect();
-        let records = stmt
-            .query_map(param_refs.as_slice(), |row| {
+        self.query_child_table_batch(
+            paths,
+            "c.content, a.commit_hash, a.timestamp, a.confidence, c.content_hash",
+            "constraints c",
+            |row| {
                 Ok(ConstraintRecord {
                     content: row.get(0)?,
                     commit_hash: row.get(1)?,
@@ -612,9 +637,8 @@ impl IndexStore {
                     confidence: row.get(3)?,
                     content_hash: row.get(4)?,
                 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(records)
+            },
+        )
     }
 
     /// Query rejections matching any of the given paths in a single SQL query.
@@ -624,32 +648,11 @@ impl IndexStore {
         &self,
         paths: &[&str],
     ) -> Result<Vec<RejectionRecord>, super::IndexError> {
-        if paths.is_empty() {
-            return Ok(Vec::new());
-        }
-        if paths.len() > MAX_BATCH_PATHS {
-            return Err(super::IndexError::SyncError(format!(
-                "batch query limited to {} paths, got {}",
-                MAX_BATCH_PATHS,
-                paths.len()
-            )));
-        }
-        let (where_clause, params) = path_where_clause_batch(paths);
-        let sql = format!(
-            "SELECT DISTINCT r.alternative, r.reason, a.commit_hash, a.timestamp, r.content_hash
-             FROM rejections r
-             JOIN atoms a ON r.atom_id = a.id
-             JOIN atom_files af ON a.id = af.atom_id
-             WHERE {where_clause}
-             ORDER BY a.timestamp DESC"
-        );
-        let mut stmt = self.conn.prepare_cached(&sql)?;
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
-            .iter()
-            .map(|p| p as &dyn rusqlite::types::ToSql)
-            .collect();
-        let records = stmt
-            .query_map(param_refs.as_slice(), |row| {
+        self.query_child_table_batch(
+            paths,
+            "r.alternative, r.reason, a.commit_hash, a.timestamp, r.content_hash",
+            "rejections r",
+            |row| {
                 Ok(RejectionRecord {
                     alternative: row.get(0)?,
                     reason: row.get(1)?,
@@ -657,9 +660,8 @@ impl IndexStore {
                     timestamp: row.get(3)?,
                     content_hash: row.get(4)?,
                 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(records)
+            },
+        )
     }
 
     /// Query directives matching any of the given paths in a single SQL query.
@@ -669,41 +671,19 @@ impl IndexStore {
         &self,
         paths: &[&str],
     ) -> Result<Vec<DirectiveRecord>, super::IndexError> {
-        if paths.is_empty() {
-            return Ok(Vec::new());
-        }
-        if paths.len() > MAX_BATCH_PATHS {
-            return Err(super::IndexError::SyncError(format!(
-                "batch query limited to {} paths, got {}",
-                MAX_BATCH_PATHS,
-                paths.len()
-            )));
-        }
-        let (where_clause, params) = path_where_clause_batch(paths);
-        let sql = format!(
-            "SELECT DISTINCT d.content, a.commit_hash, a.timestamp, d.content_hash
-             FROM directives d
-             JOIN atoms a ON d.atom_id = a.id
-             JOIN atom_files af ON a.id = af.atom_id
-             WHERE {where_clause}
-             ORDER BY a.timestamp DESC"
-        );
-        let mut stmt = self.conn.prepare_cached(&sql)?;
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
-            .iter()
-            .map(|p| p as &dyn rusqlite::types::ToSql)
-            .collect();
-        let records = stmt
-            .query_map(param_refs.as_slice(), |row| {
+        self.query_child_table_batch(
+            paths,
+            "d.content, a.commit_hash, a.timestamp, d.content_hash",
+            "directives d",
+            |row| {
                 Ok(DirectiveRecord {
                     content: row.get(0)?,
                     commit_hash: row.get(1)?,
                     timestamp: row.get(2)?,
                     content_hash: row.get(3)?,
                 })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(records)
+            },
+        )
     }
 
     /// Return the total number of atoms in the index.
