@@ -89,15 +89,16 @@ pub fn estimate_tokens(atom: &LoryAtom) -> u32 {
         chars += d.len();
     }
 
-    // Metadata line: "confidence=high scope-risk=narrow reversibility=clean"
-    if atom.confidence.is_some() {
-        chars += 16; // "confidence=high" roughly
+    // Metadata line: use actual Display lengths so estimates stay accurate
+    // if enum variants change.
+    if let Some(ref conf) = atom.confidence {
+        chars += format!("confidence={conf}").len();
     }
-    if atom.scope_risk.is_some() {
-        chars += 18;
+    if let Some(ref risk) = atom.scope_risk {
+        chars += format!("scope-risk={risk}").len();
     }
-    if atom.reversibility.is_some() {
-        chars += 24;
+    if let Some(ref rev) = atom.reversibility {
+        chars += format!("reversibility={rev}").len();
     }
 
     for t in &atom.tested {

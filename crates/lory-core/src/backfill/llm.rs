@@ -34,6 +34,90 @@ pub trait LlmProvider: Sync {
     ) -> Result<LoryAtom, super::BackfillError>;
 }
 
+/// Build the shared `reqwest::Client` used by all LLM providers.
+///
+/// Configures identical timeouts and TLS settings regardless of provider.
+fn build_llm_client(provider: &str) -> Result<reqwest::Client, super::BackfillError> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(30))
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .build()
+        .map_err(|e| super::BackfillError::Llm {
+            provider: provider.to_string(),
+            status: 0,
+            message: format!("failed to build HTTP client: {e}"),
+            retryable: false,
+        })
+}
+
+/// Map a `reqwest` send error to `BackfillError`, distinguishing timeouts.
+fn map_send_error(e: reqwest::Error, provider: &str) -> super::BackfillError {
+    if e.is_timeout() {
+        super::BackfillError::Llm {
+            provider: provider.to_string(),
+            status: 0,
+            message: "request timed out".to_string(),
+            retryable: true,
+        }
+    } else {
+        super::BackfillError::Llm {
+            provider: provider.to_string(),
+            status: 0,
+            message: format!("request failed: {e}"),
+            retryable: false,
+        }
+    }
+}
+
+/// Handle an LLM HTTP response: check for rate limiting, error status, and parse JSON.
+///
+/// Returns the parsed JSON body on success.
+async fn handle_llm_response(
+    response: reqwest::Response,
+    provider: &str,
+) -> Result<serde_json::Value, super::BackfillError> {
+    let status = response.status().as_u16();
+    if status == 429 {
+        return Err(super::BackfillError::RateLimited);
+    }
+    if !response.status().is_success() {
+        let bytes = response.bytes().await.unwrap_or_default();
+        let limited = &bytes[..bytes.len().min(512)];
+        let error_text = sanitize_error_body(&String::from_utf8_lossy(limited));
+        return Err(super::BackfillError::Llm {
+            provider: provider.to_string(),
+            status,
+            message: error_text,
+            retryable: status >= 500,
+        });
+    }
+
+    response
+        .json()
+        .await
+        .map_err(|e| super::BackfillError::Llm {
+            provider: provider.to_string(),
+            status: 0,
+            message: format!("failed to parse response JSON: {e}"),
+            retryable: false,
+        })
+}
+
+/// Validate a model identifier: non-empty, max 256 chars, no control characters.
+fn validate_model(model: &str, provider: &str) -> Result<(), super::BackfillError> {
+    if model.is_empty() || model.len() > 256 || model.chars().any(|c| c.is_control()) {
+        return Err(super::BackfillError::Llm {
+            provider: provider.to_string(),
+            status: 0,
+            message: "invalid model identifier: must be at most 256 characters with no control characters".to_string(),
+            retryable: false,
+        });
+    }
+    Ok(())
+}
+
 /// Anthropic Messages API client (primary provider).
 ///
 /// Uses the `https://api.anthropic.com/v1/messages` endpoint.
@@ -60,19 +144,6 @@ impl fmt::Debug for AnthropicClient {
     }
 }
 
-/// Validate a model identifier: non-empty, max 256 chars, no control characters.
-fn validate_model(model: &str, provider: &str) -> Result<(), super::BackfillError> {
-    if model.is_empty() || model.len() > 256 || model.chars().any(|c| c.is_control()) {
-        return Err(super::BackfillError::Llm {
-            provider: provider.to_string(),
-            status: 0,
-            message: "invalid model identifier: must be at most 256 characters with no control characters".to_string(),
-            retryable: false,
-        });
-    }
-    Ok(())
-}
-
 impl AnthropicClient {
     /// Create a new client reading `ANTHROPIC_API_KEY` from the environment.
     ///
@@ -93,18 +164,7 @@ impl AnthropicClient {
                 retryable: false,
             })?;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .min_tls_version(reqwest::tls::Version::TLS_1_2)
-            .build()
-            .map_err(|e| super::BackfillError::Llm {
-                provider: "anthropic".to_string(),
-                status: 0,
-                message: format!("failed to build HTTP client: {e}"),
-                retryable: false,
-            })?;
+        let client = build_llm_client("anthropic")?;
 
         Ok(Self {
             client,
@@ -143,50 +203,9 @@ impl LlmProvider for AnthropicClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    super::BackfillError::Llm {
-                        provider: "anthropic".to_string(),
-                        status: 0,
-                        message: "request timed out".to_string(),
-                        retryable: true,
-                    }
-                } else {
-                    super::BackfillError::Llm {
-                        provider: "anthropic".to_string(),
-                        status: 0,
-                        message: format!("request failed: {e}"),
-                        retryable: false,
-                    }
-                }
-            })?;
+            .map_err(|e| map_send_error(e, "anthropic"))?;
 
-        let status = response.status().as_u16();
-        if status == 429 {
-            return Err(super::BackfillError::RateLimited);
-        }
-        if !response.status().is_success() {
-            let bytes = response.bytes().await.unwrap_or_default();
-            let limited = &bytes[..bytes.len().min(512)];
-            let error_text = sanitize_error_body(&String::from_utf8_lossy(limited));
-            return Err(super::BackfillError::Llm {
-                provider: "anthropic".to_string(),
-                status,
-                message: error_text,
-                retryable: status >= 500,
-            });
-        }
-
-        let json: serde_json::Value =
-            response
-                .json()
-                .await
-                .map_err(|e| super::BackfillError::Llm {
-                    provider: "anthropic".to_string(),
-                    status: 0,
-                    message: format!("failed to parse response JSON: {e}"),
-                    retryable: false,
-                })?;
+        let json = handle_llm_response(response, "anthropic").await?;
 
         let text =
             json["content"][0]["text"]
@@ -238,18 +257,7 @@ impl OpenAIClient {
             retryable: false,
         })?;
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(30))
-            .min_tls_version(reqwest::tls::Version::TLS_1_2)
-            .build()
-            .map_err(|e| super::BackfillError::Llm {
-                provider: "openai".to_string(),
-                status: 0,
-                message: format!("failed to build HTTP client: {e}"),
-                retryable: false,
-            })?;
+        let client = build_llm_client("openai")?;
 
         Ok(Self {
             client,
@@ -286,50 +294,9 @@ impl LlmProvider for OpenAIClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    super::BackfillError::Llm {
-                        provider: "openai".to_string(),
-                        status: 0,
-                        message: "request timed out".to_string(),
-                        retryable: true,
-                    }
-                } else {
-                    super::BackfillError::Llm {
-                        provider: "openai".to_string(),
-                        status: 0,
-                        message: format!("request failed: {e}"),
-                        retryable: false,
-                    }
-                }
-            })?;
+            .map_err(|e| map_send_error(e, "openai"))?;
 
-        let status = response.status().as_u16();
-        if status == 429 {
-            return Err(super::BackfillError::RateLimited);
-        }
-        if !response.status().is_success() {
-            let bytes = response.bytes().await.unwrap_or_default();
-            let limited = &bytes[..bytes.len().min(512)];
-            let error_text = sanitize_error_body(&String::from_utf8_lossy(limited));
-            return Err(super::BackfillError::Llm {
-                provider: "openai".to_string(),
-                status,
-                message: error_text,
-                retryable: status >= 500,
-            });
-        }
-
-        let json: serde_json::Value =
-            response
-                .json()
-                .await
-                .map_err(|e| super::BackfillError::Llm {
-                    provider: "openai".to_string(),
-                    status: 0,
-                    message: format!("failed to parse response JSON: {e}"),
-                    retryable: false,
-                })?;
+        let json = handle_llm_response(response, "openai").await?;
 
         let text = json["choices"][0]["message"]["content"]
             .as_str()
