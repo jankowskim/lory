@@ -12,11 +12,11 @@ use lory_core::output::short_hash;
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
-    /// Commit range to backfill (e.g., "HEAD~10..HEAD")
+    /// Commit range to backfill (e.g., "HEAD~10..HEAD") [default: all un-annotated commits]
     #[arg(long)]
     pub range: Option<String>,
 
-    /// Maximum number of commits to process
+    /// Maximum number of commits to process [default: from config llm.batch_size, typically 10]
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=500))]
     pub limit: Option<u32>,
 
