@@ -290,6 +290,9 @@ pub(crate) fn apply_trailers(atom: &mut LoryAtom, trailers: &[Trailer]) {
             atom.tested.push(trailer.value.clone());
         } else if key.eq_ignore_ascii_case("not-tested") {
             atom.not_tested.push(trailer.value.clone());
+        } else if key.eq_ignore_ascii_case("backfilled-by") {
+            atom.extensions
+                .push((trailer.key.clone(), trailer.value.clone()));
         } else if let Some(kind) = match_relationship_key(key) {
             atom.related.push(Relationship {
                 commit_hash: trailer.value.clone(),
@@ -1285,5 +1288,28 @@ Confidence: high";
         assert_eq!(atom.related[0].kind, RelationshipKind::RelatesTo);
         assert_eq!(atom.related[1].kind, RelationshipKind::Supersedes);
         assert_eq!(atom.related[2].kind, RelationshipKind::Contradicts);
+    }
+
+    #[test]
+    fn parse_trailers_recognizes_backfilled_by() {
+        let msg = "Some intent\n\nBackfilled-by: lory 0.1.0";
+        let trailers = parse_trailers(msg);
+        assert_eq!(trailers.len(), 1);
+        assert_eq!(trailers[0].key, "Backfilled-by");
+        assert_eq!(trailers[0].value, "lory 0.1.0");
+
+        // Verify it ends up in extensions when applied to an atom
+        let atom = message_to_atom(
+            msg,
+            "bf123",
+            test_timestamp(),
+            test_author(),
+            vec![],
+            AtomSource::Backfilled,
+        );
+        // apply_trailers is already called by message_to_atom, so check directly
+        assert_eq!(atom.extensions.len(), 1);
+        assert_eq!(atom.extensions[0].0, "Backfilled-by");
+        assert_eq!(atom.extensions[0].1, "lory 0.1.0");
     }
 }

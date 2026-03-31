@@ -9,6 +9,10 @@
 use super::store::{IndexStore, SyncState};
 use crate::git::parser::GitParser;
 
+/// Sentinel value written to `sync_state.last_commit` before a full scan begins.
+/// If the process crashes mid-scan, recovery can detect this marker and rebuild.
+const SCAN_IN_PROGRESS_MARKER: &str = "SCAN_IN_PROGRESS";
+
 /// Report returned after a sync operation completes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncReport {
@@ -75,6 +79,13 @@ impl IndexSync {
                 full_scan: true,
             });
         };
+
+        // Mark scan as in-progress so recovery can detect incomplete scans.
+        self.store.update_sync_state(&SyncState {
+            last_commit: SCAN_IN_PROGRESS_MARKER.to_string(),
+            last_sync: chrono::Utc::now().to_rfc3339(),
+            total_atoms: 0,
+        })?;
 
         let mut atoms_added: usize = 0;
 
@@ -184,10 +195,14 @@ impl IndexSync {
     /// - If `sync_state` is `None` → `full_scan()`
     /// - If `sync_state` exists → `incremental_sync()`
     pub fn ensure_current(&mut self) -> Result<SyncReport, super::IndexError> {
-        if self.store.get_sync_state()?.is_none() {
-            self.full_scan()
-        } else {
-            self.incremental_sync()
+        match self.store.get_sync_state()? {
+            None => self.full_scan(),
+            Some(state) if state.last_commit == SCAN_IN_PROGRESS_MARKER => {
+                // Previous scan was interrupted — rebuild from scratch.
+                self.store.drop_and_rebuild()?;
+                self.full_scan()
+            }
+            Some(_) => self.incremental_sync(),
         }
     }
 }
@@ -568,6 +583,36 @@ Related: b2c3d4e";
     }
 
     // ── Test: git notes integration ──────────────────────────────────
+
+    #[test]
+    fn ensure_current_recovers_from_interrupted_scan() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
+        test_repo.commit("B\n\nConstraint: c2", &[("b.txt", "b")]);
+
+        let mut sync = test_repo.make_sync();
+
+        // Simulate an interrupted scan by writing the sentinel marker.
+        sync.store_mut()
+            .update_sync_state(&SyncState {
+                last_commit: SCAN_IN_PROGRESS_MARKER.to_string(),
+                last_sync: "2024-01-01T00:00:00Z".to_string(),
+                total_atoms: 0,
+            })
+            .unwrap();
+
+        // ensure_current should detect the marker and do a full rebuild.
+        let report = sync.ensure_current().unwrap();
+
+        assert!(report.full_scan);
+        assert_eq!(report.atoms_added, 2);
+        assert_eq!(report.total_atoms, 2);
+        assert_eq!(sync.store().atom_count().unwrap(), 2);
+
+        // Sync state should now have the real commit, not the marker.
+        let state = sync.store().get_sync_state().unwrap().unwrap();
+        assert_ne!(state.last_commit, SCAN_IN_PROGRESS_MARKER);
+    }
 
     #[test]
     fn full_scan_includes_git_notes_data() {

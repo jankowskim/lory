@@ -402,6 +402,8 @@ fn format_note_content(atom: &LoryAtom) -> String {
         lines.push(format!("Not-tested: {n}"));
     }
 
+    lines.push(format!("Backfilled-by: lory {}", env!("CARGO_PKG_VERSION")));
+
     lines.join("\n")
 }
 
@@ -808,6 +810,7 @@ mod tests {
         assert!(content.contains("Scope-risk: narrow"));
         assert!(content.contains("Directive: Watch perf"));
         assert!(content.contains("Tested: Unit tests"));
+        assert!(content.contains("Backfilled-by: lory "));
     }
 
     #[test]
@@ -839,8 +842,9 @@ mod tests {
         };
 
         let content = format_note_content(&atom);
-        assert_eq!(content, "Rejected: Alternative");
+        assert!(content.starts_with("Rejected: Alternative\n"));
         // Must NOT contain a pipe separator when reason is empty
         assert!(!content.contains('|'));
+        assert!(content.contains("Backfilled-by: lory "));
     }
 }
