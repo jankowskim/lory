@@ -54,9 +54,10 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 
     // Open the git repo for code drift analysis
     let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
-    let repo = git2::Repository::discover(&cwd).map_err(lory_core::git::GitError::Git2)?;
+    let parser = lory_core::git::parser::GitParser::open(&cwd)?;
 
-    let findings = lory_core::stale::detector::detect_stale(&repo, &atoms, &engine.config().stale);
+    let findings =
+        lory_core::stale::detector::detect_stale(&parser, &atoms, &engine.config().stale);
 
     // Apply score threshold filter
     let findings: Vec<_> = findings

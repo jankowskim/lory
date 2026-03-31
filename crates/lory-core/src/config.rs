@@ -81,18 +81,31 @@ pub struct QueryConfig {
     /// Default maximum token budget
     #[serde(default = "default_max_tokens")]
     pub default_max_tokens: u32,
-    /// Default output format
-    #[serde(default = "default_format")]
-    pub default_format: String,
+    /// Default output format (human, json, compact). See spec Section 7.3.
+    #[serde(default)]
+    pub default_format: OutputFormat,
 }
 
 impl Default for QueryConfig {
     fn default() -> Self {
         Self {
             default_max_tokens: default_max_tokens(),
-            default_format: default_format(),
+            default_format: OutputFormat::default(),
         }
     }
+}
+
+/// Output format for query results. See spec Section 7.3.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutputFormat {
+    /// Human-readable text (default)
+    #[default]
+    Human,
+    /// Structured JSON
+    Json,
+    /// Minimal, high-density text optimized for agent context windows
+    Compact,
 }
 
 /// Stale detection config. See spec Section 10.1.
@@ -213,9 +226,6 @@ fn default_true() -> bool {
 fn default_max_tokens() -> u32 {
     4000
 }
-fn default_format() -> String {
-    "human".to_string()
-}
 fn default_staleness_days() -> u64 {
     180
 }
@@ -326,14 +336,6 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
         return Err(ConfigError::Validation(
             "default_max_tokens must be > 0".to_string(),
         ));
-    }
-
-    let valid_formats = ["human", "json", "compact"];
-    if !valid_formats.contains(&config.query.default_format.as_str()) {
-        return Err(ConfigError::Validation(format!(
-            "default_format must be one of {:?}, got {:?}",
-            valid_formats, config.query.default_format
-        )));
     }
 
     if config.llm.batch_size == 0 {

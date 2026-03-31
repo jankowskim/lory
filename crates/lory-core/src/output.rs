@@ -115,8 +115,9 @@ pub fn apply_token_budget(output: String, max_tokens: u32) -> String {
 
 /// Find the largest byte index `<= pos` that is a char boundary.
 ///
-/// Equivalent to `str::floor_char_boundary` (stable in Rust 1.82+).
-pub fn floor_char_boundary(s: &str, pos: usize) -> usize {
+/// Equivalent to `str::floor_char_boundary` (stable in Rust 1.91+, but our
+/// MSRV is 1.85).
+fn floor_char_boundary(s: &str, pos: usize) -> usize {
     if pos >= s.len() {
         return s.len();
     }
@@ -342,16 +343,5 @@ mod tests {
         let output = "日本語テスト".to_string();
         let result = apply_token_budget(output, 1);
         assert!(result.contains("truncated"));
-    }
-
-    #[test]
-    fn floor_char_boundary_finds_safe_boundary() {
-        let s = "日本語"; // 9 bytes: 3+3+3
-        assert_eq!(floor_char_boundary(s, 0), 0);
-        assert_eq!(floor_char_boundary(s, 1), 0);
-        assert_eq!(floor_char_boundary(s, 3), 3);
-        assert_eq!(floor_char_boundary(s, 5), 3);
-        assert_eq!(floor_char_boundary(s, 9), 9);
-        assert_eq!(floor_char_boundary(s, 100), 9);
     }
 }

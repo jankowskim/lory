@@ -52,17 +52,18 @@ fn atom_to_message(atom: &LoryAtom) -> Result<String, super::GitError> {
         .map_err(|e| git2::Error::from_str(&e.to_string()).into())
 }
 
-/// Create a new git commit with Lory-enriched trailers.
+/// Stage changes, validate paths, and create a git commit.
 ///
-/// Formats the LoryAtom into a commit message with proper trailers,
-/// stages all changes, and creates the commit in the repository.
-pub fn create_commit(
+/// Shared helper used by both `create_commit` (atom-based, in this module)
+/// and `author::commit::create_commit` (message-based).
+///
+/// When `files` is `Some`, only the listed paths are staged (with validation).
+/// When `files` is `None`, all working-tree changes are staged (`git add -A`).
+pub(crate) fn stage_and_commit(
     repo: &git2::Repository,
-    atom: &LoryAtom,
+    message: &str,
     files: Option<&[&str]>,
 ) -> Result<git2::Oid, super::GitError> {
-    let message = atom_to_message(atom)?;
-
     let mut index = repo.index()?;
     match files {
         Some(paths) => {
@@ -110,8 +111,21 @@ pub fn create_commit(
     };
     let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
 
-    let oid = repo.commit(Some("HEAD"), &sig, &sig, &message, &tree, &parent_refs)?;
+    let oid = repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)?;
     Ok(oid)
+}
+
+/// Create a new git commit with Lory-enriched trailers.
+///
+/// Formats the LoryAtom into a commit message with proper trailers,
+/// stages all changes, and creates the commit in the repository.
+pub fn create_commit(
+    repo: &git2::Repository,
+    atom: &LoryAtom,
+    files: Option<&[&str]>,
+) -> Result<git2::Oid, super::GitError> {
+    let message = atom_to_message(atom)?;
+    stage_and_commit(repo, &message, files)
 }
 
 /// Write a git note to `refs/notes/lory` for an existing commit.
@@ -150,7 +164,7 @@ pub fn write_lory_note(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::{AtomSource, Author};
+    use crate::test_fixtures::TestAtomBuilder;
     use std::path::Path;
 
     /// A temporary git repository for testing.
@@ -209,30 +223,13 @@ mod tests {
         }
     }
 
-    /// Build a minimal valid `LoryAtom` with the given intent.
     fn minimal_atom(intent: &str) -> LoryAtom {
-        LoryAtom {
-            commit_hash: String::new(),
-            timestamp: chrono::Utc::now(),
-            author: Author {
-                name: "Test".to_string(),
-                email: "test@example.com".to_string(),
-            },
-            files_changed: vec![],
-            intent: intent.to_string(),
-            body: None,
-            constraints: vec![],
-            rejected: vec![],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec![],
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .commit_hash("")
+            .intent(intent)
+            .files(&[])
+            .days_ago(0)
+            .build()
     }
 
     #[test]
@@ -348,5 +345,79 @@ mod tests {
             .find_note(Some(super::super::LORY_NOTES_REF), oid)
             .expect("note should exist");
         assert_eq!(note.message().unwrap(), "original note");
+    }
+
+    // ── Error-path tests ────────────────────────────────────────────
+
+    #[test]
+    fn write_lory_note_rejects_invalid_commit_hash() {
+        let t = TestRepo::new();
+        t.seed_commit("initial", &[("a.txt", "a")]);
+
+        let result = write_lory_note(&t.repo, "not-a-valid-oid", "note content");
+        assert!(
+            matches!(result, Err(super::super::GitError::CommitNotFound(_))),
+            "expected CommitNotFound, got {:?}",
+            result,
+        );
+    }
+
+    #[test]
+    fn create_commit_stages_only_specified_files() {
+        let t = TestRepo::new();
+        t.write_file("a.txt", "aaa");
+        t.write_file("b.txt", "bbb");
+
+        // Commit only a.txt
+        let oid = create_commit(&t.repo, &minimal_atom("partial stage"), Some(&["a.txt"])).unwrap();
+
+        // Verify b.txt is NOT in the committed tree
+        let commit = t.repo.find_commit(oid).unwrap();
+        let tree = commit.tree().unwrap();
+        assert!(tree.get_name("a.txt").is_some());
+        assert!(tree.get_name("b.txt").is_none());
+    }
+
+    #[test]
+    fn create_commit_with_none_files_stages_all() {
+        let t = TestRepo::new();
+        t.write_file("a.txt", "aaa");
+        t.write_file("b.txt", "bbb");
+
+        let oid = create_commit(&t.repo, &minimal_atom("stage all"), None).unwrap();
+
+        let commit = t.repo.find_commit(oid).unwrap();
+        let tree = commit.tree().unwrap();
+        assert!(tree.get_name("a.txt").is_some());
+        assert!(tree.get_name("b.txt").is_some());
+    }
+
+    #[test]
+    fn atom_to_message_includes_trailers() {
+        let atom = TestAtomBuilder::new()
+            .intent("Fix auth flow")
+            .constraints(&["Must not break API"])
+            .build();
+        let msg = atom_to_message(&atom).unwrap();
+        assert!(msg.contains("Fix auth flow"));
+        assert!(msg.contains("Constraint: Must not break API"));
+    }
+
+    #[test]
+    fn create_commit_works_on_initial_commit() {
+        // First commit in a repo (no HEAD yet)
+        let t = TestRepo::new();
+        t.write_file("init.txt", "initial content");
+
+        let result = create_commit(
+            &t.repo,
+            &minimal_atom("initial commit"),
+            Some(&["init.txt"]),
+        );
+        assert!(
+            result.is_ok(),
+            "initial commit should succeed: {:?}",
+            result
+        );
     }
 }

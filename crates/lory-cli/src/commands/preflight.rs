@@ -52,10 +52,11 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     match engine.context(".", &lory_core::query::engine::QueryOpts::default()) {
         Ok(result) => {
             let atoms: Vec<_> = result.atoms.iter().map(|sa| sa.atom.clone()).collect();
-            match git2::Repository::discover(&repo_root) {
-                Ok(repo) => {
+            match lory_core::git::parser::GitParser::open(&repo_root) {
+                Ok(parser) => {
                     let config = lory_core::config::StaleConfig::default();
-                    let findings = lory_core::stale::detector::detect_stale(&repo, &atoms, &config);
+                    let findings =
+                        lory_core::stale::detector::detect_stale(&parser, &atoms, &config);
                     let count = findings.len() as u32;
                     let status = if count == 0 { "PASS" } else { "WARN" };
                     sections.push(format!("[{status}] stale: {count} stale atoms detected"));

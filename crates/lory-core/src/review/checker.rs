@@ -13,7 +13,7 @@ use crate::index::IndexError;
 use crate::output::short_hash;
 use crate::query::engine::QueryEngine;
 use crate::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
-use crate::stale::detector::extract_keywords;
+use crate::text::extract_keywords;
 
 /// Tokenize a corpus string into a set of lowercase words for O(1) keyword lookup.
 ///
@@ -255,12 +255,11 @@ pub fn run_review(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::{AtomSource, Author, LoryAtom, Rejection};
+    use crate::atom::LoryAtom;
     use crate::config::LoryConfig;
     use crate::index::store::IndexStore;
-    use chrono::{Duration, Utc};
+    use crate::test_fixtures::TestAtomBuilder;
     use std::collections::HashMap;
-    use std::path::PathBuf;
 
     /// Build a minimal `QueryEngine` from a set of atoms (in-memory index).
     fn engine_with_atoms(atoms: &[LoryAtom]) -> QueryEngine {
@@ -280,34 +279,14 @@ mod tests {
         directives: &[&str],
         days_ago: i64,
     ) -> LoryAtom {
-        LoryAtom {
-            commit_hash: commit_hash.to_string(),
-            timestamp: Utc::now() - Duration::days(days_ago),
-            author: Author {
-                name: "Test".to_string(),
-                email: "test@example.com".to_string(),
-            },
-            files_changed: files.iter().map(PathBuf::from).collect(),
-            intent: "Test commit".to_string(),
-            body: None,
-            constraints: constraints.iter().map(|s| s.to_string()).collect(),
-            rejected: rejected
-                .iter()
-                .map(|(alt, reason)| Rejection {
-                    alternative: alt.to_string(),
-                    reason: reason.to_string(),
-                })
-                .collect(),
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: directives.iter().map(|s| s.to_string()).collect(),
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .commit_hash(commit_hash)
+            .files(files)
+            .constraints(constraints)
+            .rejected(rejected)
+            .directives(directives)
+            .days_ago(days_ago)
+            .build()
     }
 
     fn diff_with(entries: &[(&str, &str)]) -> DiffContent {

@@ -35,6 +35,9 @@ pub mod output;
 pub mod query;
 pub mod review;
 pub mod stale;
+#[cfg(test)]
+pub(crate) mod test_fixtures;
+pub(crate) mod text;
 pub mod trailer;
 
 /// Re-export the core data types for convenience.
@@ -67,6 +70,10 @@ pub enum LoryError {
     #[cfg(feature = "backfill")]
     #[error(transparent)]
     Backfill(#[from] backfill::BackfillError),
+
+    /// Review found constraint violations (or warnings in strict mode).
+    #[error("{0}")]
+    ReviewViolation(String),
 
     /// Generic error for CLI/adapter-level failures that don't fit a
     /// specific core category (e.g., date parsing, serialization).

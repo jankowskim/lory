@@ -220,9 +220,9 @@ pub fn apply_supersession_penalty(score: f64, is_superseded: bool) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::{AtomSource, Author, Confidence, Rejection, Reversibility, ScopeRisk};
+    use crate::atom::{Confidence, Reversibility, ScopeRisk};
+    use crate::test_fixtures::TestAtomBuilder;
     use chrono::{TimeZone, Utc};
-    use std::path::PathBuf;
 
     // ── Helpers ──────────────────────────────────────────────────────
 
@@ -232,45 +232,28 @@ mod tests {
 
     fn atom_with_files(files: &[&str], days_ago: i64) -> LoryAtom {
         let ts = now() - chrono::Duration::days(days_ago);
-        LoryAtom {
-            commit_hash: "abc123def456".to_string(),
-            timestamp: ts,
-            author: Author {
-                name: "Alice".to_string(),
-                email: "alice@example.com".to_string(),
-            },
-            files_changed: files.iter().map(PathBuf::from).collect(),
-            intent: "Test atom".to_string(),
-            body: None,
-            constraints: vec![],
-            rejected: vec![],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec![],
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .files(files)
+            .timestamp(ts)
+            .intent("Test atom")
+            .build()
     }
 
     fn fully_annotated_atom() -> LoryAtom {
-        let mut atom = atom_with_files(&["src/auth/mod.rs"], 0);
-        atom.body = Some("Detailed body".to_string());
-        atom.constraints = vec!["A constraint".to_string()];
-        atom.rejected = vec![Rejection {
-            alternative: "Alt".to_string(),
-            reason: "Reason".to_string(),
-        }];
-        atom.confidence = Some(Confidence::High);
-        atom.scope_risk = Some(ScopeRisk::Wide);
-        atom.reversibility = Some(Reversibility::Clean);
-        atom.directives = vec!["A directive".to_string()];
-        atom.tested = vec!["A test".to_string()];
-        atom.not_tested = vec!["Not tested".to_string()];
-        atom
+        let ts = now();
+        TestAtomBuilder::new()
+            .files(&["src/auth/mod.rs"])
+            .timestamp(ts)
+            .body("Detailed body")
+            .constraints(&["A constraint"])
+            .rejected(&[("Alt", "Reason")])
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Wide)
+            .reversibility(Reversibility::Clean)
+            .directives(&["A directive"])
+            .tested(&["A test"])
+            .not_tested(&["Not tested"])
+            .build()
     }
 
     fn default_weights() -> ScoringWeights {

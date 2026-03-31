@@ -68,6 +68,18 @@ pub enum CommitError {
     InvalidPath(String),
 }
 
+impl From<crate::git::GitError> for CommitError {
+    fn from(err: crate::git::GitError) -> Self {
+        match err {
+            crate::git::GitError::NothingToCommit => CommitError::NothingToCommit,
+            crate::git::GitError::InvalidPath(msg) => CommitError::InvalidPath(msg),
+            crate::git::GitError::Git2(e) => CommitError::Git(e),
+            crate::git::GitError::Io(e) => CommitError::Io(e),
+            other => CommitError::Git(git2::Error::from_str(&other.to_string())),
+        }
+    }
+}
+
 /// Parse a JSON string into a `CommitBuilder` ready for `build()`.
 pub fn from_json(json: &str) -> Result<CommitBuilder, CommitError> {
     let input: JsonInput = serde_json::from_str(json)?;
@@ -187,64 +199,7 @@ pub fn create_commit(
     files: Option<&[&str]>,
 ) -> Result<String, CommitError> {
     let repo = git2::Repository::open(repo_path)?;
-
-    let mut index = repo.index()?;
-    match files {
-        Some(paths) => {
-            for path in paths {
-                let p = std::path::Path::new(path);
-                // Reject paths with .. components (path traversal)
-                if p.components()
-                    .any(|c| matches!(c, std::path::Component::ParentDir))
-                {
-                    return Err(CommitError::InvalidPath(format!(
-                        "path contains '..': {path}"
-                    )));
-                }
-                // Reject absolute paths
-                if p.is_absolute() {
-                    return Err(CommitError::InvalidPath(format!(
-                        "absolute path not allowed: {path}"
-                    )));
-                }
-                index.add_path(p)?;
-            }
-        }
-        None => {
-            // Stage all changes (add new, update modified, remove deleted)
-            index.add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)?;
-            // Also remove deleted files from the index
-            index.update_all(["*"].iter(), None)?;
-        }
-    }
-    index.write()?;
-
-    // Write the index as a tree
-    let tree_oid = index.write_tree()?;
-    let tree = repo.find_tree(tree_oid)?;
-
-    // Check for changes vs HEAD (skip for initial commit)
-    if let Ok(head) = repo.head() {
-        let head_tree = head.peel_to_tree()?;
-        let diff = repo.diff_tree_to_tree(Some(&head_tree), Some(&tree), None)?;
-        if diff.deltas().count() == 0 {
-            return Err(CommitError::NothingToCommit);
-        }
-    }
-
-    // Get author/committer signature from git config
-    let sig = repo.signature()?;
-
-    // Get parent commits
-    let parents: Vec<git2::Commit<'_>> = match repo.head() {
-        Ok(head) => vec![head.peel_to_commit()?],
-        Err(_) => vec![], // initial commit — no parents
-    };
-    let parent_refs: Vec<&git2::Commit<'_>> = parents.iter().collect();
-
-    // Create the commit
-    let oid = repo.commit(Some("HEAD"), &sig, &sig, message, &tree, &parent_refs)?;
-
+    let oid = crate::git::writer::stage_and_commit(&repo, message, files)?;
     Ok(oid.to_string())
 }
 

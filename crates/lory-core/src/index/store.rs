@@ -1002,7 +1002,10 @@ impl IndexStore {
                 let kind_str: String = row.get(1)?;
                 let kind = kind_str
                     .parse::<RelationshipKind>()
-                    .unwrap_or(RelationshipKind::RelatesTo);
+                    .unwrap_or_else(|_| {
+                        tracing::warn!(kind = %kind_str, "unknown RelationshipKind, defaulting to RelatesTo");
+                        RelationshipKind::RelatesTo
+                    });
                 Ok(Relationship {
                     commit_hash: hash,
                     kind,
@@ -1056,7 +1059,7 @@ struct AtomRow {
 /// NOTE: `DefaultHasher` is not guaranteed stable across Rust versions.
 /// If cross-version hash stability becomes important, replace with SHA-256
 /// (add the `sha2` crate).
-pub fn compute_content_hash(trailer_type: &str, text: &str) -> String {
+pub(crate) fn compute_content_hash(trailer_type: &str, text: &str) -> String {
     let mut hasher = DefaultHasher::new();
     trailer_type.hash(&mut hasher);
     text.trim().to_lowercase().hash(&mut hasher);
@@ -1174,7 +1177,10 @@ fn path_where_clause_batch(paths: &[&str]) -> (String, Vec<String>) {
         }
     }
     let combined = if clauses.len() == 1 {
-        clauses.into_iter().next().unwrap()
+        clauses
+            .into_iter()
+            .next()
+            .expect("clauses has exactly one element (len checked)")
     } else {
         format!("({})", clauses.join(" OR "))
     };
@@ -1188,75 +1194,41 @@ fn path_where_clause_batch(paths: &[&str]) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_fixtures::TestAtomBuilder;
 
     // ── Helper: build a test atom ────────────────────────────────────
 
     fn test_atom(commit_hash: &str, files: &[&str]) -> LoryAtom {
-        LoryAtom {
-            commit_hash: commit_hash.to_string(),
-            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-            author: Author {
-                name: "Test Author".to_string(),
-                email: "test@example.com".to_string(),
-            },
-            files_changed: files.iter().map(PathBuf::from).collect(),
-            intent: format!("Test commit {commit_hash}"),
-            body: None,
-            constraints: vec![],
-            rejected: vec![],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec![],
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .commit_hash(commit_hash)
+            .files(files)
+            .intent(&format!("Test commit {commit_hash}"))
+            .build()
     }
 
     fn full_test_atom() -> LoryAtom {
-        LoryAtom {
-            commit_hash: "a1b2c3d4e5f6".to_string(),
-            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-            author: Author {
-                name: "Alice".to_string(),
-                email: "alice@example.com".to_string(),
-            },
-            files_changed: vec![
-                PathBuf::from("src/auth/interceptor.rs"),
-                PathBuf::from("src/auth/refresh.rs"),
-            ],
-            intent: "Prevent silent session drops".to_string(),
-            body: Some("The auth service returns inconsistent status codes.".to_string()),
-            constraints: vec![
-                "Auth service does not support token introspection".to_string(),
-                "Must not add latency to non-expired-token paths".to_string(),
-            ],
-            rejected: vec![Rejection {
-                alternative: "Extend token TTL to 24h".to_string(),
-                reason: "security policy violation".to_string(),
-            }],
-            confidence: Some(Confidence::High),
-            scope_risk: Some(ScopeRisk::Narrow),
-            reversibility: Some(Reversibility::Clean),
-            directives: vec![
-                "Error handling intentionally broad — verify upstream before narrowing".to_string(),
-            ],
-            tested: vec!["Single expired token refresh (unit)".to_string()],
-            not_tested: vec!["Auth service cold-start > 500ms behavior".to_string()],
-            related: vec![crate::atom::Relationship {
-                commit_hash: "b2c3d4e".to_string(),
-                kind: crate::atom::RelationshipKind::RelatesTo,
-            }],
-            extensions: vec![("Custom-Key".to_string(), "custom value".to_string())],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .commit_hash("a1b2c3d4e5f6")
+            .author("Alice", "alice@example.com")
+            .files(&["src/auth/interceptor.rs", "src/auth/refresh.rs"])
+            .intent("Prevent silent session drops")
+            .body("The auth service returns inconsistent status codes.")
+            .constraints(&[
+                "Auth service does not support token introspection",
+                "Must not add latency to non-expired-token paths",
+            ])
+            .rejected(&[("Extend token TTL to 24h", "security policy violation")])
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .reversibility(Reversibility::Clean)
+            .directives(&[
+                "Error handling intentionally broad \u{2014} verify upstream before narrowing",
+            ])
+            .tested(&["Single expired token refresh (unit)"])
+            .not_tested(&["Auth service cold-start > 500ms behavior"])
+            .related("b2c3d4e", crate::atom::RelationshipKind::RelatesTo)
+            .extensions(&[("Custom-Key", "custom value")])
+            .build()
     }
 
     // ── Test: open_or_create ─────────────────────────────────────────

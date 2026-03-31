@@ -22,14 +22,3 @@ pub mod budget;
 pub mod compact;
 pub mod engine;
 pub mod scoring;
-
-/// Output format for query results. See spec Section 7.3.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutputFormat {
-    /// Human-readable text (default)
-    Human,
-    /// Structured JSON
-    Json,
-    /// Minimal, high-density text optimized for agent context windows
-    Compact,
-}

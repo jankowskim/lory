@@ -45,7 +45,6 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let opts = lory_core::query::engine::QueryOpts {
         max_tokens: Some(u32::MAX), // no budget limit for export
         since: since_dt,
-        ..Default::default()
     };
 
     // Deduplicate atoms across query paths by commit hash

@@ -90,20 +90,16 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     // Return error for violations (or warnings in strict mode) so main()
     // prints the error and exits with code 1.
     if report.violation_count > 0 {
-        return Err(lory_core::LoryError::Git(
-            lory_core::git::GitError::Internal(format!(
-                "review found {} violation(s)",
-                report.violation_count
-            )),
-        ));
+        return Err(lory_core::LoryError::ReviewViolation(format!(
+            "review found {} violation(s)",
+            report.violation_count
+        )));
     }
     if args.strict && report.warning_count > 0 {
-        return Err(lory_core::LoryError::Git(
-            lory_core::git::GitError::Internal(format!(
-                "review found {} warning(s) (strict mode)",
-                report.warning_count
-            )),
-        ));
+        return Err(lory_core::LoryError::ReviewViolation(format!(
+            "review found {} warning(s) (strict mode)",
+            report.warning_count
+        )));
     }
 
     Ok(())

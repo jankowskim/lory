@@ -196,9 +196,9 @@ impl BackfillEngine {
                 Ok::<_, super::BackfillError>(map)
             })
             .await
-            .map_err(|e| super::BackfillError::Parse {
+            .map_err(|e| super::BackfillError::TaskJoin {
                 context: "batch diff".to_string(),
-                message: format!("task join error: {e}"),
+                message: e.to_string(),
             })??
         };
 
@@ -262,9 +262,9 @@ impl BackfillEngine {
                 Ok::<_, super::BackfillError>(())
             })
             .await
-            .map_err(|e| super::BackfillError::Parse {
+            .map_err(|e| super::BackfillError::TaskJoin {
                 context: "batch note write".to_string(),
-                message: format!("task join error: {e}"),
+                message: e.to_string(),
             })??;
         }
 
@@ -279,9 +279,9 @@ impl BackfillEngine {
                 sync.ensure_current()
             })
             .await
-            .map_err(|e| super::BackfillError::Parse {
+            .map_err(|e| super::BackfillError::TaskJoin {
                 context: "index sync".to_string(),
-                message: format!("task join error: {e}"),
+                message: e.to_string(),
             })?;
 
             if let Err(e) = sync_result {
@@ -411,6 +411,7 @@ fn format_note_content(atom: &LoryAtom) -> String {
 mod tests {
     use super::*;
     use crate::atom::{AtomSource, Author, Confidence, ScopeRisk};
+    use crate::test_fixtures::TestAtomBuilder;
     use std::collections::HashMap;
     use std::path::Path;
     use std::sync::Mutex;
@@ -777,31 +778,17 @@ mod tests {
 
     #[test]
     fn format_note_content_roundtrip() {
-        let atom = LoryAtom {
-            commit_hash: "abc1234".to_string(),
-            timestamp: Utc::now(),
-            author: Author {
-                name: "Test".to_string(),
-                email: "test@test.com".to_string(),
-            },
-            files_changed: vec![],
-            intent: "Test".to_string(),
-            body: None,
-            constraints: vec!["Must be fast".to_string()],
-            rejected: vec![crate::atom::Rejection {
-                alternative: "Slow option".to_string(),
-                reason: "too slow".to_string(),
-            }],
-            confidence: Some(Confidence::High),
-            scope_risk: Some(ScopeRisk::Narrow),
-            reversibility: None,
-            directives: vec!["Watch perf".to_string()],
-            tested: vec!["Unit tests".to_string()],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Backfilled,
-        };
+        let atom = TestAtomBuilder::new()
+            .commit_hash("abc1234")
+            .files(&[])
+            .constraints(&["Must be fast"])
+            .rejected(&[("Slow option", "too slow")])
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .directives(&["Watch perf"])
+            .tested(&["Unit tests"])
+            .source(AtomSource::Backfilled)
+            .build();
 
         let content = format_note_content(&atom);
         assert!(content.contains("Constraint: Must be fast"));
@@ -815,36 +802,149 @@ mod tests {
 
     #[test]
     fn format_note_content_empty_reason_rejection() {
-        let atom = LoryAtom {
-            commit_hash: "def5678".to_string(),
-            timestamp: Utc::now(),
-            author: Author {
-                name: "Test".to_string(),
-                email: "test@test.com".to_string(),
-            },
-            files_changed: vec![],
-            intent: "Test".to_string(),
-            body: None,
-            constraints: vec![],
-            rejected: vec![crate::atom::Rejection {
-                alternative: "Alternative".to_string(),
-                reason: String::new(),
-            }],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec![],
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Backfilled,
-        };
+        let atom = TestAtomBuilder::new()
+            .commit_hash("def5678")
+            .files(&[])
+            .rejected(&[("Alternative", "")])
+            .source(AtomSource::Backfilled)
+            .build();
 
         let content = format_note_content(&atom);
         assert!(content.starts_with("Rejected: Alternative\n"));
         // Must NOT contain a pipe separator when reason is empty
         assert!(!content.contains('|'));
         assert!(content.contains("Backfilled-by: lory "));
+    }
+
+    // ── New tests: check_skip_reason ────────────────────────────────
+
+    #[test]
+    fn check_skip_reason_returns_none_for_plain_atom() {
+        let atom = TestAtomBuilder::new().build();
+        assert!(BackfillEngine::check_skip_reason(&atom).is_none());
+    }
+
+    #[test]
+    fn check_skip_reason_skips_atom_with_constraints() {
+        let atom = TestAtomBuilder::new()
+            .constraints(&["Must be fast"])
+            .build();
+        let reason = BackfillEngine::check_skip_reason(&atom);
+        assert!(reason.is_some());
+        assert!(reason.unwrap().contains("trailers"));
+    }
+
+    #[test]
+    fn check_skip_reason_skips_atom_with_confidence() {
+        let atom = TestAtomBuilder::new().confidence(Confidence::High).build();
+        assert!(BackfillEngine::check_skip_reason(&atom).is_some());
+    }
+
+    #[test]
+    fn check_skip_reason_skips_git_note_source() {
+        let atom = TestAtomBuilder::new().source(AtomSource::GitNote).build();
+        let reason = BackfillEngine::check_skip_reason(&atom);
+        assert!(reason.is_some());
+        assert!(reason.unwrap().contains("git note"));
+    }
+
+    // ── New tests: dry_run candidate identification ─────────────────
+
+    #[test]
+    fn dry_run_identifies_candidates_up_to_limit() {
+        let test_repo = TestRepo::new();
+        for i in 0..5 {
+            test_repo.commit(&format!("Commit {i}"), &[(&format!("f{i}.txt"), "content")]);
+        }
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 3,
+                ..Default::default()
+            },
+        );
+
+        let candidates = engine.dry_run().unwrap();
+        assert_eq!(candidates.len(), 3, "should respect limit");
+    }
+
+    #[test]
+    fn dry_run_marks_annotated_commits_as_skipped() {
+        let test_repo = TestRepo::new();
+        // Commit with existing Lory trailers in the message
+        test_repo.commit(
+            "Fix thing\n\nConstraint: Existing\nConfidence: high",
+            &[("a.txt", "aaa")],
+        );
+        // Plain commit
+        test_repo.commit("Plain commit", &[("b.txt", "bbb")]);
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                ..Default::default()
+            },
+        );
+
+        let candidates = engine.dry_run().unwrap();
+        let skipped: Vec<_> = candidates
+            .iter()
+            .filter(|c| c.skip_reason.is_some())
+            .collect();
+        let eligible: Vec<_> = candidates
+            .iter()
+            .filter(|c| c.skip_reason.is_none())
+            .collect();
+
+        assert!(!skipped.is_empty(), "should have at least one skipped");
+        assert!(!eligible.is_empty(), "should have at least one eligible");
+    }
+
+    #[test]
+    fn dry_run_caches_diff_text() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Initial", &[("a.txt", "content")]);
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig::default(),
+        );
+
+        let candidates = engine.dry_run().unwrap();
+        assert!(!candidates.is_empty());
+        for c in &candidates {
+            assert!(c.diff_text.is_some(), "diff_text should be cached");
+        }
+    }
+
+    #[test]
+    fn dry_run_marks_noted_commits_as_skipped() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+        test_repo.commit("Second commit", &[("b.txt", "bbb")]);
+
+        // Add a lory note to h1
+        test_repo.add_note(&h1, "Constraint: Already done");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                ..Default::default()
+            },
+        );
+
+        let candidates = engine.dry_run().unwrap();
+        let noted = candidates.iter().find(|c| c.commit_hash == h1);
+        assert!(
+            noted.map_or(true, |c| c.skip_reason.is_some()),
+            "commit with existing note should be skipped"
+        );
     }
 }

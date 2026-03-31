@@ -54,6 +54,7 @@ pub enum GitError {
 ///
 /// Produced by [`parser::GitParser::diff_between`] and [`parser::GitParser::diff_staged`].
 /// Consumed by [`crate::review::checker::run_review`].
+#[derive(Debug)]
 pub struct DiffContent {
     /// Map from repo-relative file path to concatenated added lines
     /// (the `+` lines from the patch, without the leading `+`).

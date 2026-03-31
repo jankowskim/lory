@@ -30,4 +30,7 @@ pub enum BackfillError {
 
     #[error("failed to parse LLM response for {context}: {message}")]
     Parse { context: String, message: String },
+
+    #[error("background task failed ({context}): {message}")]
+    TaskJoin { context: String, message: String },
 }

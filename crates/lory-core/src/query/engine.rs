@@ -32,11 +32,15 @@
 //! ```
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
+use crate::LoryError;
 use crate::atom::{LoryAtom, RelationshipKind};
 use crate::config::LoryConfig;
+use crate::git::parser::GitParser;
 use crate::index::IndexError;
 use crate::index::store::IndexStore;
+use crate::index::sync::IndexSync;
 
 // ── Query engine ─────────────────────────────────────────────────────────
 
@@ -70,6 +74,37 @@ impl QueryEngine {
     /// Borrow the configuration.
     pub fn config(&self) -> &LoryConfig {
         &self.config
+    }
+
+    /// Open a git repo, sync (or create) the persistent `.lory/index.db`,
+    /// load config, and return a ready-to-query engine plus the repo root.
+    ///
+    /// This is the shared bootstrap used by both the CLI and MCP server.
+    /// When `in_memory` is true the index is built from a full git scan
+    /// into an ephemeral SQLite database (nothing written to disk).
+    pub fn from_repo(repo_path: &Path, in_memory: bool) -> Result<(Self, PathBuf), LoryError> {
+        let parser = GitParser::open(repo_path)?;
+        let repo_root = parser.workdir()?;
+
+        if in_memory {
+            let store = IndexStore::open_in_memory()?;
+            let mut sync = IndexSync::new(parser, store);
+            sync.full_scan()?;
+            let config = LoryConfig::default();
+            return Ok((Self::new(sync.into_store(), config), repo_root));
+        }
+
+        let lory_dir = repo_root.join(".lory");
+        if !lory_dir.exists() {
+            std::fs::create_dir_all(&lory_dir).map_err(crate::git::GitError::Io)?;
+        }
+
+        let store = IndexStore::open_or_create(&lory_dir)?;
+        let mut sync = IndexSync::new(parser, store);
+        sync.ensure_current()?;
+
+        let config = crate::config::load_config(&lory_dir)?;
+        Ok((Self::new(sync.into_store(), config), repo_root))
     }
 
     /// Full context query: retrieve all atom types, scored and budget-trimmed.
@@ -336,7 +371,10 @@ impl QueryEngine {
             .map(|row| {
                 let latest = chrono::DateTime::parse_from_rfc3339(&row.latest_timestamp)
                     .map(|dt| dt.with_timezone(&chrono::Utc))
-                    .unwrap_or(chrono::DateTime::UNIX_EPOCH);
+                    .unwrap_or_else(|_| {
+                        tracing::warn!(ts = %row.latest_timestamp, "invalid timestamp in coverage row, using epoch");
+                        chrono::DateTime::UNIX_EPOCH
+                    });
                 FileCoverage {
                     path: row.file_path,
                     atom_count: row.atom_count,
@@ -414,25 +452,13 @@ fn dedup_child_records(scored: &mut [ScoredAtom]) {
 // ── Query options and result types ───────────────────────────────────────
 
 /// Options for the [`QueryEngine::context`] query.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct QueryOpts {
     /// Maximum token budget for output (overrides config default).
     /// `None` uses `config.query.default_max_tokens`.
     pub max_tokens: Option<u32>,
     /// Only include atoms after this date.
     pub since: Option<chrono::DateTime<chrono::Utc>>,
-    /// Output format (human, json, compact). See spec Section 7.3.
-    pub format: super::OutputFormat,
-}
-
-impl Default for QueryOpts {
-    fn default() -> Self {
-        Self {
-            max_tokens: None,
-            since: None,
-            format: super::OutputFormat::Human,
-        }
-    }
 }
 
 /// Result of a full context query.

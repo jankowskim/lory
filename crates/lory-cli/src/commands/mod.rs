@@ -22,16 +22,9 @@ pub mod validate;
 
 use std::path::{Component, Path, PathBuf};
 
-use lory_core::config::load_config;
-use lory_core::git::parser::GitParser;
-use lory_core::index::store::IndexStore;
-use lory_core::index::sync::IndexSync;
 use lory_core::query::engine::QueryEngine;
 
 /// Output format for CLI commands.
-///
-/// Maps to [`lory_core::query::OutputFormat`] but is a separate type
-/// for clap derive compatibility.
 #[derive(Debug, Clone, Copy, Default, clap::ValueEnum)]
 pub enum Format {
     /// Human-readable text (default)
@@ -52,25 +45,7 @@ pub enum Format {
 /// an engine backed by the persistent index.
 pub fn ensure_lory_ready(no_index: bool) -> Result<(QueryEngine, PathBuf), lory_core::LoryError> {
     let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
-    let parser = GitParser::open(&cwd)?;
-    let repo_root = parser.workdir()?;
-
-    if no_index {
-        // In-memory index: scan entire git history, discard on exit.
-        let store = IndexStore::open_in_memory()?;
-        let mut sync = IndexSync::new(parser, store);
-        sync.full_scan()?;
-        let config = lory_core::config::LoryConfig::default();
-        return Ok((QueryEngine::new(sync.into_store(), config), repo_root));
-    }
-
-    let lory_dir = repo_root.join(".lory");
-    let store = IndexStore::open_or_create(&lory_dir)?;
-    let mut sync = IndexSync::new(parser, store);
-    sync.ensure_current()?;
-
-    let config = load_config(&lory_dir)?;
-    Ok((QueryEngine::new(sync.into_store(), config), repo_root))
+    QueryEngine::from_repo(&cwd, no_index)
 }
 
 /// Parse a date string that may be either ISO 8601 (YYYY-MM-DD) or a natural

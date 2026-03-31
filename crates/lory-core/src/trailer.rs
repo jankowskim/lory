@@ -68,17 +68,15 @@ use crate::atom::{
 };
 
 /// Map a trailer key to a `RelationshipKind`, if it is a known relationship key.
+///
+/// Expects a lowercase key (callers normalize before calling).
 fn match_relationship_key(key: &str) -> Option<RelationshipKind> {
-    if key.eq_ignore_ascii_case("related") {
-        Some(RelationshipKind::RelatesTo)
-    } else if key.eq_ignore_ascii_case("supersedes") {
-        Some(RelationshipKind::Supersedes)
-    } else if key.eq_ignore_ascii_case("duplicates") {
-        Some(RelationshipKind::Duplicates)
-    } else if key.eq_ignore_ascii_case("contradicts") {
-        Some(RelationshipKind::Contradicts)
-    } else {
-        None
+    match key {
+        "related" => Some(RelationshipKind::RelatesTo),
+        "supersedes" => Some(RelationshipKind::Supersedes),
+        "duplicates" => Some(RelationshipKind::Duplicates),
+        "contradicts" => Some(RelationshipKind::Contradicts),
+        _ => None,
     }
 }
 
@@ -221,49 +219,40 @@ pub fn parse_rejection(value: &str) -> Rejection {
     }
 }
 
-/// Parse a `Confidence:` trailer value.
+/// Parse a trailer value into an enum type, logging a warning on failure.
 ///
-/// Accepts `"low"`, `"medium"`, `"high"` (case-insensitive, trimmed).
-/// Returns `None` and emits a warning for unrecognized values.
+/// Works for `Confidence`, `ScopeRisk`, and `Reversibility` — any type whose
+/// `FromStr` error is `ParseEnumError`.
 #[must_use]
-pub fn parse_confidence(value: &str) -> Option<Confidence> {
-    match Confidence::from_str(value) {
-        Ok(c) => Some(c),
+fn parse_trailer_enum<T: FromStr<Err = crate::atom::ParseEnumError>>(
+    name: &str,
+    value: &str,
+) -> Option<T> {
+    match T::from_str(value) {
+        Ok(v) => Some(v),
         Err(e) => {
-            warn!("ignoring invalid Confidence trailer: {e}");
+            warn!("ignoring invalid {name} trailer: {e}");
             None
         }
     }
+}
+
+/// Parse a `Confidence:` trailer value.
+#[must_use]
+pub fn parse_confidence(value: &str) -> Option<Confidence> {
+    parse_trailer_enum("Confidence", value)
 }
 
 /// Parse a `Scope-risk:` trailer value.
-///
-/// Accepts `"narrow"`, `"moderate"`, `"wide"` (case-insensitive, trimmed).
-/// Returns `None` and emits a warning for unrecognized values.
 #[must_use]
 pub fn parse_scope_risk(value: &str) -> Option<ScopeRisk> {
-    match ScopeRisk::from_str(value) {
-        Ok(s) => Some(s),
-        Err(e) => {
-            warn!("ignoring invalid Scope-risk trailer: {e}");
-            None
-        }
-    }
+    parse_trailer_enum("Scope-risk", value)
 }
 
 /// Parse a `Reversibility:` trailer value.
-///
-/// Accepts `"clean"`, `"migration-needed"`, `"irreversible"` (case-insensitive, trimmed).
-/// Returns `None` and emits a warning for unrecognized values.
 #[must_use]
 pub fn parse_reversibility(value: &str) -> Option<Reversibility> {
-    match Reversibility::from_str(value) {
-        Ok(r) => Some(r),
-        Err(e) => {
-            warn!("ignoring invalid Reversibility trailer: {e}");
-            None
-        }
-    }
+    parse_trailer_enum("Reversibility", value)
 }
 
 /// Apply a list of parsed trailers to a LoryAtom, mapping known keys to fields
@@ -273,34 +262,30 @@ pub fn parse_reversibility(value: &str) -> Option<Reversibility> {
 /// existing atom (spec Section 4.3 rule 6).
 pub(crate) fn apply_trailers(atom: &mut LoryAtom, trailers: &[Trailer]) {
     for trailer in trailers {
-        let key = trailer.key.as_str();
-        if key.eq_ignore_ascii_case("constraint") {
-            atom.constraints.push(trailer.value.clone());
-        } else if key.eq_ignore_ascii_case("rejected") {
-            atom.rejected.push(parse_rejection(&trailer.value));
-        } else if key.eq_ignore_ascii_case("confidence") {
-            atom.confidence = parse_confidence(&trailer.value);
-        } else if key.eq_ignore_ascii_case("scope-risk") {
-            atom.scope_risk = parse_scope_risk(&trailer.value);
-        } else if key.eq_ignore_ascii_case("reversibility") {
-            atom.reversibility = parse_reversibility(&trailer.value);
-        } else if key.eq_ignore_ascii_case("directive") {
-            atom.directives.push(trailer.value.clone());
-        } else if key.eq_ignore_ascii_case("tested") {
-            atom.tested.push(trailer.value.clone());
-        } else if key.eq_ignore_ascii_case("not-tested") {
-            atom.not_tested.push(trailer.value.clone());
-        } else if key.eq_ignore_ascii_case("backfilled-by") {
-            atom.extensions
-                .push((trailer.key.clone(), trailer.value.clone()));
-        } else if let Some(kind) = match_relationship_key(key) {
-            atom.related.push(Relationship {
-                commit_hash: trailer.value.clone(),
-                kind,
-            });
-        } else {
-            atom.extensions
-                .push((trailer.key.clone(), trailer.value.clone()));
+        match trailer.key.to_ascii_lowercase().as_str() {
+            "constraint" => atom.constraints.push(trailer.value.clone()),
+            "rejected" => atom.rejected.push(parse_rejection(&trailer.value)),
+            "confidence" => atom.confidence = parse_confidence(&trailer.value),
+            "scope-risk" => atom.scope_risk = parse_scope_risk(&trailer.value),
+            "reversibility" => atom.reversibility = parse_reversibility(&trailer.value),
+            "directive" => atom.directives.push(trailer.value.clone()),
+            "tested" => atom.tested.push(trailer.value.clone()),
+            "not-tested" => atom.not_tested.push(trailer.value.clone()),
+            "backfilled-by" => {
+                atom.extensions
+                    .push((trailer.key.clone(), trailer.value.clone()));
+            }
+            key_lower => {
+                if let Some(kind) = match_relationship_key(key_lower) {
+                    atom.related.push(Relationship {
+                        commit_hash: trailer.value.clone(),
+                        kind,
+                    });
+                } else {
+                    atom.extensions
+                        .push((trailer.key.clone(), trailer.value.clone()));
+                }
+            }
         }
     }
 }

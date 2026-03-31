@@ -160,6 +160,31 @@ fn build_manifest_json(custom_trailers: &BTreeMap<String, String>) -> String {
     serde_json::to_string_pretty(&manifest).expect("manifest serialization cannot fail")
 }
 
+/// Default config.toml scaffolded by `lory init`.
+const DEFAULT_CONFIG_TOML: &str = "\
+# Lory configuration — see docs/lory-spec.md Section 12.
+# All values below are defaults; uncomment and edit to customize.
+
+[query]
+# default_max_tokens = 4000
+# default_format = \"human\"  # human | json | compact
+
+[stale]
+# staleness_threshold_days = 180
+# drift_threshold = 0.5
+
+# [scoring]
+# recency_weight = 0.3
+# path_depth_weight = 0.2
+# annotation_weight = 0.2
+# confidence_weight = 0.15
+# scope_weight = 0.15
+
+# [llm]
+# model = \"claude-sonnet-4-6\"
+# batch_size = 5
+";
+
 /// The .cursorrules snippet for Cursor integration.
 const CURSORRULES_SNIPPET: &str = "\
 # ── Lory Integration ──────────────────────────────────────────────
@@ -204,6 +229,17 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
 
     // Run full scan
     let report = sync.full_scan()?;
+
+    // Write default config.toml if it doesn't exist
+    let config_path = lory_dir.join("config.toml");
+    if !config_path.exists() {
+        std::fs::write(&config_path, DEFAULT_CONFIG_TOML).map_err(|e| {
+            lory_core::index::IndexError::Io(format!("cannot write {}: {e}", config_path.display()))
+        })?;
+        if !quiet {
+            println!("Created .lory/config.toml with default settings.");
+        }
+    }
 
     // Write manifest.json
     let manifest_path = lory_dir.join("manifest.json");

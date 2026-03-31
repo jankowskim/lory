@@ -27,10 +27,6 @@ use rmcp::{ErrorData as McpError, ServerHandler, tool, tool_handler, tool_router
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use lory_core::config::load_config;
-use lory_core::git::parser::GitParser;
-use lory_core::index::store::IndexStore;
-use lory_core::index::sync::IndexSync;
 use lory_core::query::engine::QueryEngine;
 
 /// Shared state for the MCP server.
@@ -54,26 +50,9 @@ pub struct LoryServer {
 impl LoryServer {
     /// Create a new `LoryServer` from a repository path.
     pub fn new(repo_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let parser = GitParser::open(repo_path)?;
-        let repo_root = parser.workdir()?;
-        let lory_dir = repo_root.join(".lory");
-
-        if !lory_dir.exists() {
-            std::fs::create_dir_all(&lory_dir)?;
-        }
-
-        let store = IndexStore::open_or_create(&lory_dir)?;
-        let mut sync = IndexSync::new(parser, store);
-        // Intentional synchronous sync: ensures the index is fully up-to-date
-        // before the server accepts any tool calls, guaranteeing data consistency.
-        // A full async refactor would allow background sync but adds significant
-        // complexity for minimal benefit (sync is fast for typical repos).
         eprintln!("lory-mcp: syncing index...");
-        sync.ensure_current()?;
+        let (engine, repo_root) = QueryEngine::from_repo(repo_path, false)?;
         eprintln!("lory-mcp: index sync complete, server ready");
-
-        let config = load_config(&lory_dir).unwrap_or_default();
-        let engine = QueryEngine::new(sync.into_store(), config);
 
         Ok(Self {
             engine: Arc::new(Mutex::new(engine)),
@@ -225,7 +204,6 @@ impl LoryServer {
         let opts = lory_core::query::engine::QueryOpts {
             max_tokens,
             since: since_dt,
-            format: lory_core::query::OutputFormat::Compact,
         };
         let result = self.with_engine(|e| e.context(&params.path, &opts))?;
         query::format_context_result(result, &params.path, max_tokens)

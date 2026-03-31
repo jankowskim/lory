@@ -211,35 +211,18 @@ pub fn generate_omission_summary(omitted: &[ScoredAtom]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::{AtomSource, Author, Confidence, LoryAtom, Rejection, ScopeRisk};
-    use chrono::Utc;
-    use std::path::PathBuf;
+    use crate::atom::{Confidence, LoryAtom, Rejection, ScopeRisk};
+    use crate::test_fixtures::TestAtomBuilder;
 
     // ── Helpers ──────────────────────────────────────────────────────
 
     fn make_atom(intent: &str, files: &[&str]) -> LoryAtom {
-        LoryAtom {
-            commit_hash: format!("{:0>12x}", intent.len()),
-            timestamp: Utc::now(),
-            author: Author {
-                name: "Test".to_string(),
-                email: "t@t.com".to_string(),
-            },
-            files_changed: files.iter().map(PathBuf::from).collect(),
-            intent: intent.to_string(),
-            body: None,
-            constraints: vec![],
-            rejected: vec![],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec![],
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .commit_hash(&format!("{:0>12x}", intent.len()))
+            .intent(intent)
+            .files(files)
+            .days_ago(0)
+            .build()
     }
 
     fn scored(atom: LoryAtom, score: f64) -> ScoredAtom {
@@ -251,15 +234,25 @@ mod tests {
     }
 
     fn atom_with_constraints(n: usize) -> LoryAtom {
-        let mut atom = make_atom("Atom with constraints", &["src/a.rs"]);
-        atom.constraints = (0..n).map(|i| format!("Constraint {i}")).collect();
-        atom
+        let constraints: Vec<String> = (0..n).map(|i| format!("Constraint {i}")).collect();
+        let constraint_refs: Vec<&str> = constraints.iter().map(String::as_str).collect();
+        TestAtomBuilder::new()
+            .intent("Atom with constraints")
+            .files(&["src/a.rs"])
+            .constraints(&constraint_refs)
+            .days_ago(0)
+            .build()
     }
 
     fn atom_with_directives(n: usize) -> LoryAtom {
-        let mut atom = make_atom("Atom with directives", &["src/b.rs"]);
-        atom.directives = (0..n).map(|i| format!("Directive {i}")).collect();
-        atom
+        let directives: Vec<String> = (0..n).map(|i| format!("Directive {i}")).collect();
+        let directive_refs: Vec<&str> = directives.iter().map(String::as_str).collect();
+        TestAtomBuilder::new()
+            .intent("Atom with directives")
+            .files(&["src/b.rs"])
+            .directives(&directive_refs)
+            .days_ago(0)
+            .build()
     }
 
     // ── estimate_tokens ──────────────────────────────────────────────

@@ -20,9 +20,6 @@
 //!
 //! Results are sorted by staleness score descending.
 
-use std::collections::HashSet;
-use std::sync::OnceLock;
-
 use tracing::warn;
 
 use chrono::{DateTime, Utc};
@@ -32,19 +29,8 @@ use crate::config::StaleConfig;
 use crate::output::short_hash;
 use crate::stale::{StaleFinding, StaleReason};
 
-/// Stop words excluded from keyword extraction in contradiction detection.
-const STOP_WORDS_LIST: &[&str] = &[
-    "the", "that", "with", "from", "this", "will", "have", "been", "were", "they", "their",
-    "there", "what", "when", "where", "which", "about", "into", "more", "some", "than", "them",
-    "then", "these", "would", "could", "should", "does", "each", "other", "also", "just", "only",
-    "very", "after", "before",
-];
-
-/// Returns the stop-words set, initialised once on first access.
-fn stop_words() -> &'static HashSet<&'static str> {
-    static STOP_WORDS: OnceLock<HashSet<&'static str>> = OnceLock::new();
-    STOP_WORDS.get_or_init(|| STOP_WORDS_LIST.iter().copied().collect())
-}
+use crate::git::parser::GitParser;
+use crate::text::extract_keywords;
 
 /// Run all stale detection heuristics against a set of atoms.
 ///
@@ -52,10 +38,11 @@ fn stop_words() -> &'static HashSet<&'static str> {
 /// non-zero staleness score are included.
 #[must_use]
 pub fn detect_stale(
-    repo: &git2::Repository,
+    parser: &GitParser,
     atoms: &[LoryAtom],
     config: &StaleConfig,
 ) -> Vec<StaleFinding> {
+    let repo = parser.repo();
     let mut findings = Vec::new();
     let now = Utc::now();
 
@@ -231,32 +218,17 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
     None
 }
 
-/// Extract significant keywords from a string for contradiction matching.
-///
-/// Filters out words < 4 chars and stop words.
-pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
-    text.split_whitespace()
-        .map(str::to_lowercase)
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
-        // Normalize hyphens to underscores so keyword_matches() can do a
-        // simple direct comparison without per-call String allocations.
-        .map(|w| w.replace('-', "_"))
-        .filter(|w| w.len() >= 4)
-        .filter(|w| !stop_words().contains(w.as_str()))
-        .collect()
-}
-
 /// Code drift: measure how much the affected files have changed since the atom.
 ///
 /// Returns `min(1.0, drift_ratio / threshold)`.
 ///
 /// See spec Section 10.1 — Code Drift.
 #[must_use]
-pub fn code_drift_score(repo: &git2::Repository, atom: &LoryAtom, threshold: f64) -> f64 {
+pub fn code_drift_score(parser: &GitParser, atom: &LoryAtom, threshold: f64) -> f64 {
     if atom.files_changed.is_empty() || threshold <= 0.0 {
         return 0.0;
     }
-    let ratio = code_drift_ratio(repo, atom, None);
+    let ratio = code_drift_ratio(parser.repo(), atom, None);
     (ratio / threshold).min(1.0)
 }
 
@@ -365,33 +337,16 @@ fn code_drift_ratio(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::{AtomSource, Author, Rejection};
-    use chrono::Duration;
+    use crate::atom::Rejection;
+    use crate::test_fixtures::TestAtomBuilder;
     use std::path::PathBuf;
 
     fn make_atom(days_ago: i64, commit_hash: &str) -> LoryAtom {
-        LoryAtom {
-            commit_hash: commit_hash.to_string(),
-            timestamp: Utc::now() - Duration::days(days_ago),
-            author: Author {
-                name: "Test".to_string(),
-                email: "test@example.com".to_string(),
-            },
-            files_changed: vec![PathBuf::from("src/main.rs")],
-            intent: "Test commit".to_string(),
-            body: None,
-            constraints: vec!["Some constraint".to_string()],
-            rejected: vec![],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec![],
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .commit_hash(commit_hash)
+            .days_ago(days_ago)
+            .constraints(&["Some constraint"])
+            .build()
     }
 
     // ── Time-based staleness ──────────────────────────────────────────
@@ -592,12 +547,13 @@ mod tests {
     #[test]
     fn code_drift_empty_files_changed_returns_zero() {
         let td = tempfile::tempdir().unwrap();
-        let repo = git2::Repository::init(td.path()).unwrap();
+        let _repo = git2::Repository::init(td.path()).unwrap();
+        let parser = GitParser::open(td.path()).unwrap();
 
         let mut atom = make_atom(100, "aaa1111aaa1111");
         atom.files_changed = vec![];
 
-        let score = code_drift_score(&repo, &atom, 0.7);
+        let score = code_drift_score(&parser, &atom, 0.7);
         assert!((score - 0.0).abs() < f64::EPSILON);
     }
 
@@ -607,6 +563,7 @@ mod tests {
     fn code_drift_significant_changes_flagged() {
         let td = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(td.path()).unwrap();
+        let parser = GitParser::open(td.path()).unwrap();
 
         let file_path = td.path().join("test.rs");
         std::fs::write(&file_path, "line1\nline2\nline3\nline4\nline5\n").unwrap();
@@ -637,7 +594,7 @@ mod tests {
         let mut atom = make_atom(100, &initial_oid.to_string());
         atom.files_changed = vec![PathBuf::from("test.rs")];
 
-        let score = code_drift_score(&repo, &atom, 0.7);
+        let score = code_drift_score(&parser, &atom, 0.7);
         assert!(score > 0.5, "score was {score}, expected > 0.5");
     }
 
@@ -645,6 +602,7 @@ mod tests {
     fn code_drift_minor_changes_low_score() {
         let td = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(td.path()).unwrap();
+        let parser = GitParser::open(td.path()).unwrap();
 
         let content: String = (1..=20).map(|i| format!("line{i}\n")).collect();
         let file_path = td.path().join("big.rs");
@@ -681,7 +639,7 @@ mod tests {
         let mut atom = make_atom(100, &initial_oid.to_string());
         atom.files_changed = vec![PathBuf::from("big.rs")];
 
-        let score = code_drift_score(&repo, &atom, 0.7);
+        let score = code_drift_score(&parser, &atom, 0.7);
         assert!(score < 0.3, "score was {score}, expected < 0.3");
     }
 
@@ -689,6 +647,7 @@ mod tests {
     fn code_drift_deleted_file_treated_as_full_drift() {
         let td = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(td.path()).unwrap();
+        let parser = GitParser::open(td.path()).unwrap();
 
         let file_path = td.path().join("gone.rs");
         std::fs::write(&file_path, "line1\nline2\nline3\n").unwrap();
@@ -715,7 +674,7 @@ mod tests {
         let mut atom = make_atom(100, &initial_oid.to_string());
         atom.files_changed = vec![PathBuf::from("gone.rs")];
 
-        let score = code_drift_score(&repo, &atom, 0.7);
+        let score = code_drift_score(&parser, &atom, 0.7);
         assert!(
             score > 0.9,
             "score was {score}, expected > 0.9 for deleted file"
@@ -726,6 +685,7 @@ mod tests {
     fn code_drift_empty_file_no_division_by_zero() {
         let td = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(td.path()).unwrap();
+        let parser = GitParser::open(td.path()).unwrap();
 
         // Create commit with an empty file
         let file_path = td.path().join("empty.rs");
@@ -744,7 +704,7 @@ mod tests {
         atom.files_changed = vec![PathBuf::from("empty.rs")];
 
         // Should not panic (no division by zero) — total_lines = 0 → returns 0.0
-        let score = code_drift_score(&repo, &atom, 0.7);
+        let score = code_drift_score(&parser, &atom, 0.7);
         assert!(score.is_finite(), "score should be finite, not NaN");
     }
 
@@ -754,6 +714,7 @@ mod tests {
     fn combined_multiple_heuristics_takes_max() {
         let td = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(td.path()).unwrap();
+        let parser = GitParser::open(td.path()).unwrap();
 
         let file_path = td.path().join("test.rs");
         std::fs::write(&file_path, "a\n").unwrap();
@@ -773,7 +734,7 @@ mod tests {
             drift_threshold: 0.7,
         };
 
-        let findings = detect_stale(&repo, &[atom], &config);
+        let findings = detect_stale(&parser, &[atom], &config);
         assert_eq!(findings.len(), 1);
         let score = findings[0].score;
         assert!(score > 0.4 && score < 0.6, "score was {score}");
@@ -783,6 +744,7 @@ mod tests {
     fn no_stale_atoms_returns_empty() {
         let td = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(td.path()).unwrap();
+        let parser = GitParser::open(td.path()).unwrap();
 
         let file_path = td.path().join("test.rs");
         std::fs::write(&file_path, "a\n").unwrap();
@@ -804,7 +766,7 @@ mod tests {
             drift_threshold: 0.7,
         };
 
-        let findings = detect_stale(&repo, &[atom], &config);
+        let findings = detect_stale(&parser, &[atom], &config);
         assert!(findings.is_empty());
     }
 
@@ -812,6 +774,7 @@ mod tests {
     fn results_sorted_by_score_descending() {
         let td = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(td.path()).unwrap();
+        let parser = GitParser::open(td.path()).unwrap();
 
         let file_path = td.path().join("test.rs");
         std::fs::write(&file_path, "a\n").unwrap();
@@ -833,7 +796,7 @@ mod tests {
         let atom_mid = make_atom(90, "2222222222222222222222222222222222222222");
         let atom_new = make_atom(10, "3333333333333333333333333333333333333333");
 
-        let findings = detect_stale(&repo, &[atom_old, atom_mid, atom_new], &config);
+        let findings = detect_stale(&parser, &[atom_old, atom_mid, atom_new], &config);
         assert!(findings.len() >= 2);
         for w in findings.windows(2) {
             assert!(

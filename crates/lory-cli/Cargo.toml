@@ -21,8 +21,6 @@ lory-core = { path = "../lory-core", features = ["backfill"] }
 clap = { version = "4", features = ["derive"] }
 # Shell completion generation
 clap_complete = "4"
-# Git repository access (for stale detection code drift)
-git2 = { version = "0.20", default-features = false }
 # JSON serialization for --format json
 serde_json = "1"
 # Date parsing for --since flag

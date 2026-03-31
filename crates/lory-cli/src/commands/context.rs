@@ -36,7 +36,6 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let opts = QueryOpts {
         max_tokens: Some(args.max_tokens),
         since: since_dt,
-        ..Default::default()
     };
 
     // Query each path and merge results.

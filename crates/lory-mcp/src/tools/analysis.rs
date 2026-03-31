@@ -34,10 +34,10 @@ pub fn lory_stale_from_atoms(
     }
 
     // Open git repo for code drift analysis (outside engine lock)
-    let repo = git2::Repository::discover(repo_root)
+    let parser = lory_core::git::parser::GitParser::open(repo_root)
         .map_err(|e| McpError::internal_error(format!("failed to open git repo: {e}"), None))?;
 
-    let findings = lory_core::stale::detector::detect_stale(&repo, atoms, stale_config);
+    let findings = lory_core::stale::detector::detect_stale(&parser, atoms, stale_config);
 
     if findings.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(

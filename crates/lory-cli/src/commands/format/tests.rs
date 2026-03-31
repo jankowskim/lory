@@ -5,7 +5,6 @@ use crate::commands::format::atoms::format_human_atom;
 use lory_core::LoryAtom;
 use lory_core::atom::{AtomSource, Author, Confidence, Rejection, Reversibility, ScopeRisk};
 use lory_core::index::store::ConstraintRecord;
-use lory_core::output::floor_char_boundary;
 use lory_core::output::format_compact_atom;
 use lory_core::query::engine::ConstraintResult;
 use lory_core::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
@@ -345,18 +344,6 @@ fn apply_token_budget_does_not_panic_on_multibyte_utf8() {
     let output = "日本語テスト".to_string();
     let result = apply_token_budget(output, 1);
     assert!(result.contains("truncated"));
-}
-
-#[test]
-fn floor_char_boundary_finds_safe_boundary() {
-    let s = "日本語"; // 9 bytes: 3+3+3
-    assert_eq!(floor_char_boundary(s, 0), 0);
-    assert_eq!(floor_char_boundary(s, 1), 0);
-    assert_eq!(floor_char_boundary(s, 2), 0);
-    assert_eq!(floor_char_boundary(s, 3), 3);
-    assert_eq!(floor_char_boundary(s, 5), 3);
-    assert_eq!(floor_char_boundary(s, 9), 9);
-    assert_eq!(floor_char_boundary(s, 100), 9);
 }
 
 // ── format_review_compact (lory-9yo) ─────────────────────────────

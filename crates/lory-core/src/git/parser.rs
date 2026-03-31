@@ -71,6 +71,15 @@ impl GitParser {
         Ok(Self { repo })
     }
 
+    /// Borrow the underlying `git2::Repository`.
+    ///
+    /// This is intentionally `pub(crate)` so internal modules (e.g. stale
+    /// detection) can access the repo without forcing external consumers to
+    /// depend on `git2` directly.
+    pub(crate) fn repo(&self) -> &git2::Repository {
+        &self.repo
+    }
+
     /// Return the working directory (repository root) as a canonicalized path.
     ///
     /// # Errors
@@ -252,11 +261,8 @@ impl GitParser {
     /// Returns [`super::GitError`] if `commit_hash` cannot be resolved
     /// or if reading the note fails for reasons other than "not found".
     pub fn read_note(&self, commit_hash: &str) -> Result<Option<String>, super::GitError> {
-        let oid = self
-            .repo
-            .revparse_single(commit_hash)
-            .map_err(|_| super::GitError::CommitNotFound(commit_hash.to_string()))?
-            .id();
+        let oid = git2::Oid::from_str(commit_hash)
+            .map_err(|_| super::GitError::CommitNotFound(commit_hash.to_string()))?;
 
         match self.repo.find_note(Some(super::LORY_NOTES_REF), oid) {
             Ok(note) => Ok(note.message().map(String::from)),
@@ -340,6 +346,12 @@ impl GitParser {
         base: &str,
         head: &str,
     ) -> Result<super::DiffContent, super::GitError> {
+        if !Self::validate_git_ref(base) {
+            return Err(super::GitError::CommitNotFound(base.to_string()));
+        }
+        if !Self::validate_git_ref(head) {
+            return Err(super::GitError::CommitNotFound(head.to_string()));
+        }
         let base_commit = self
             .repo
             .revparse_single(base)
