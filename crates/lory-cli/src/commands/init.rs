@@ -233,36 +233,21 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
     // Generate .cursorrules snippet
     if args.cursorrules {
         let cursorrules_path = repo_root.join(".cursorrules");
-        if cursorrules_path.exists() {
-            // Append with section marker
-            let existing = std::fs::read_to_string(&cursorrules_path).map_err(|e| {
-                lory_core::index::IndexError::Io(format!(
+        let existing = match std::fs::read_to_string(&cursorrules_path) {
+            Ok(content) => content,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                return Err(lory_core::LoryError::Other(format!(
                     "cannot read {}: {e}",
                     cursorrules_path.display()
-                ))
-            })?;
-            if existing.contains("Lory Integration") {
-                if !quiet {
-                    println!("Lory section already present in .cursorrules, skipping.");
-                }
-            } else {
-                let mut content = existing;
-                if !content.ends_with('\n') {
-                    content.push('\n');
-                }
-                content.push('\n');
-                content.push_str(CURSORRULES_SNIPPET);
-                std::fs::write(&cursorrules_path, content).map_err(|e| {
-                    lory_core::index::IndexError::Io(format!(
-                        "cannot write {}: {e}",
-                        cursorrules_path.display()
-                    ))
-                })?;
-                if !quiet {
-                    println!("Appended Lory section to .cursorrules.");
-                }
+                )));
             }
-        } else {
+        };
+        if existing.contains("Lory Integration") {
+            if !quiet {
+                println!("Lory section already present in .cursorrules, skipping.");
+            }
+        } else if existing.is_empty() {
             std::fs::write(&cursorrules_path, CURSORRULES_SNIPPET).map_err(|e| {
                 lory_core::index::IndexError::Io(format!(
                     "cannot write {}: {e}",
@@ -271,6 +256,22 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
             })?;
             if !quiet {
                 println!("Created .cursorrules with Lory integration snippet.");
+            }
+        } else {
+            let mut content = existing;
+            if !content.ends_with('\n') {
+                content.push('\n');
+            }
+            content.push('\n');
+            content.push_str(CURSORRULES_SNIPPET);
+            std::fs::write(&cursorrules_path, content).map_err(|e| {
+                lory_core::index::IndexError::Io(format!(
+                    "cannot write {}: {e}",
+                    cursorrules_path.display()
+                ))
+            })?;
+            if !quiet {
+                println!("Appended Lory section to .cursorrules.");
             }
         }
     }
@@ -360,10 +361,24 @@ Not-tested: Behavior under concurrent backfill sessions
 /// - If no AGENTS.md exists: creates one with only the lory section.
 fn generate_agents_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::LoryError> {
     let agents_path = repo_root.join("AGENTS.md");
-    if agents_path.exists() {
-        let existing = std::fs::read_to_string(&agents_path).map_err(|e| {
-            lory_core::index::IndexError::Io(format!("cannot read {}: {e}", agents_path.display()))
+    let existing = match std::fs::read_to_string(&agents_path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(lory_core::LoryError::Other(format!(
+                "cannot read {}: {e}",
+                agents_path.display()
+            )));
+        }
+    };
+    if existing.is_empty() {
+        std::fs::write(&agents_path, AGENTS_MD_LORY_SECTION).map_err(|e| {
+            lory_core::index::IndexError::Io(format!("cannot write {}: {e}", agents_path.display()))
         })?;
+        if !quiet {
+            println!("Created AGENTS.md with lory section.");
+        }
+    } else {
         let content = if let (Some(begin), Some(end_start)) = (
             existing.find(LORY_BEGIN_MARKER),
             existing.find(LORY_END_MARKER),
@@ -412,13 +427,6 @@ fn generate_agents_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
         std::fs::write(&agents_path, content).map_err(|e| {
             lory_core::index::IndexError::Io(format!("cannot write {}: {e}", agents_path.display()))
         })?;
-    } else {
-        std::fs::write(&agents_path, AGENTS_MD_LORY_SECTION).map_err(|e| {
-            lory_core::index::IndexError::Io(format!("cannot write {}: {e}", agents_path.display()))
-        })?;
-        if !quiet {
-            println!("Created AGENTS.md with lory section.");
-        }
     }
     Ok(())
 }
@@ -450,15 +458,15 @@ fn add_to_gitignore(
     quiet: bool,
 ) -> Result<(), lory_core::LoryError> {
     let gitignore_path = repo_root.join(".gitignore");
-    let existing = if gitignore_path.exists() {
-        std::fs::read_to_string(&gitignore_path).map_err(|e| {
-            lory_core::index::IndexError::Io(format!(
+    let existing = match std::fs::read_to_string(&gitignore_path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(lory_core::LoryError::Other(format!(
                 "cannot read {}: {e}",
                 gitignore_path.display()
-            ))
-        })?
-    } else {
-        String::new()
+            )));
+        }
     };
 
     // Check if already present — either the exact entry or a broader pattern

@@ -357,26 +357,19 @@ pub fn message_to_atom(
 
     // Body is lines[1..body_end], trimmed of leading/trailing blank lines
     let body = if body_end > 1 {
-        let body_lines: Vec<&str> = lines[1..body_end].to_vec();
-        // Trim leading and trailing blank lines
-        let trimmed: Vec<&str> = body_lines
+        let body_lines = &lines[1..body_end];
+        let start = body_lines
             .iter()
-            .copied()
-            .skip_while(|l| l.is_empty())
-            .collect();
-        let trimmed: Vec<&str> = trimmed
-            .into_iter()
-            .rev()
-            .skip_while(|l| l.is_empty())
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-
-        if trimmed.is_empty() {
-            None
+            .position(|l| !l.is_empty())
+            .unwrap_or(body_lines.len());
+        let end = body_lines
+            .iter()
+            .rposition(|l| !l.is_empty())
+            .map_or(0, |p| p + 1);
+        if start < end {
+            Some(body_lines[start..end].join("\n"))
         } else {
-            Some(trimmed.join("\n"))
+            None
         }
     } else {
         None

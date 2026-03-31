@@ -43,14 +43,14 @@ cargo test -p lory-core test_name
 
 ### Naming Convention
 
-Use the pattern `test_<function>_<scenario>_<expected>`:
+Use the pattern `<function>_<scenario>`:
 
 ```rust
 #[test]
-fn test_parse_trailer_missing_value_returns_none() { ... }
+fn parse_trailer_missing_value_returns_none() { ... }
 
 #[test]
-fn test_query_context_no_atoms_returns_empty() { ... }
+fn query_context_no_atoms_returns_empty() { ... }
 ```
 
 ### Fixtures

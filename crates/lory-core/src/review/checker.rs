@@ -96,8 +96,9 @@ pub fn run_review(
 
     // TODO(lory-2as): This loop issues 3 SQL queries per file (constraints,
     // rejections, directives).  For large diffs this is an N+1 pattern.
-    // Future optimisation: add batch query methods to QueryEngine/IndexStore
-    // that accept a slice of paths and return results keyed by path.
+    // Batch methods already exist (`constraints_batch`, `rejected_batch`,
+    // `directives_batch` in QueryEngine) — refactor this loop to collect all
+    // paths up-front and call those batch methods once instead.
     for (path, added_lines) in &diff.file_diffs {
         // Stop accumulating once we hit the cap (lory-ceyr).
         if findings.len() >= MAX_FINDINGS {

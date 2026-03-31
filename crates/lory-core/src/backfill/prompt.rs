@@ -511,6 +511,16 @@ mod tests {
     }
 
     #[test]
+    fn xml_escape_handles_all_special_chars() {
+        assert_eq!(xml_escape("a & b"), "a &amp; b");
+        assert_eq!(xml_escape("a < b"), "a &lt; b");
+        assert_eq!(xml_escape("a > b"), "a &gt; b");
+        assert_eq!(xml_escape("a & b < c > d"), "a &amp; b &lt; c &gt; d");
+        assert_eq!(xml_escape("no special chars"), "no special chars");
+        assert_eq!(xml_escape(""), "");
+    }
+
+    #[test]
     fn parse_llm_response_accepts_values_at_limit() {
         let value = "x".repeat(5000);
         let response = format!("Constraint: {value}");

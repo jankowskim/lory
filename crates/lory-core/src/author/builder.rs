@@ -201,12 +201,17 @@ impl CommitBuilder {
 
         let mut trailers = Vec::new();
 
-        for c in &self.constraints {
-            trailers.push(Trailer {
-                key: "Constraint".to_string(),
-                value: c.clone(),
-            });
+        // Helper: push a batch of simple key-value trailers.
+        fn push_all(trailers: &mut Vec<Trailer>, key: &str, values: &[String]) {
+            for v in values {
+                trailers.push(Trailer {
+                    key: key.to_string(),
+                    value: v.clone(),
+                });
+            }
         }
+
+        push_all(&mut trailers, "Constraint", &self.constraints);
 
         for r in &self.rejected {
             let value = if r.reason.is_empty() {
@@ -241,26 +246,9 @@ impl CommitBuilder {
             });
         }
 
-        for d in &self.directives {
-            trailers.push(Trailer {
-                key: "Directive".to_string(),
-                value: d.clone(),
-            });
-        }
-
-        for t in &self.tested {
-            trailers.push(Trailer {
-                key: "Tested".to_string(),
-                value: t.clone(),
-            });
-        }
-
-        for n in &self.not_tested {
-            trailers.push(Trailer {
-                key: "Not-tested".to_string(),
-                value: n.clone(),
-            });
-        }
+        push_all(&mut trailers, "Directive", &self.directives);
+        push_all(&mut trailers, "Tested", &self.tested);
+        push_all(&mut trailers, "Not-tested", &self.not_tested);
 
         for r in &self.related {
             trailers.push(Trailer {
