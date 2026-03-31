@@ -31,7 +31,9 @@
 //! println!("Matched {} atoms ({} omitted)", result.atoms.len(), result.omitted_count);
 //! ```
 
-use crate::atom::LoryAtom;
+use std::collections::HashSet;
+
+use crate::atom::{LoryAtom, RelationshipKind};
 use crate::config::LoryConfig;
 use crate::index::IndexError;
 use crate::index::store::IndexStore;
@@ -110,9 +112,55 @@ impl QueryEngine {
             .map(|atom| {
                 let score =
                     super::scoring::score_atom(&atom, &query_paths, now, &self.config.scoring);
-                ScoredAtom { atom, score }
+                ScoredAtom {
+                    atom,
+                    score,
+                    compacted: false,
+                }
             })
             .collect();
+
+        // 3b. Apply supersession penalty — atoms that have been superseded by
+        // another atom (via a Supersedes: trailer) get their score reduced.
+        // This is single-hop: if A supersedes B, B is penalised. Transitive
+        // chains (A supersedes B supersedes C) are not yet followed.
+        let superseded: HashSet<String> = scored
+            .iter()
+            .flat_map(|sa| {
+                sa.atom.related.iter().filter_map(|rel| {
+                    if rel.kind == RelationshipKind::Supersedes {
+                        Some(rel.commit_hash.clone())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .collect();
+        if !superseded.is_empty() {
+            for sa in &mut scored {
+                sa.score = super::scoring::apply_supersession_penalty(
+                    sa.score,
+                    superseded.contains(&sa.atom.commit_hash),
+                );
+            }
+        }
+
+        // 3c. Compact stale atoms — atoms with high staleness get their body
+        // replaced with a one-line summary and child records cleared. This
+        // reduces token consumption before budget trimming (lory-e18j).
+        {
+            let compaction_threshold = super::compact::DEFAULT_COMPACTION_THRESHOLD;
+            for sa in &mut scored {
+                let duration = now.signed_duration_since(sa.atom.timestamp);
+                #[allow(clippy::cast_precision_loss)]
+                let days_old = duration.num_seconds() as f64 / 86400.0;
+                let staleness = super::scoring::staleness_score(days_old);
+                if super::compact::should_compact(staleness, compaction_threshold) {
+                    super::compact::compact_atom_in_place(&mut sa.atom);
+                    sa.compacted = true;
+                }
+            }
+        }
 
         // 4. Sort by score descending
         scored.sort_by(|a, b| {
@@ -120,6 +168,12 @@ impl QueryEngine {
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+
+        // 4b. Deduplicate constraints, rejections, and directives across atoms.
+        // Higher-scored atoms (earlier in the sorted list) keep their children;
+        // lower-scored atoms with identical content (by content_hash) have those
+        // children removed to avoid redundant information in the output.
+        dedup_child_records(&mut scored);
 
         // 5. Trim to token budget
         let budget = opts
@@ -260,6 +314,45 @@ fn is_timestamp_stale(
     age.num_days() > i64::try_from(threshold_days).unwrap_or(i64::MAX)
 }
 
+// ── Child-record deduplication ───────────────────────────────────────────
+
+/// Remove duplicate constraints, rejections, and directives from lower-scored
+/// atoms when a higher-scored atom already contains the same content.
+///
+/// The input `scored` must be sorted by score descending. For each atom
+/// (processed in order), its content hashes are collected into a seen-set.
+/// Later atoms with matching hashes have those child records removed.
+///
+/// Content hashes are computed via [`compute_content_hash`](crate::index::store::compute_content_hash)
+/// using normalized (lowercase, trimmed) text. This handles minor whitespace
+/// and case differences across commits.
+fn dedup_child_records(scored: &mut [ScoredAtom]) {
+    use crate::index::store::compute_content_hash;
+
+    let mut seen: HashSet<String> = HashSet::new();
+
+    for sa in scored.iter_mut() {
+        // Collect hashes for constraints from this atom; retain only unseen ones.
+        sa.atom.constraints.retain(|text| {
+            let hash = compute_content_hash("constraint", text);
+            seen.insert(hash)
+        });
+
+        // Rejections: hash over alternative + reason.
+        sa.atom.rejected.retain(|rej| {
+            let hash =
+                compute_content_hash("rejection", &format!("{}\0{}", rej.alternative, rej.reason));
+            seen.insert(hash)
+        });
+
+        // Directives.
+        sa.atom.directives.retain(|text| {
+            let hash = compute_content_hash("directive", text);
+            seen.insert(hash)
+        });
+    }
+}
+
 // ── Query options and result types ───────────────────────────────────────
 
 /// Options for the [`QueryEngine::context`] query.
@@ -304,6 +397,10 @@ pub struct ScoredAtom {
     pub atom: LoryAtom,
     /// Relevance score in `[0.0, 1.0]`. See spec Section 11.1.
     pub score: f64,
+    /// Whether this atom was compacted to save token budget.
+    /// Compacted atoms have their body replaced with a one-line summary
+    /// and child records (constraints, rejections, directives) cleared.
+    pub compacted: bool,
 }
 
 /// Result record for a constraint query.
@@ -866,6 +963,141 @@ mod tests {
         assert!(
             output.contains("sparse"),
             "low-count files should be labeled sparse: {output}"
+        );
+    }
+
+    // ── dedup_child_records ─────────────────────────────────────────────
+
+    #[test]
+    fn context_deduplicates_identical_constraints_across_atoms() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        // Two atoms touching the same path, with the same constraint text.
+        let mut a1 = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 1);
+        a1.constraints = vec!["Must not break API".to_string()];
+
+        let mut a2 = make_atom("bbb2222bbb2222", &["src/auth/mod.rs"], 5);
+        a2.constraints = vec!["Must not break API".to_string(), "Keep latency low".to_string()];
+
+        engine.store.insert_atom(&a1).unwrap();
+        engine.store.insert_atom(&a2).unwrap();
+
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        assert_eq!(result.total_matched, 2, "both atoms should match");
+
+        // Collect all constraint texts across all returned atoms.
+        let all_constraints: Vec<&str> = result
+            .atoms
+            .iter()
+            .flat_map(|sa| sa.atom.constraints.iter().map(String::as_str))
+            .collect();
+
+        // "Must not break API" should appear only once (from the higher-scored atom).
+        let dup_count = all_constraints
+            .iter()
+            .filter(|&&c| c == "Must not break API")
+            .count();
+        assert_eq!(
+            dup_count, 1,
+            "duplicate constraint should be removed from lower-scored atom"
+        );
+        // "Keep latency low" should still be present.
+        assert!(
+            all_constraints.contains(&"Keep latency low"),
+            "unique constraint should be preserved"
+        );
+    }
+
+    #[test]
+    fn context_deduplicates_identical_rejections_across_atoms() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut a1 = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 1);
+        a1.rejected = vec![Rejection {
+            alternative: "Use token extension".to_string(),
+            reason: "security policy".to_string(),
+        }];
+
+        let mut a2 = make_atom("bbb2222bbb2222", &["src/auth/mod.rs"], 5);
+        a2.rejected = vec![Rejection {
+            alternative: "Use token extension".to_string(),
+            reason: "security policy".to_string(),
+        }];
+
+        engine.store.insert_atom(&a1).unwrap();
+        engine.store.insert_atom(&a2).unwrap();
+
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        let all_rejections: Vec<&str> = result
+            .atoms
+            .iter()
+            .flat_map(|sa| sa.atom.rejected.iter().map(|r| r.alternative.as_str()))
+            .collect();
+
+        let dup_count = all_rejections
+            .iter()
+            .filter(|&&r| r == "Use token extension")
+            .count();
+        assert_eq!(
+            dup_count, 1,
+            "duplicate rejection should be removed from lower-scored atom"
+        );
+    }
+
+    #[test]
+    fn context_deduplicates_identical_directives_across_atoms() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut a1 = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 1);
+        a1.directives = vec!["Verify upstream before narrowing".to_string()];
+
+        let mut a2 = make_atom("bbb2222bbb2222", &["src/auth/mod.rs"], 5);
+        a2.directives = vec!["Verify upstream before narrowing".to_string()];
+
+        engine.store.insert_atom(&a1).unwrap();
+        engine.store.insert_atom(&a2).unwrap();
+
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        let all_directives: Vec<&str> = result
+            .atoms
+            .iter()
+            .flat_map(|sa| sa.atom.directives.iter().map(String::as_str))
+            .collect();
+
+        let dup_count = all_directives
+            .iter()
+            .filter(|&&d| d == "Verify upstream before narrowing")
+            .count();
+        assert_eq!(
+            dup_count, 1,
+            "duplicate directive should be removed from lower-scored atom"
+        );
+    }
+
+    #[test]
+    fn dedup_is_case_insensitive() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut a1 = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 1);
+        a1.constraints = vec!["Must Not Break API".to_string()];
+
+        let mut a2 = make_atom("bbb2222bbb2222", &["src/auth/mod.rs"], 5);
+        a2.constraints = vec!["must not break api".to_string()];
+
+        engine.store.insert_atom(&a1).unwrap();
+        engine.store.insert_atom(&a2).unwrap();
+
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        let all_constraints: Vec<&str> = result
+            .atoms
+            .iter()
+            .flat_map(|sa| sa.atom.constraints.iter().map(String::as_str))
+            .collect();
+
+        assert_eq!(
+            all_constraints.len(),
+            1,
+            "case-insensitive duplicates should be deduped: {all_constraints:?}"
         );
     }
 }

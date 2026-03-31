@@ -53,6 +53,10 @@ pub enum Commands {
     Init(commands::init::Args),
     /// Check the health of the Lory installation
     Doctor(commands::doctor::Args),
+    /// Export decision context as JSONL (one JSON object per line)
+    Export(commands::export::Args),
+    /// Combined pre-PR check (validate + stale + coverage + review)
+    Preflight(commands::preflight::Args),
     /// Generate shell completions for bash, zsh, or fish
     Completions(commands::completions::Args),
 }
@@ -78,6 +82,8 @@ fn run(cli: &Cli) -> Result<(), lory_core::LoryError> {
         Commands::Commit(ref args) => commands::commit::run(args),
         Commands::Validate(ref args) => commands::validate::run(args),
         Commands::Backfill(ref args) => commands::backfill::run(args),
+        Commands::Export(ref args) => commands::export::run(args, cli.no_index),
+        Commands::Preflight(ref args) => commands::preflight::run(args, cli.no_index),
         Commands::Init(ref args) => commands::init::run(args, cli.quiet),
         Commands::Doctor(ref args) => commands::doctor::run(args),
         Commands::Completions(ref args) => {

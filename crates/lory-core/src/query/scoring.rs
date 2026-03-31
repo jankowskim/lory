@@ -198,6 +198,23 @@ pub fn staleness_score(days_old: f64) -> f64 {
     (days_old / 365.0).min(1.0)
 }
 
+/// Multiplier applied to the score of atoms that have been superseded.
+///
+/// A superseded atom is one that another atom explicitly marks via a
+/// `Supersedes:` trailer. Such atoms are still returned (they may contain
+/// useful historical context) but are ranked significantly lower.
+pub const SUPERSESSION_PENALTY: f64 = 0.3;
+
+/// Apply the supersession penalty to a score if the atom is superseded.
+#[must_use]
+pub fn apply_supersession_penalty(score: f64, is_superseded: bool) -> f64 {
+    if is_superseded {
+        score * SUPERSESSION_PENALTY
+    } else {
+        score
+    }
+}
+
 // ── Tests ────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -481,5 +498,19 @@ mod tests {
     fn staleness_half_year_is_half() {
         let score = staleness_score(183.0);
         assert!((score - 0.5).abs() < 0.01, "expected ~0.5, got {score}");
+    }
+
+    // ── Supersession penalty ────────────────────────────────────────
+
+    #[test]
+    fn apply_supersession_penalty_reduces_score() {
+        let score = apply_supersession_penalty(0.8, true);
+        assert!((score - 0.8 * SUPERSESSION_PENALTY).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn apply_supersession_penalty_no_change_when_not_superseded() {
+        let score = apply_supersession_penalty(0.8, false);
+        assert!((score - 0.8).abs() < f64::EPSILON);
     }
 }

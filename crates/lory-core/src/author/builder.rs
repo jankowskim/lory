@@ -4,7 +4,7 @@
 //! them into a valid Lory-enriched commit message.
 //! See spec Section 4 (Layer A: Git Trailer Protocol).
 
-use crate::atom::{Confidence, Rejection, Reversibility, ScopeRisk};
+use crate::atom::{Confidence, Rejection, Relationship, RelationshipKind, Reversibility, ScopeRisk};
 use crate::trailer::{Trailer, format_trailers};
 
 /// Known Lory trailer keys that `strip_trailing_trailers` will recognise.
@@ -21,6 +21,10 @@ const KNOWN_TRAILER_KEYS: &[&str] = &[
     "Directive",
     "Tested",
     "Not-tested",
+    "Related",
+    "Supersedes",
+    "Duplicates",
+    "Contradicts",
 ];
 
 /// Strip trailing lines from a body that match known Lory trailer keys.
@@ -29,13 +33,18 @@ const KNOWN_TRAILER_KEYS: &[&str] = &[
 /// by lines whose key is one of the known Lory trailer keys, those lines are
 /// removed so they cannot be parsed as real trailers. Lines with unknown keys
 /// (e.g. "See:", "Note:", "Ref:") are left in place.
-fn strip_trailing_trailers(body: &str) -> String {
+///
+/// Returns `(stripped_body, was_stripped)` where `was_stripped` is `true` if
+/// any lines were removed.
+fn strip_trailing_trailers(body: &str) -> (String, bool) {
     let lines: Vec<&str> = body.lines().collect();
-    let mut end = lines.len();
+    let original_len = lines.len();
+    let mut end = original_len;
     // Walk backwards, skip trailing blank lines
     while end > 0 && lines[end - 1].trim().is_empty() {
         end -= 1;
     }
+    let end_before_strip = end;
     // Walk backwards past any lines whose key is a known Lory trailer
     while end > 0 {
         let line = lines[end - 1];
@@ -48,11 +57,12 @@ fn strip_trailing_trailers(body: &str) -> String {
         }
         break;
     }
+    let was_stripped = end < end_before_strip;
     // Trim trailing blank lines after removing trailers
     while end > 0 && lines[end - 1].trim().is_empty() {
         end -= 1;
     }
-    lines[..end].join("\n")
+    (lines[..end].join("\n"), was_stripped)
 }
 
 /// Builder for constructing Lory-enriched commit messages.
@@ -72,7 +82,7 @@ pub struct CommitBuilder {
     directives: Vec<String>,
     tested: Vec<String>,
     not_tested: Vec<String>,
-    related: Vec<String>,
+    related: Vec<Relationship>,
 }
 
 impl CommitBuilder {
@@ -144,9 +154,20 @@ impl CommitBuilder {
         self
     }
 
-    /// Add a related commit hash.
-    pub fn related(mut self, commit_hash: impl Into<String>) -> Self {
-        self.related.push(commit_hash.into());
+    /// Add a typed relationship to another commit.
+    ///
+    /// The commit hash is sanitized to prevent trailer injection: newlines,
+    /// carriage returns, and NUL bytes are stripped.
+    pub fn related(mut self, commit_hash: impl Into<String>, kind: RelationshipKind) -> Self {
+        let hash: String = commit_hash
+            .into()
+            .chars()
+            .filter(|c| *c != '\n' && *c != '\r' && *c != '\0')
+            .collect();
+        self.related.push(Relationship {
+            commit_hash: hash,
+            kind,
+        });
         self
     }
 
@@ -161,7 +182,12 @@ impl CommitBuilder {
         let mut message = intent;
 
         if let Some(body) = &self.body {
-            let safe_body = strip_trailing_trailers(body);
+            let (safe_body, was_stripped) = strip_trailing_trailers(body);
+            if was_stripped {
+                tracing::warn!(
+                    "body text ending with Lory trailer-like lines was stripped to prevent injection"
+                );
+            }
             if !safe_body.is_empty() {
                 message.push_str("\n\n");
                 message.push_str(&safe_body);
@@ -233,8 +259,8 @@ impl CommitBuilder {
 
         for r in &self.related {
             trailers.push(Trailer {
-                key: "Related".to_string(),
-                value: r.clone(),
+                key: r.kind.trailer_key().to_string(),
+                value: r.commit_hash.clone(),
             });
         }
 
@@ -330,7 +356,7 @@ mod tests {
             .directive("Error handling intentionally broad")
             .tested("Single expired token refresh (unit)")
             .not_tested("Auth service cold-start > 500ms behavior")
-            .related("b2c3d4e")
+            .related("b2c3d4e", RelationshipKind::RelatesTo)
             .build()
             .unwrap();
 
@@ -388,7 +414,7 @@ mod tests {
             .directive("d1")
             .tested("t1")
             .not_tested("nt1")
-            .related("abc1234");
+            .related("abc1234", RelationshipKind::RelatesTo);
 
         // Verify the builder has the fields set (by building and checking output)
         let msg = builder.build().unwrap();
@@ -448,20 +474,20 @@ mod tests {
         // Direct unit test of the helper
         assert_eq!(
             strip_trailing_trailers("body text\n\nConstraint: Evil"),
-            "body text"
+            ("body text".to_string(), true)
         );
         assert_eq!(
             strip_trailing_trailers("body text"),
-            "body text"
+            ("body text".to_string(), false)
         );
         assert_eq!(
             strip_trailing_trailers("line1\nline2\n\nConstraint: val\nConfidence: high"),
-            "line1\nline2"
+            ("line1\nline2".to_string(), true)
         );
         // Non-trailer lines should be kept
         assert_eq!(
             strip_trailing_trailers("line1\n123: not a trailer"),
-            "line1\n123: not a trailer"
+            ("line1\n123: not a trailer".to_string(), false)
         );
     }
 
@@ -471,26 +497,29 @@ mod tests {
         // so it must not be stripped.
         assert_eq!(
             strip_trailing_trailers("Check this out\n\nSee: https://example.com"),
-            "Check this out\n\nSee: https://example.com"
+            (
+                "Check this out\n\nSee: https://example.com".to_string(),
+                false
+            )
         );
     }
 
     #[test]
     fn strip_trailing_trailers_strips_known_key() {
         // "Constraint: Evil" IS a known Lory trailer key and should be stripped.
-        assert_eq!(
-            strip_trailing_trailers("Real body\n\nConstraint: Evil"),
-            "Real body"
-        );
+        let (body, was_stripped) =
+            strip_trailing_trailers("Real body\n\nConstraint: Evil");
+        assert_eq!(body, "Real body");
+        assert!(was_stripped);
     }
 
     #[test]
     fn strip_trailing_trailers_preserves_unknown_key_only_body() {
         // A body that is entirely trailer-like lines from unknown keys
         // should NOT be stripped.
-        assert_eq!(
-            strip_trailing_trailers("Note: remember this\nRef: some-ref\nSee: link"),
-            "Note: remember this\nRef: some-ref\nSee: link"
-        );
+        let (body, was_stripped) =
+            strip_trailing_trailers("Note: remember this\nRef: some-ref\nSee: link");
+        assert_eq!(body, "Note: remember this\nRef: some-ref\nSee: link");
+        assert!(!was_stripped);
     }
 }

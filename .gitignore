@@ -25,3 +25,6 @@ Thumbs.db
 
 # Beads issue snapshots (local-only)
 beads-issues*.md
+
+# Beads / Dolt files (added by bd init)
+.beads-credential-key

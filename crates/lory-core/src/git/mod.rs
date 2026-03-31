@@ -42,6 +42,12 @@ pub enum GitError {
 
     #[error("invalid path: {0}")]
     InvalidPath(String),
+
+    #[error("invalid git ref: {0}")]
+    InvalidRef(String),
+
+    #[error("internal error: {0}")]
+    Internal(String),
 }
 
 /// Parsed diff content mapping file paths to their added lines.

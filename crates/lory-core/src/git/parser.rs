@@ -114,6 +114,25 @@ impl GitParser {
         self.walk_revwalk(None, None, None, false)
     }
 
+    /// Walk all annotated commits in chunks, calling `on_chunk` for each batch.
+    ///
+    /// This is the memory-bounded alternative to [`walk_all`](Self::walk_all).
+    /// Instead of collecting every atom into a single `Vec`, it yields atoms
+    /// in batches of at most `chunk_size`, allowing the caller to persist each
+    /// batch before the next one is produced.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::GitError`] if a git2 operation fails, or if the
+    /// `on_chunk` callback returns an error.
+    pub fn walk_all_chunked(
+        &self,
+        chunk_size: usize,
+        mut on_chunk: impl FnMut(Vec<LoryAtom>) -> Result<(), super::GitError>,
+    ) -> Result<(), super::GitError> {
+        self.walk_revwalk_chunked(None, None, None, false, chunk_size, &mut on_chunk)
+    }
+
     /// Walk all commits including unannotated ones (for backfill).
     pub fn walk_all_raw(&self) -> Result<Vec<LoryAtom>, super::GitError> {
         self.walk_revwalk(None, None, None, true)
@@ -289,6 +308,28 @@ impl GitParser {
 
     // ── Diff methods for review ──────────────────────────────────────
 
+    /// Validate a git ref string to prevent injection of dangerous revparse syntax.
+    ///
+    /// Allows simple refs (alphanumeric, `/`, `-`, `_`, `.`, `~`, `^`),
+    /// including short hex hashes and branch names. Full 40-char hex commit
+    /// hashes are fast-pathed. Rejects `@{` (reflog/upstream traversal),
+    /// `:/` (commit search), empty strings, and special characters.
+    #[must_use]
+    pub fn validate_git_ref(s: &str) -> bool {
+        if s.is_empty() {
+            return false;
+        }
+        // Allow full hex hashes
+        if s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit()) {
+            return true;
+        }
+        // Allow simple refs: alphanumeric, /, -, _, ., ~, ^
+        s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/-_.~^".contains(c))
+            && !s.contains("@{")
+            && !s.contains(":/")
+    }
+
     /// Compute the diff between two refs and return the added lines per file.
     ///
     /// Both `base` and `head` are ref strings accepted by `git revparse`
@@ -415,6 +456,9 @@ impl GitParser {
     ///
     /// When `max_atoms` is `Some(n)`, the walk stops after collecting `n`
     /// atoms, avoiding unnecessary diff computation on large histories.
+    /// Collect all atoms matching the given criteria into a `Vec`.
+    ///
+    /// Delegates to [`walk_revwalk_chunked`] and reassembles the chunks.
     fn walk_revwalk(
         &self,
         hide_oid: Option<Oid>,
@@ -422,10 +466,40 @@ impl GitParser {
         max_atoms: Option<usize>,
         include_unannotated: bool,
     ) -> Result<Vec<LoryAtom>, super::GitError> {
+        let mut all = Vec::new();
+        self.walk_revwalk_chunked(
+            hide_oid,
+            filter_path,
+            max_atoms,
+            include_unannotated,
+            500, // chunk size — only matters for peak memory during collection
+            &mut |chunk| {
+                all.extend(chunk);
+                Ok(())
+            },
+        )?;
+        Ok(all)
+    }
+
+    /// Chunked variant of [`walk_revwalk`] that yields atoms in batches.
+    ///
+    /// Instead of collecting all atoms into a single `Vec`, this method
+    /// accumulates up to `chunk_size` atoms and then calls `on_chunk` with
+    /// each batch. This bounds peak memory to O(chunk_size) atoms.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn walk_revwalk_chunked(
+        &self,
+        hide_oid: Option<Oid>,
+        filter_path: Option<&Path>,
+        max_atoms: Option<usize>,
+        include_unannotated: bool,
+        chunk_size: usize,
+        on_chunk: &mut impl FnMut(Vec<LoryAtom>) -> Result<(), super::GitError>,
+    ) -> Result<(), super::GitError> {
         // Handle empty repos (no HEAD).
         let head = match self.repo.head() {
             Ok(h) => h,
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => return Ok(vec![]),
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => return Ok(()),
             Err(e) => return Err(super::GitError::Git2(e)),
         };
 
@@ -440,14 +514,8 @@ impl GitParser {
             revwalk.hide(oid)?;
         }
 
-        // Intentionally ignore the error here: a missing notes ref simply means
-        // no notes exist yet, which is the common case for fresh repos.
         let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
 
-        // Pre-read all noted OIDs into a HashSet so the loop below can do an
-        // O(1) membership check instead of issuing one find_note() call per
-        // commit (lory-rt35).  The `repo.notes()` iterator yields (note_oid,
-        // annotated_oid) pairs — we only need the annotated_oid set.
         let noted_oids: HashSet<Oid> = if has_notes_ref {
             self.repo
                 .notes(Some(super::LORY_NOTES_REF))
@@ -457,16 +525,13 @@ impl GitParser {
             HashSet::new()
         };
 
-        let mut atoms = Vec::new();
+        let mut chunk = Vec::with_capacity(chunk_size);
+        let mut total_emitted: usize = 0;
+
         for oid_result in revwalk {
             let oid = oid_result?;
             let commit = self.repo.find_commit(oid)?;
 
-            // Check for trailers/notes BEFORE computing the expensive diff.
-            // Commits with no lory content (no known trailers, no git note)
-            // are skipped entirely to avoid the cost of tree-diffing.
-            // Intentionally fall back to empty string for non-UTF8 commit messages
-            // (rare in practice; git generally enforces UTF-8).
             let message = commit.message().unwrap_or("");
             let trailers = crate::trailer::parse_trailers(message);
             let has_note = noted_oids.contains(&oid);
@@ -477,13 +542,11 @@ impl GitParser {
             };
 
             if !include_unannotated && trailers.is_empty() && !has_note {
-                continue; // No lory content — skip expensive diff
+                continue;
             }
 
-            // Only now compute the diff (tree-diff is the expensive part).
             let files = self.files_changed(&commit)?;
 
-            // If filtering by path, skip commits that don't touch it.
             if let Some(path) = filter_path {
                 if !files_touch_path(&files, path) {
                     continue;
@@ -492,10 +555,6 @@ impl GitParser {
 
             let mut atom = Self::commit_to_atom(&commit, files);
 
-            // Merge git notes from refs/notes/lory if present (spec Section 4.3 rule 6).
-            // Precedence: note trailers are applied AFTER commit trailers, so for
-            // scalar fields (confidence, scope_risk, reversibility) notes win;
-            // for list fields (constraints, rejected, directives, etc.) notes append.
             if let Some(ref note_body) = note_body {
                 let note_trailers = crate::trailer::parse_trailers(note_body);
                 if !note_trailers.is_empty() {
@@ -504,16 +563,26 @@ impl GitParser {
                 }
             }
 
-            atoms.push(atom);
+            chunk.push(atom);
+            total_emitted += 1;
+
+            if chunk.len() >= chunk_size {
+                on_chunk(std::mem::replace(&mut chunk, Vec::with_capacity(chunk_size)))?;
+            }
 
             if let Some(max) = max_atoms {
-                if atoms.len() >= max {
+                if total_emitted >= max {
                     break;
                 }
             }
         }
 
-        Ok(atoms)
+        // Flush any remaining atoms.
+        if !chunk.is_empty() {
+            on_chunk(chunk)?;
+        }
+
+        Ok(())
     }
 
     /// Convert a `git2::Commit` into a [`LoryAtom`].
@@ -943,7 +1012,9 @@ Related: b2c3d4e";
         assert_eq!(atom.directives.len(), 1);
         assert_eq!(atom.tested.len(), 1);
         assert_eq!(atom.not_tested.len(), 1);
-        assert_eq!(atom.related, vec!["b2c3d4e"]);
+        assert_eq!(atom.related.len(), 1);
+        assert_eq!(atom.related[0].commit_hash, "b2c3d4e");
+        assert_eq!(atom.related[0].kind, crate::atom::RelationshipKind::RelatesTo);
         assert_eq!(atom.source, crate::atom::AtomSource::Trailer);
     }
 
@@ -1397,5 +1468,46 @@ Confidence: low";
         assert_eq!(atoms.len(), 1);
         assert_eq!(atoms[0].constraints, vec!["Must use OAuth2"]);
         assert_eq!(atoms[0].confidence, Some(crate::atom::Confidence::High));
+    }
+
+    // ── validate_git_ref ────────────────────────────────────────────
+
+    #[test]
+    fn test_validate_git_ref_accepts_simple_branch() {
+        assert!(GitParser::validate_git_ref("main"));
+        assert!(GitParser::validate_git_ref("feature/my-branch"));
+        assert!(GitParser::validate_git_ref("HEAD"));
+        assert!(GitParser::validate_git_ref("HEAD~3"));
+        assert!(GitParser::validate_git_ref("v1.0.0"));
+    }
+
+    #[test]
+    fn test_validate_git_ref_accepts_full_hex_hash() {
+        assert!(GitParser::validate_git_ref(
+            "abc123def456789abc123def456789abc123def45"
+        ));
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_reflog_traversal() {
+        assert!(!GitParser::validate_git_ref("@{-1}"));
+        assert!(!GitParser::validate_git_ref("HEAD@{upstream}"));
+        assert!(!GitParser::validate_git_ref("main@{2}"));
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_commit_search() {
+        assert!(!GitParser::validate_git_ref(":/fix bug"));
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_empty() {
+        assert!(!GitParser::validate_git_ref(""));
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_special_chars() {
+        assert!(!GitParser::validate_git_ref("ref with spaces"));
+        assert!(!GitParser::validate_git_ref("ref;rm -rf /"));
     }
 }

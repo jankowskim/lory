@@ -6,6 +6,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 
 use crate::git::DiffContent;
 use crate::index::IndexError;
@@ -108,10 +109,12 @@ pub fn run_review(
         // 1. Constraints
         let constraints = engine.constraints(path, true)?;
         for cr in &constraints {
+            if findings.len() >= MAX_FINDINGS {
+                break;
+            }
             let keywords = keyword_cache
                 .entry(cr.record.content.clone())
-                .or_insert_with(|| extract_keywords(&cr.record.content))
-                .clone();
+                .or_insert_with(|| extract_keywords(&cr.record.content));
             if keywords.len() < MIN_KEYWORDS {
                 continue;
             }
@@ -134,9 +137,11 @@ pub fn run_review(
                         "%Y-%m-%d",
                     ) {
                         let days = (today - ts).num_days();
-                        explanation.push_str(&format!(
+                        write!(
+                            explanation,
                             " (note: this constraint is {days} days old and may be outdated)"
-                        ));
+                        )
+                        .unwrap();
                     }
                 }
                 findings.push(ReviewFinding {
@@ -157,10 +162,12 @@ pub fn run_review(
         // 2. Rejections
         let rejections = engine.rejected(path, None)?;
         for rr in &rejections {
+            if findings.len() >= MAX_FINDINGS {
+                break;
+            }
             let keywords = keyword_cache
                 .entry(rr.record.alternative.clone())
-                .or_insert_with(|| extract_keywords(&rr.record.alternative))
-                .clone();
+                .or_insert_with(|| extract_keywords(&rr.record.alternative));
             if keywords.len() < MIN_KEYWORDS {
                 continue;
             }
@@ -197,6 +204,9 @@ pub fn run_review(
         // 3. Directives
         let directives = engine.directives(path)?;
         for dr in &directives {
+            if findings.len() >= MAX_FINDINGS {
+                break;
+            }
             let explanation = format!(
                 "Directive from {} applies to modified file {}",
                 &dr.record.commit_hash[..7.min(dr.record.commit_hash.len())],

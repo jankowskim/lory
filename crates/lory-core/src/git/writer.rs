@@ -44,7 +44,7 @@ fn atom_to_message(atom: &LoryAtom) -> Result<String, super::GitError> {
         builder = builder.not_tested(n);
     }
     for r in &atom.related {
-        builder = builder.related(r);
+        builder = builder.related(&r.commit_hash, r.kind);
     }
 
     builder

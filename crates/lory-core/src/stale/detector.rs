@@ -91,12 +91,16 @@ pub fn detect_stale(
         // 2. Contradiction — all atoms after index i are newer (due to sort)
         let all_newer: Vec<&LoryAtom> = sorted_atoms[i + 1..].to_vec();
         if let Some((by_commit, detail)) = contradiction_score(atom, &all_newer) {
-            // Contradiction scores 0.5 for keyword-based matches (lory-ju6p)
-            best_score = 0.5;
-            best_reason = Some(StaleReason::Contradicted {
-                by_commit: by_commit.clone(),
-            });
-            best_explanation = detail;
+            // Contradiction scores 0.5 for keyword-based matches (lory-ju6p).
+            // Only upgrade if this beats the current best (don't overwrite a
+            // higher time-based or drift score).
+            if 0.5 > best_score {
+                best_score = 0.5;
+                best_reason = Some(StaleReason::Contradicted {
+                    by_commit: by_commit.clone(),
+                });
+                best_explanation = detail;
+            }
         }
 
         // 3. Code drift — compute ratio once, derive score from it
@@ -202,7 +206,7 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
 
     for rejection in &atom.rejected {
         let keywords = extract_keywords(&rejection.alternative);
-        if keywords.len() < 5 {
+        if keywords.len() < 8 {
             continue; // Not enough keywords for reliable matching
         }
 
@@ -216,7 +220,7 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
             if ratio >= 0.75 {
                 let short_hash = &newer.commit_hash[..7.min(newer.commit_hash.len())];
                 let detail = format!(
-                    "Rejected alternative {:?} was contradicted by {} {:?}",
+                    "Rejected alternative {:?} was contradicted by {} {:?} (keyword-match confidence: moderate)",
                     rejection.alternative, short_hash, newer.intent,
                 );
                 return Some((newer.commit_hash.clone(), detail));
@@ -435,7 +439,7 @@ mod tests {
     fn contradiction_rejected_alt_later_implemented() {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background token refresh using periodic timer scheduler".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler rotation".to_string(),
             reason: "race condition".to_string(),
         }];
 
@@ -469,7 +473,7 @@ mod tests {
     fn contradiction_ignores_older_atoms() {
         let mut atom = make_atom(100, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background token refresh using periodic timer scheduler".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler rotation".to_string(),
             reason: "race condition".to_string(),
         }];
 
@@ -499,7 +503,7 @@ mod tests {
     #[test]
     fn contradiction_common_short_words_not_over_matching() {
         // Rejected alternative with common short words should not trigger
-        // contradiction when fewer than 5 keywords are extracted.
+        // contradiction when fewer than 8 keywords are extracted.
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
             alternative: "Use the add method".to_string(),
@@ -508,13 +512,13 @@ mod tests {
 
         // "method" is the only keyword (>= 4 chars, not a stop word).
         // "Use"=3, "the"=stop, "add"=3 → only "method" remains.
-        // With min-5-keyword guard, this is skipped as unreliable.
+        // With min-8-keyword guard, this is skipped as unreliable.
         let mut newer = make_atom(50, "bbb2222bbb2222");
         newer.intent = "Refactor method dispatch".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
-        // Only 1 keyword extracted — below the minimum of 5, so no contradiction.
+        // Only 1 keyword extracted — below the minimum of 8, so no contradiction.
         assert!(result.is_none());
     }
 
@@ -532,7 +536,7 @@ mod tests {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.files_changed = vec![PathBuf::from("src/auth/mod.rs")];
         atom.rejected = vec![Rejection {
-            alternative: "Background token refresh using periodic timer scheduler".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler rotation".to_string(),
             reason: "race condition".to_string(),
         }];
 
@@ -552,7 +556,7 @@ mod tests {
     fn contradiction_multiple_newer_matches_returns_most_recent() {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background token refresh using periodic timer scheduler".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler rotation".to_string(),
             reason: "race condition".to_string(),
         }];
 

@@ -28,70 +28,6 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-/// A validated git commit hash (7-40 hex characters).
-///
-/// Prevents accidental misuse of raw strings as commit hashes and
-/// enforces basic format validation.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct CommitHash(String);
-
-/// Error returned when a commit hash string is invalid.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid commit hash {0:?}: must be 7-40 hex characters")]
-pub struct InvalidCommitHash(pub String);
-
-impl CommitHash {
-    /// Create a new `CommitHash` from a string, validating format.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidCommitHash`] if the string is not 7-40 lowercase hex characters.
-    pub fn new(s: impl Into<String>) -> Result<Self, InvalidCommitHash> {
-        let s = s.into();
-        if s.len() >= 7
-            && s.len() <= 40
-            && s.bytes().all(|b| b.is_ascii_hexdigit())
-            && s.bytes().all(|b| !b.is_ascii_uppercase())
-        {
-            Ok(Self(s))
-        } else {
-            Err(InvalidCommitHash(s))
-        }
-    }
-
-    /// Create a `CommitHash` without validation (for internal/test use).
-    #[must_use]
-    pub fn from_unchecked(s: impl Into<String>) -> Self {
-        Self(s.into())
-    }
-
-    /// Get the hash as a string slice.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for CommitHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl TryFrom<String> for CommitHash {
-    type Error = InvalidCommitHash;
-    fn try_from(s: String) -> Result<Self, Self::Error> {
-        Self::new(s)
-    }
-}
-
-impl From<CommitHash> for String {
-    fn from(h: CommitHash) -> Self {
-        h.0
-    }
-}
-
 /// The fundamental unit of institutional knowledge extracted from a git commit.
 ///
 /// Contains the structured decision context: intent, constraints, rejected
@@ -184,9 +120,9 @@ pub struct LoryAtom {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_tested: Vec<String>,
 
-    /// Related commit hashes
+    /// Typed relationships to other atoms (by commit hash)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub related: Vec<String>,
+    pub related: Vec<Relationship>,
 
     /// Custom/extension trailers (key-value pairs)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -341,6 +277,87 @@ impl fmt::Display for Reversibility {
     }
 }
 
+/// The kind of relationship between two atoms.
+///
+/// Trailer values: `"supersedes"`, `"duplicates"`, `"contradicts"`, `"relates-to"`
+/// (case-insensitive). See spec Section 3.1.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum RelationshipKind {
+    /// This atom supersedes the related atom (the related atom is obsolete).
+    #[serde(rename = "supersedes")]
+    Supersedes,
+    /// This atom duplicates the related atom.
+    #[serde(rename = "duplicates")]
+    Duplicates,
+    /// This atom contradicts the related atom.
+    #[serde(rename = "contradicts")]
+    Contradicts,
+    /// General association (default for untyped relationships).
+    #[serde(rename = "relates-to")]
+    RelatesTo,
+}
+
+impl FromStr for RelationshipKind {
+    type Err = ParseEnumError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_lowercase().as_str() {
+            "supersedes" => Ok(Self::Supersedes),
+            "duplicates" => Ok(Self::Duplicates),
+            "contradicts" => Ok(Self::Contradicts),
+            "relates-to" | "relates_to" => Ok(Self::RelatesTo),
+            _ => Err(ParseEnumError {
+                value: s.to_string(),
+                expected: "supersedes, duplicates, contradicts, relates-to",
+            }),
+        }
+    }
+}
+
+impl RelationshipKind {
+    /// Short tag for compact output (e.g., `"SUP"`, `"DUP"`, `"CON"`, `"REL"`).
+    #[must_use]
+    pub fn compact_tag(self) -> &'static str {
+        match self {
+            Self::Supersedes => "SUP",
+            Self::Duplicates => "DUP",
+            Self::Contradicts => "CON",
+            Self::RelatesTo => "REL",
+        }
+    }
+
+    /// Git trailer key used when writing this relationship kind.
+    #[must_use]
+    pub fn trailer_key(self) -> &'static str {
+        match self {
+            Self::Supersedes => "Supersedes",
+            Self::Duplicates => "Duplicates",
+            Self::Contradicts => "Contradicts",
+            Self::RelatesTo => "Related",
+        }
+    }
+}
+
+impl fmt::Display for RelationshipKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Supersedes => write!(f, "supersedes"),
+            Self::Duplicates => write!(f, "duplicates"),
+            Self::Contradicts => write!(f, "contradicts"),
+            Self::RelatesTo => write!(f, "relates-to"),
+        }
+    }
+}
+
+/// A typed relationship to another atom (identified by commit hash).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relationship {
+    /// The commit hash of the related atom.
+    pub commit_hash: String,
+    /// The kind of relationship.
+    pub kind: RelationshipKind,
+}
+
 /// Origin of a LoryAtom record.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -426,7 +443,10 @@ mod tests {
             ],
             tested: vec!["Single expired token refresh (unit)".to_string()],
             not_tested: vec!["Auth service cold-start > 500ms behavior".to_string()],
-            related: vec!["b2c3d4e".to_string()],
+            related: vec![Relationship {
+                commit_hash: "b2c3d4e".to_string(),
+                kind: RelationshipKind::RelatesTo,
+            }],
             extensions: vec![("Custom-Key".to_string(), "custom value".to_string())],
             source: AtomSource::Trailer,
         }
@@ -671,51 +691,6 @@ mod tests {
         assert_eq!(author, deserialized);
     }
 
-    // ── CommitHash ────────────────────────────────────────────────
-
-    #[test]
-    fn commit_hash_valid() {
-        assert!(CommitHash::new("abcdef1").is_ok());
-        assert!(CommitHash::new("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2").is_ok());
-    }
-
-    #[test]
-    fn commit_hash_rejects_short() {
-        assert!(CommitHash::new("abc123").is_err());
-    }
-
-    #[test]
-    fn commit_hash_rejects_uppercase() {
-        assert!(CommitHash::new("ABCDEF1").is_err());
-    }
-
-    #[test]
-    fn commit_hash_rejects_non_hex() {
-        assert!(CommitHash::new("ghijklm").is_err());
-    }
-
-    #[test]
-    fn commit_hash_display() {
-        let h = CommitHash::new("abcdef1").unwrap();
-        assert_eq!(h.to_string(), "abcdef1");
-        assert_eq!(h.as_str(), "abcdef1");
-    }
-
-    #[test]
-    fn commit_hash_serde_roundtrip() {
-        let h = CommitHash::new("abcdef1234567").unwrap();
-        let json = serde_json::to_string(&h).unwrap();
-        assert_eq!(json, "\"abcdef1234567\"");
-        let parsed: CommitHash = serde_json::from_str(&json).unwrap();
-        assert_eq!(h, parsed);
-    }
-
-    #[test]
-    fn commit_hash_serde_rejects_invalid() {
-        let result: Result<CommitHash, _> = serde_json::from_str("\"INVALID\"");
-        assert!(result.is_err());
-    }
-
     #[test]
     fn files_changed_with_spaces_in_path() {
         let mut atom = minimal_atom();
@@ -730,5 +705,78 @@ mod tests {
         let atom = minimal_atom();
         let json = serde_json::to_string(&atom).unwrap();
         assert!(!json.contains("extensions"));
+    }
+
+    // ── RelationshipKind ────────────────────────────────────────────
+
+    #[test]
+    fn relationship_kind_from_str_valid_values() {
+        assert_eq!(
+            RelationshipKind::from_str("supersedes"),
+            Ok(RelationshipKind::Supersedes)
+        );
+        assert_eq!(
+            RelationshipKind::from_str("duplicates"),
+            Ok(RelationshipKind::Duplicates)
+        );
+        assert_eq!(
+            RelationshipKind::from_str("contradicts"),
+            Ok(RelationshipKind::Contradicts)
+        );
+        assert_eq!(
+            RelationshipKind::from_str("relates-to"),
+            Ok(RelationshipKind::RelatesTo)
+        );
+        assert_eq!(
+            RelationshipKind::from_str("relates_to"),
+            Ok(RelationshipKind::RelatesTo)
+        );
+    }
+
+    #[test]
+    fn relationship_kind_from_str_case_insensitive() {
+        assert_eq!(
+            RelationshipKind::from_str("SUPERSEDES"),
+            Ok(RelationshipKind::Supersedes)
+        );
+        assert_eq!(
+            RelationshipKind::from_str("Contradicts"),
+            Ok(RelationshipKind::Contradicts)
+        );
+    }
+
+    #[test]
+    fn relationship_kind_from_str_invalid_returns_error() {
+        let err = RelationshipKind::from_str("blocks").unwrap_err();
+        assert_eq!(err.value, "blocks");
+        assert!(err.expected.contains("supersedes"));
+        assert!(RelationshipKind::from_str("").is_err());
+    }
+
+    #[test]
+    fn relationship_kind_display_matches_trailer_format() {
+        assert_eq!(RelationshipKind::Supersedes.to_string(), "supersedes");
+        assert_eq!(RelationshipKind::Duplicates.to_string(), "duplicates");
+        assert_eq!(RelationshipKind::Contradicts.to_string(), "contradicts");
+        assert_eq!(RelationshipKind::RelatesTo.to_string(), "relates-to");
+    }
+
+    #[test]
+    fn relationship_kind_serde_roundtrip() {
+        let json = serde_json::to_value(RelationshipKind::Supersedes).unwrap();
+        assert_eq!(json, "supersedes");
+        let json = serde_json::to_value(RelationshipKind::RelatesTo).unwrap();
+        assert_eq!(json, "relates-to");
+    }
+
+    #[test]
+    fn relationship_serde_roundtrip() {
+        let rel = Relationship {
+            commit_hash: "abc1234".to_string(),
+            kind: RelationshipKind::Supersedes,
+        };
+        let json = serde_json::to_string(&rel).unwrap();
+        let deserialized: Relationship = serde_json::from_str(&json).unwrap();
+        assert_eq!(rel, deserialized);
     }
 }

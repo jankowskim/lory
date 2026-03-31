@@ -39,7 +39,7 @@ pub fn lory_commit(
     not_tested: Option<&[String]>,
     files: Option<&[String]>,
 ) -> Result<CallToolResult, McpError> {
-    let mut builder = CommitBuilder::new().intent(&sanitize_line(intent));
+    let mut builder = CommitBuilder::new().intent(sanitize_line(intent));
 
     if let Some(b) = body {
         builder = builder.body(sanitize_text(b));
@@ -47,13 +47,13 @@ pub fn lory_commit(
 
     if let Some(cs) = constraints {
         for c in cs {
-            builder = builder.constraint(&sanitize_line(c.as_str()));
+            builder = builder.constraint(sanitize_line(c.as_str()));
         }
     }
 
     if let Some(rs) = rejected {
         for r in rs {
-            builder = builder.rejected(&sanitize_line(&r.alternative), &sanitize_line(&r.reason));
+            builder = builder.rejected(sanitize_line(&r.alternative), sanitize_line(&r.reason));
         }
     }
 
@@ -106,19 +106,19 @@ pub fn lory_commit(
 
     if let Some(ds) = directives {
         for d in ds {
-            builder = builder.directive(&sanitize_line(d.as_str()));
+            builder = builder.directive(sanitize_line(d.as_str()));
         }
     }
 
     if let Some(ts) = tested {
         for t in ts {
-            builder = builder.tested(&sanitize_line(t.as_str()));
+            builder = builder.tested(sanitize_line(t.as_str()));
         }
     }
 
     if let Some(nts) = not_tested {
         for nt in nts {
-            builder = builder.not_tested(&sanitize_line(nt.as_str()));
+            builder = builder.not_tested(sanitize_line(nt.as_str()));
         }
     }
 

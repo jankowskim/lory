@@ -26,6 +26,8 @@
 //! println!("Index contains {count} atoms");
 //! ```
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -40,6 +42,8 @@ pub struct ConstraintRecord {
     pub commit_hash: String,
     pub timestamp: String,
     pub confidence: Option<String>,
+    /// Content hash for deduplication across atoms.
+    pub content_hash: Option<String>,
 }
 
 /// Query result for rejection records joined with their parent atom metadata.
@@ -49,6 +53,8 @@ pub struct RejectionRecord {
     pub reason: String,
     pub commit_hash: String,
     pub timestamp: String,
+    /// Content hash for deduplication across atoms.
+    pub content_hash: Option<String>,
 }
 
 /// Query result for directive records joined with their parent atom metadata.
@@ -57,6 +63,8 @@ pub struct DirectiveRecord {
     pub content: String,
     pub commit_hash: String,
     pub timestamp: String,
+    /// Content hash for deduplication across atoms.
+    pub content_hash: Option<String>,
 }
 
 /// Query result for file coverage analysis.
@@ -93,6 +101,7 @@ CREATE TABLE IF NOT EXISTS atoms (
     scope_risk      TEXT,
     reversibility   TEXT,
     source          TEXT NOT NULL DEFAULT 'trailer',
+    compacted_summary TEXT,  -- reserved for persistent compaction cache (currently computed at query time)
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -104,22 +113,25 @@ CREATE TABLE IF NOT EXISTS atom_files (
 CREATE INDEX IF NOT EXISTS idx_atom_files_path ON atom_files(file_path);
 
 CREATE TABLE IF NOT EXISTS constraints (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
-    content     TEXT NOT NULL
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    atom_id       INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    content       TEXT NOT NULL,
+    content_hash  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS rejections (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
-    alternative TEXT NOT NULL,
-    reason      TEXT NOT NULL DEFAULT ''
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    atom_id       INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    alternative   TEXT NOT NULL,
+    reason        TEXT NOT NULL DEFAULT '',
+    content_hash  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS directives (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
-    content     TEXT NOT NULL
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    atom_id       INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
+    content       TEXT NOT NULL,
+    content_hash  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS test_records (
@@ -132,6 +144,7 @@ CREATE TABLE IF NOT EXISTS test_records (
 CREATE TABLE IF NOT EXISTS related_commits (
     atom_id         INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
     related_hash    TEXT NOT NULL,
+    kind            TEXT NOT NULL DEFAULT 'relates-to',
     PRIMARY KEY (atom_id, related_hash)
 );
 
@@ -226,6 +239,9 @@ impl IndexStore {
         )?;
 
         conn.execute_batch(SCHEMA_SQL)?;
+        Self::migrate_related_commits_kind(&conn)?;
+        Self::migrate_content_hash(&conn)?;
+        Self::migrate_compacted_summary(&conn)?;
 
         Ok(Self { conn })
     }
@@ -238,7 +254,62 @@ impl IndexStore {
         let conn = rusqlite::Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA_SQL)?;
+        Self::migrate_related_commits_kind(&conn)?;
+        Self::migrate_content_hash(&conn)?;
+        Self::migrate_compacted_summary(&conn)?;
         Ok(Self { conn })
+    }
+
+    /// Add `kind` column to `related_commits` if it doesn't exist (migration).
+    fn migrate_related_commits_kind(conn: &rusqlite::Connection) -> Result<(), super::IndexError> {
+        let has_kind = conn
+            .prepare("PRAGMA table_info(related_commits)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .any(|col| col.as_deref() == Ok("kind"));
+        if !has_kind {
+            conn.execute_batch(
+                "ALTER TABLE related_commits ADD COLUMN kind TEXT NOT NULL DEFAULT 'relates-to';",
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Add `content_hash` column to constraints, rejections, and directives
+    /// tables if they don't already exist (migration for dedup support).
+    fn migrate_content_hash(conn: &rusqlite::Connection) -> Result<(), super::IndexError> {
+        for (table, col) in [
+            ("constraints", "content_hash"),
+            ("rejections", "content_hash"),
+            ("directives", "content_hash"),
+        ] {
+            let has_col = conn
+                .prepare(&format!("PRAGMA table_info({table})"))?
+                .query_map([], |row| row.get::<_, String>(1))?
+                .any(|c| c.as_deref() == Ok(col));
+            if !has_col {
+                conn.execute_batch(&format!(
+                    "ALTER TABLE {table} ADD COLUMN {col} TEXT;"
+                ))?;
+            }
+            // Create index (idempotent) after ensuring column exists
+            conn.execute_batch(&format!(
+                "CREATE INDEX IF NOT EXISTS idx_{table}_{col} ON {table}({col});"
+            ))?;
+        }
+        Ok(())
+    }
+
+    /// Add `compacted_summary` column to the `atoms` table if it doesn't
+    /// already exist (migration for stale atom compaction, lory-e18j).
+    fn migrate_compacted_summary(conn: &rusqlite::Connection) -> Result<(), super::IndexError> {
+        let has_col = conn
+            .prepare("PRAGMA table_info(atoms)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .any(|c| c.as_deref() == Ok("compacted_summary"));
+        if !has_col {
+            conn.execute_batch("ALTER TABLE atoms ADD COLUMN compacted_summary TEXT;")?;
+        }
+        Ok(())
     }
 
     /// Insert a single [`LoryAtom`] into the index.
@@ -410,7 +481,7 @@ impl IndexStore {
     ) -> Result<Vec<ConstraintRecord>, super::IndexError> {
         let (where_clause, param) = path_where_clause(path);
         let sql = format!(
-            "SELECT DISTINCT c.content, a.commit_hash, a.timestamp, a.confidence
+            "SELECT DISTINCT c.content, a.commit_hash, a.timestamp, a.confidence, c.content_hash
              FROM constraints c
              JOIN atoms a ON c.atom_id = a.id
              JOIN atom_files af ON a.id = af.atom_id
@@ -426,6 +497,7 @@ impl IndexStore {
                     commit_hash: row.get(1)?,
                     timestamp: row.get(2)?,
                     confidence: row.get(3)?,
+                    content_hash: row.get(4)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -437,7 +509,7 @@ impl IndexStore {
     pub fn query_rejections(&self, path: &str) -> Result<Vec<RejectionRecord>, super::IndexError> {
         let (where_clause, param) = path_where_clause(path);
         let sql = format!(
-            "SELECT DISTINCT r.alternative, r.reason, a.commit_hash, a.timestamp
+            "SELECT DISTINCT r.alternative, r.reason, a.commit_hash, a.timestamp, r.content_hash
              FROM rejections r
              JOIN atoms a ON r.atom_id = a.id
              JOIN atom_files af ON a.id = af.atom_id
@@ -453,6 +525,7 @@ impl IndexStore {
                     reason: row.get(1)?,
                     commit_hash: row.get(2)?,
                     timestamp: row.get(3)?,
+                    content_hash: row.get(4)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -464,7 +537,7 @@ impl IndexStore {
     pub fn query_directives(&self, path: &str) -> Result<Vec<DirectiveRecord>, super::IndexError> {
         let (where_clause, param) = path_where_clause(path);
         let sql = format!(
-            "SELECT DISTINCT d.content, a.commit_hash, a.timestamp
+            "SELECT DISTINCT d.content, a.commit_hash, a.timestamp, d.content_hash
              FROM directives d
              JOIN atoms a ON d.atom_id = a.id
              JOIN atom_files af ON a.id = af.atom_id
@@ -479,6 +552,7 @@ impl IndexStore {
                     content: row.get(0)?,
                     commit_hash: row.get(1)?,
                     timestamp: row.get(2)?,
+                    content_hash: row.get(3)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -598,25 +672,28 @@ impl IndexStore {
 
         // constraints
         for content in &atom.constraints {
+            let hash = compute_content_hash("constraint", content);
             tx.execute(
-                "INSERT INTO constraints (atom_id, content) VALUES (?1, ?2)",
-                (atom_id, content),
+                "INSERT INTO constraints (atom_id, content, content_hash) VALUES (?1, ?2, ?3)",
+                (atom_id, content, &hash),
             )?;
         }
 
         // rejections
         for rej in &atom.rejected {
+            let hash = compute_content_hash("rejection", &format!("{}\0{}", rej.alternative, rej.reason));
             tx.execute(
-                "INSERT INTO rejections (atom_id, alternative, reason) VALUES (?1, ?2, ?3)",
-                (atom_id, &rej.alternative, &rej.reason),
+                "INSERT INTO rejections (atom_id, alternative, reason, content_hash) VALUES (?1, ?2, ?3, ?4)",
+                (atom_id, &rej.alternative, &rej.reason, &hash),
             )?;
         }
 
         // directives
         for content in &atom.directives {
+            let hash = compute_content_hash("directive", content);
             tx.execute(
-                "INSERT INTO directives (atom_id, content) VALUES (?1, ?2)",
-                (atom_id, content),
+                "INSERT INTO directives (atom_id, content, content_hash) VALUES (?1, ?2, ?3)",
+                (atom_id, content, &hash),
             )?;
         }
 
@@ -637,10 +714,10 @@ impl IndexStore {
         }
 
         // related_commits
-        for hash in &atom.related {
+        for rel in &atom.related {
             tx.execute(
-                "INSERT OR IGNORE INTO related_commits (atom_id, related_hash) VALUES (?1, ?2)",
-                (atom_id, hash),
+                "INSERT OR IGNORE INTO related_commits (atom_id, related_hash, kind) VALUES (?1, ?2, ?3)",
+                (atom_id, &rel.commit_hash, rel.kind.to_string()),
             )?;
         }
 
@@ -784,13 +861,27 @@ impl IndexStore {
         Ok(rows)
     }
 
-    fn load_related(&self, atom_id: i64) -> Result<Vec<String>, super::IndexError> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT related_hash FROM related_commits WHERE atom_id = ?1")?;
+    fn load_related(
+        &self,
+        atom_id: i64,
+    ) -> Result<Vec<crate::atom::Relationship>, super::IndexError> {
+        use crate::atom::{Relationship, RelationshipKind};
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT related_hash, kind FROM related_commits WHERE atom_id = ?1",
+        )?;
         let rows = stmt
-            .query_map([atom_id], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?;
+            .query_map([atom_id], |row| {
+                let hash: String = row.get(0)?;
+                let kind_str: String = row.get(1)?;
+                let kind = kind_str
+                    .parse::<RelationshipKind>()
+                    .unwrap_or(RelationshipKind::RelatesTo);
+                Ok(Relationship {
+                    commit_hash: hash,
+                    kind,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
@@ -826,6 +917,23 @@ struct AtomRow {
     scope_risk: Option<String>,
     reversibility: Option<String>,
     source: String,
+}
+
+/// Compute a content hash for deduplication of constraints, rejections, and directives.
+///
+/// The hash is computed over the concatenation of `trailer_type` and the
+/// normalized text (lowercase, trimmed). Uses `DefaultHasher` for speed;
+/// collision resistance is acceptable for dedup purposes since false
+/// positives only suppress a duplicate display, not data loss.
+///
+/// NOTE: `DefaultHasher` is not guaranteed stable across Rust versions.
+/// If cross-version hash stability becomes important, replace with SHA-256
+/// (add the `sha2` crate).
+pub fn compute_content_hash(trailer_type: &str, text: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    trailer_type.hash(&mut hasher);
+    text.trim().to_lowercase().hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
 }
 
 /// Escape LIKE wildcards (`%`, `_`, `\`) in user input.
@@ -979,7 +1087,10 @@ mod tests {
             ],
             tested: vec!["Single expired token refresh (unit)".to_string()],
             not_tested: vec!["Auth service cold-start > 500ms behavior".to_string()],
-            related: vec!["b2c3d4e".to_string()],
+            related: vec![crate::atom::Relationship {
+                commit_hash: "b2c3d4e".to_string(),
+                kind: crate::atom::RelationshipKind::RelatesTo,
+            }],
             extensions: vec![("Custom-Key".to_string(), "custom value".to_string())],
             source: AtomSource::Trailer,
         }
@@ -1461,5 +1572,67 @@ mod tests {
         let store = IndexStore::open_or_create(&lory_dir);
         assert!(store.is_ok());
         assert!(lory_dir.join("index.db").exists());
+    }
+
+    // ── Test: content_hash ──────────────────────────────────────────────
+
+    #[test]
+    fn compute_content_hash_deterministic() {
+        let h1 = compute_content_hash("constraint", "Must not break API");
+        let h2 = compute_content_hash("constraint", "Must not break API");
+        assert_eq!(h1, h2, "same input should produce same hash");
+    }
+
+    #[test]
+    fn compute_content_hash_case_insensitive() {
+        let h1 = compute_content_hash("constraint", "Must Not Break API");
+        let h2 = compute_content_hash("constraint", "must not break api");
+        assert_eq!(h1, h2, "hash should be case-insensitive");
+    }
+
+    #[test]
+    fn compute_content_hash_trims_whitespace() {
+        let h1 = compute_content_hash("constraint", "Must not break API");
+        let h2 = compute_content_hash("constraint", "  Must not break API  ");
+        assert_eq!(h1, h2, "hash should trim whitespace");
+    }
+
+    #[test]
+    fn compute_content_hash_differs_by_type() {
+        let h1 = compute_content_hash("constraint", "some text");
+        let h2 = compute_content_hash("directive", "some text");
+        assert_ne!(h1, h2, "different trailer types should produce different hashes");
+    }
+
+    #[test]
+    fn content_hash_stored_on_insert() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+        let atom = full_test_atom();
+        store.insert_atom(&atom).unwrap();
+
+        let constraints = store.query_constraints("src/auth/").unwrap();
+        assert!(!constraints.is_empty());
+        for c in &constraints {
+            assert!(
+                c.content_hash.is_some(),
+                "content_hash should be populated on insert"
+            );
+        }
+
+        let rejections = store.query_rejections("src/auth/").unwrap();
+        for r in &rejections {
+            assert!(
+                r.content_hash.is_some(),
+                "content_hash should be populated on insert"
+            );
+        }
+
+        let directives = store.query_directives("src/auth/").unwrap();
+        for d in &directives {
+            assert!(
+                d.content_hash.is_some(),
+                "content_hash should be populated on insert"
+            );
+        }
     }
 }

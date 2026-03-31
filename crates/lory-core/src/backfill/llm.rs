@@ -60,9 +60,9 @@ impl fmt::Debug for AnthropicClient {
     }
 }
 
-/// Validate a model identifier: max 256 chars, no control characters.
+/// Validate a model identifier: non-empty, max 256 chars, no control characters.
 fn validate_model(model: &str, provider: &str) -> Result<(), super::BackfillError> {
-    if model.len() > 256 || model.chars().any(|c| c.is_control()) {
+    if model.is_empty() || model.len() > 256 || model.chars().any(|c| c.is_control()) {
         return Err(super::BackfillError::Llm {
             provider: provider.to_string(),
             status: 0,
@@ -469,5 +469,28 @@ mod tests {
         let prefix = result.strip_suffix("... [truncated]").unwrap();
         // Boundary should back up to 199 (before the multibyte char)
         assert_eq!(prefix.len(), 199);
+    }
+
+    #[test]
+    fn test_validate_model_accepts_valid_model() {
+        assert!(validate_model("claude-3-opus-20240229", "anthropic").is_ok());
+        assert!(validate_model("gpt-4", "openai").is_ok());
+    }
+
+    #[test]
+    fn test_validate_model_rejects_control_chars() {
+        let result = validate_model("claude\x00-3", "anthropic");
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("invalid model identifier"));
+    }
+
+    #[test]
+    fn test_validate_model_rejects_too_long() {
+        let long_model = "a".repeat(257);
+        let result = validate_model(&long_model, "openai");
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("invalid model identifier"));
     }
 }

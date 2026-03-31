@@ -20,7 +20,7 @@ pub struct Args {
     #[arg(long, default_value = "4000")]
     pub max_tokens: u32,
 
-    /// Only include atoms after this date (ISO 8601, e.g. 2024-01-01)
+    /// Only include atoms after this date (e.g. 2024-01-01, yesterday, '2 weeks ago')
     #[arg(long)]
     pub since: Option<String>,
 
@@ -30,22 +30,7 @@ pub struct Args {
 }
 
 pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
-    // Parse --since upfront so we fail fast on invalid dates
-    let since_dt = if let Some(ref since) = args.since {
-        let date = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d").map_err(|_| {
-            lory_core::git::GitError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("invalid --since date {since:?}: expected YYYY-MM-DD"),
-            ))
-        })?;
-        Some(
-            date.and_hms_opt(0, 0, 0)
-                .expect("midnight is always valid")
-                .and_utc(),
-        )
-    } else {
-        None
-    };
+    let since_dt = super::parse_since(&args.since)?;
 
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
     let query_paths = super::normalize_query_paths(&args.paths, &repo_root);
@@ -83,7 +68,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         return Ok(());
     }
 
-    let atoms: Vec<_> = all_atoms.iter().map(|sa| &sa.atom).collect();
-    println!("{}", format_atoms_scored(&atoms, args.format));
+    let scored_refs: Vec<_> = all_atoms.iter().collect();
+    println!("{}", format_atoms_scored(&scored_refs, args.format));
     Ok(())
 }

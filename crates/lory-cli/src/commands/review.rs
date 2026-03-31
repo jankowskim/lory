@@ -44,7 +44,14 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         (dc, "HEAD".to_string(), "staged".to_string())
     } else {
         let base = match &args.base {
-            Some(b) => b.clone(),
+            Some(b) => {
+                if !GitParser::validate_git_ref(b) {
+                    return Err(lory_core::LoryError::Git(
+                        lory_core::git::GitError::InvalidRef(b.clone()),
+                    ));
+                }
+                b.clone()
+            }
             None => parser.auto_merge_base()?,
         };
         let dc = parser.diff_between(&base, "HEAD")?;
@@ -81,12 +88,17 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let budgeted = apply_token_budget(output, args.max_tokens);
     println!("{budgeted}");
 
-    // Exit codes: 1 for violations, or warnings in strict mode.
+    // Return error for violations (or warnings in strict mode) so main()
+    // prints the error and exits with code 1.
     if report.violation_count > 0 {
-        std::process::exit(1);
+        return Err(lory_core::LoryError::Git(lory_core::git::GitError::Internal(
+            format!("review found {} violation(s)", report.violation_count),
+        )));
     }
     if args.strict && report.warning_count > 0 {
-        std::process::exit(1);
+        return Err(lory_core::LoryError::Git(lory_core::git::GitError::Internal(
+            format!("review found {} warning(s) (strict mode)", report.warning_count),
+        )));
     }
 
     Ok(())

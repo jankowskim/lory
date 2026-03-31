@@ -53,13 +53,34 @@
 //! | `Directive`     | Free text                         | `directives`         |
 //! | `Tested`        | Free text                         | `tested`             |
 //! | `Not-tested`    | Free text                         | `not_tested`         |
-//! | `Related`       | Commit hash (short or full)       | `related`            |
+//! | `Related`       | Commit hash (short or full)       | `related` (RelatesTo)  |
+//! | `Supersedes`    | Commit hash (short or full)       | `related` (Supersedes) |
+//! | `Duplicates`    | Commit hash (short or full)       | `related` (Duplicates) |
+//! | `Contradicts`   | Commit hash (short or full)       | `related` (Contradicts)|
 
 use std::str::FromStr;
 
 use tracing::warn;
 
-use crate::atom::{AtomSource, Author, Confidence, LoryAtom, Rejection, Reversibility, ScopeRisk};
+use crate::atom::{
+    AtomSource, Author, Confidence, LoryAtom, Rejection, Relationship, RelationshipKind,
+    Reversibility, ScopeRisk,
+};
+
+/// Map a trailer key to a `RelationshipKind`, if it is a known relationship key.
+fn match_relationship_key(key: &str) -> Option<RelationshipKind> {
+    if key.eq_ignore_ascii_case("related") {
+        Some(RelationshipKind::RelatesTo)
+    } else if key.eq_ignore_ascii_case("supersedes") {
+        Some(RelationshipKind::Supersedes)
+    } else if key.eq_ignore_ascii_case("duplicates") {
+        Some(RelationshipKind::Duplicates)
+    } else if key.eq_ignore_ascii_case("contradicts") {
+        Some(RelationshipKind::Contradicts)
+    } else {
+        None
+    }
+}
 
 /// A single parsed trailer key-value pair.
 ///
@@ -269,8 +290,11 @@ pub(crate) fn apply_trailers(atom: &mut LoryAtom, trailers: &[Trailer]) {
             atom.tested.push(trailer.value.clone());
         } else if key.eq_ignore_ascii_case("not-tested") {
             atom.not_tested.push(trailer.value.clone());
-        } else if key.eq_ignore_ascii_case("related") {
-            atom.related.push(trailer.value.clone());
+        } else if let Some(kind) = match_relationship_key(key) {
+            atom.related.push(Relationship {
+                commit_hash: trailer.value.clone(),
+                kind,
+            });
         } else {
             atom.extensions
                 .push((trailer.key.clone(), trailer.value.clone()));
@@ -745,7 +769,9 @@ Tested: Unit tests for edge cases";
         assert_eq!(atom.directives.len(), 1);
         assert_eq!(atom.tested.len(), 1);
         assert_eq!(atom.not_tested.len(), 1);
-        assert_eq!(atom.related, vec!["b2c3d4e"]);
+        assert_eq!(atom.related.len(), 1);
+        assert_eq!(atom.related[0].commit_hash, "b2c3d4e");
+        assert_eq!(atom.related[0].kind, RelationshipKind::RelatesTo);
         assert!(atom.extensions.is_empty());
     }
 
@@ -1173,5 +1199,116 @@ Confidence: high";
         let reparsed = parse_trailers(&format!("Subject\n\n{formatted}"));
         assert_eq!(reparsed.len(), 1);
         assert_eq!(reparsed[0].value, "Note: this has colons: many of them");
+    }
+
+    // ── Typed relationship trailers ─────────────────────────────────
+
+    #[test]
+    fn apply_trailers_parses_supersedes_trailer() {
+        let trailers = vec![Trailer {
+            key: "Supersedes".to_string(),
+            value: "abc1234".to_string(),
+        }];
+        let mut atom = message_to_atom(
+            "Subject\n\nbody",
+            "def5678",
+            test_timestamp(),
+            test_author(),
+            vec![],
+            AtomSource::Trailer,
+        );
+        apply_trailers(&mut atom, &trailers);
+        assert_eq!(atom.related.len(), 1);
+        assert_eq!(atom.related[0].commit_hash, "abc1234");
+        assert_eq!(
+            atom.related[0].kind,
+            RelationshipKind::Supersedes
+        );
+    }
+
+    #[test]
+    fn apply_trailers_parses_contradicts_trailer() {
+        let trailers = vec![Trailer {
+            key: "Contradicts".to_string(),
+            value: "abc1234".to_string(),
+        }];
+        let mut atom = message_to_atom(
+            "Subject\n\nbody",
+            "def5678",
+            test_timestamp(),
+            test_author(),
+            vec![],
+            AtomSource::Trailer,
+        );
+        apply_trailers(&mut atom, &trailers);
+        assert_eq!(atom.related.len(), 1);
+        assert_eq!(atom.related[0].commit_hash, "abc1234");
+        assert_eq!(
+            atom.related[0].kind,
+            RelationshipKind::Contradicts
+        );
+    }
+
+    #[test]
+    fn apply_trailers_parses_duplicates_trailer() {
+        let trailers = vec![Trailer {
+            key: "Duplicates".to_string(),
+            value: "abc1234".to_string(),
+        }];
+        let mut atom = message_to_atom(
+            "Subject\n\nbody",
+            "def5678",
+            test_timestamp(),
+            test_author(),
+            vec![],
+            AtomSource::Trailer,
+        );
+        apply_trailers(&mut atom, &trailers);
+        assert_eq!(atom.related.len(), 1);
+        assert_eq!(atom.related[0].commit_hash, "abc1234");
+        assert_eq!(
+            atom.related[0].kind,
+            RelationshipKind::Duplicates
+        );
+    }
+
+    #[test]
+    fn apply_trailers_parses_mixed_relationship_types() {
+        let trailers = vec![
+            Trailer {
+                key: "Related".to_string(),
+                value: "aaa1111".to_string(),
+            },
+            Trailer {
+                key: "Supersedes".to_string(),
+                value: "bbb2222".to_string(),
+            },
+            Trailer {
+                key: "Contradicts".to_string(),
+                value: "ccc3333".to_string(),
+            },
+        ];
+        let mut atom = message_to_atom(
+            "Subject\n\nbody",
+            "def5678",
+            test_timestamp(),
+            test_author(),
+            vec![],
+            AtomSource::Trailer,
+        );
+        apply_trailers(&mut atom, &trailers);
+        assert_eq!(atom.related.len(), 3);
+        assert_eq!(
+            atom.related[0].kind,
+            RelationshipKind::RelatesTo
+        );
+        assert_eq!(
+            atom.related[1].kind,
+            RelationshipKind::Supersedes
+        );
+        assert_eq!(
+            atom.related[2].kind,
+            RelationshipKind::Contradicts
+        );
     }
 }

@@ -39,7 +39,8 @@ pub mod trailer;
 
 /// Re-export the core data types for convenience.
 pub use atom::{
-    AtomSource, Author, CommitHash, Confidence, LoryAtom, Rejection, Reversibility, ScopeRisk,
+    AtomSource, Author, Confidence, LoryAtom, Rejection, Relationship, RelationshipKind,
+    Reversibility, ScopeRisk,
 };
 
 /// Unified error type for all lory-core operations.

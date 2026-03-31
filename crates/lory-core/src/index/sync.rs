@@ -54,16 +54,17 @@ impl IndexSync {
         &mut self.store
     }
 
+    /// Default chunk size used by [`full_scan`](Self::full_scan) when
+    /// processing atoms in batches to bound peak memory.
+    const FULL_SCAN_CHUNK_SIZE: usize = 500;
+
     /// Perform a full scan of the entire git history.
     ///
-    /// Calls `GitParser::walk_all()` then `IndexStore::insert_atoms()`.
-    /// Updates `sync_state` to record HEAD as the last indexed commit.
-    ///
-    /// **Memory note:** This method collects all atoms into a `Vec` before
-    /// inserting. For very large repositories this may consume significant
-    /// memory. A future optimisation could use a chunked / streaming
-    /// approach (e.g. `walk_all_chunked`) that yields atoms in batches and
-    /// inserts each batch incrementally, keeping peak memory bounded.
+    /// Uses [`GitParser::walk_all_chunked`] to process atoms in batches of
+    /// [`FULL_SCAN_CHUNK_SIZE`](Self::FULL_SCAN_CHUNK_SIZE), keeping peak
+    /// memory bounded regardless of repository size. Each chunk is inserted
+    /// via [`IndexStore::insert_atoms`] as it arrives; sync state is updated
+    /// once after all chunks have been processed.
     pub fn full_scan(&mut self) -> Result<SyncReport, super::IndexError> {
         let Some(head_commit) = self.parser.head_commit_hash()? else {
             // Empty repo — nothing to index.
@@ -75,34 +76,29 @@ impl IndexSync {
             });
         };
 
-        let atoms = self.parser.walk_all()?;
-        let atoms_added = atoms.len();
+        let mut atoms_added: usize = 0;
 
-        // Count existing atoms before insert to compute total after.
-        let existing = self.store.atom_count()?;
-        // Upper bound: existing + new (some may be duplicates).
-        let total_estimate = existing + atoms_added;
-
-        self.store.insert_atoms_and_update_sync(
-            &atoms,
-            &SyncState {
-                last_commit: head_commit.clone(),
-                last_sync: chrono::Utc::now().to_rfc3339(),
-                total_atoms: total_estimate,
+        // Process atoms in chunks to bound peak memory.
+        // We need to move `store` out temporarily because the closure
+        // borrows it mutably while `parser` is also borrowed.
+        let store = &mut self.store;
+        self.parser.walk_all_chunked(
+            Self::FULL_SCAN_CHUNK_SIZE,
+            |chunk| {
+                atoms_added += chunk.len();
+                store
+                    .insert_atoms(&chunk)
+                    .map_err(|e| crate::git::GitError::Internal(e.to_string()))
             },
         )?;
 
-        // Get the actual count (some atoms may have been duplicates).
+        // Update sync state once after all chunks are processed.
         let total_atoms = self.store.atom_count()?;
-
-        // Update with accurate count if estimate was wrong.
-        if total_atoms != total_estimate {
-            self.store.update_sync_state(&SyncState {
-                last_commit: head_commit.clone(),
-                last_sync: chrono::Utc::now().to_rfc3339(),
-                total_atoms,
-            })?;
-        }
+        self.store.update_sync_state(&SyncState {
+            last_commit: head_commit.clone(),
+            last_sync: chrono::Utc::now().to_rfc3339(),
+            total_atoms,
+        })?;
 
         Ok(SyncReport {
             atoms_added,

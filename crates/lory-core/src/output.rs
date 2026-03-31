@@ -8,7 +8,29 @@
 ///
 /// Handles CSI sequences (ESC [ ... letter), bare ESC, ASCII control chars
 /// (0x00–0x1F except newline and tab), and C1 control chars (U+0080–U+009F).
-pub fn sanitize(s: &str) -> String {
+///
+/// Returns `Cow::Borrowed` when the input is already clean (no allocation),
+/// or `Cow::Owned` with a freshly sanitized string otherwise.
+pub fn sanitize(s: &str) -> std::borrow::Cow<'_, str> {
+    // Fast path: pre-scan to check if any characters need stripping.
+    let needs_sanitize = s.chars().any(|c| {
+        c == '\x1b'
+            || (c.is_ascii_control() && c != '\n' && c != '\t')
+            || ('\u{0080}'..='\u{009F}').contains(&c)
+            || matches!(
+                c,
+                '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{FEFF}'
+            )
+    });
+
+    if !needs_sanitize {
+        return std::borrow::Cow::Borrowed(s);
+    }
+
+    // Slow path: allocate and filter.
     let mut result = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -25,7 +47,7 @@ pub fn sanitize(s: &str) -> String {
                 }
             }
             // OSC (']'), DCS ('P'), APC ('_'), PM ('^') — consume until BEL or ST (ESC \)
-            else if matches!(chars.peek(), Some(&']') | Some(&'P') | Some(&'_') | Some(&'^'))
+            else if matches!(chars.peek(), Some(']' | 'P' | '_' | '^'))
             {
                 chars.next(); // consume the introducer character
                 while let Some(&next) = chars.peek() {
@@ -65,7 +87,7 @@ pub fn sanitize(s: &str) -> String {
         }
         result.push(c);
     }
-    result
+    std::borrow::Cow::Owned(result)
 }
 
 /// Approximate chars per token (conservative, from spec Section 7.2).

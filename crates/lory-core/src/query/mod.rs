@@ -19,6 +19,7 @@
 //! - [`budget`] — Token estimation and budget trimming
 
 pub mod budget;
+pub mod compact;
 pub mod engine;
 pub mod scoring;
 

@@ -242,7 +242,11 @@ mod tests {
     }
 
     fn scored(atom: LoryAtom, score: f64) -> ScoredAtom {
-        ScoredAtom { atom, score }
+        ScoredAtom {
+            atom,
+            score,
+            compacted: false,
+        }
     }
 
     fn atom_with_constraints(n: usize) -> LoryAtom {

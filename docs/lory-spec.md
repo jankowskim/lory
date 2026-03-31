@@ -561,7 +561,7 @@ When a Lory-enabled repo is entered, agents can discover the tool through:
     "stale": "lory stale [--older-than <days>] — flag outdated assumptions",
     "commit": "lory commit --from-json <json> — create lory-enriched commit",
     "validate": "lory validate [--count <n>] — check recent commits",
-    "review": "lory review [path] — enforce constraints before commit"
+    "review": "lory review [--base <ref>|--staged] — check changes against decision context"
   },
   "trailer_vocabulary": {
     "Constraint": "Rules that shaped a decision",
@@ -769,7 +769,7 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
       "type": "object",
       "properties": {
         "path": { "type": "string", "description": "File or directory path relative to repo root" },
-        "max_tokens": { "type": "integer", "description": "Maximum output tokens (default: 4000)" },
+        "max_tokens": { "type": "integer", "description": "Maximum output tokens (default: 4000, max: 32000)" },
         "since": { "type": "string", "description": "Only include atoms after this ISO date" }
       },
       "required": ["path"]
@@ -812,7 +812,7 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
   },
   {
     "name": "lory_stale",
-    "description": "Find constraints and assumptions that may be outdated. Use for knowledge hygiene.",
+    "description": "Find constraints and assumptions that may be outdated. Use for knowledge hygiene. Whole-repo scans limited to 1,000 atoms; specify path to narrow scope.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -852,7 +852,8 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
         "reversibility": { "type": "string", "enum": ["clean", "migration-needed", "irreversible"] },
         "directives": { "type": "array", "items": { "type": "string" } },
         "tested": { "type": "array", "items": { "type": "string" } },
-        "not_tested": { "type": "array", "items": { "type": "string" } }
+        "not_tested": { "type": "array", "items": { "type": "string" } },
+        "files": { "type": "array", "items": { "type": "string" }, "description": "Specific files to commit (default: all staged files)" }
       },
       "required": ["intent"]
     }

@@ -1,0 +1,25 @@
+# Performance benchmarks — separate from the main CI workflow.
+#
+# These tests create large fixture repos (1000+ commits) and assert wall-clock
+# timing budgets, so they are too slow and environment-sensitive for every PR.
+# Run them nightly and on-demand instead.
+
+name: Performance Benchmarks
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Every day at 03:00 UTC
+    - cron: "0 3 * * *"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  performance-benchmarks:
+    name: Performance Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p lory-cli --test performance_test -- --ignored --test-threads=1

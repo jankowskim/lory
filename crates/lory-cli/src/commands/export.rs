@@ -1,0 +1,106 @@
+//! `lory export` — export decision context as JSONL or human-readable text.
+//!
+//! Useful for sharing decision context between repos, archiving, or piping into
+//! external tools. Default format is JSONL (one JSON object per line).
+
+use std::collections::HashSet;
+
+use clap::Args as ClapArgs;
+use lory_core::output::sanitize;
+
+use super::Format;
+
+#[derive(Debug, ClapArgs)]
+pub struct Args {
+    /// File paths to export context for (default: entire repo)
+    #[arg(default_value = ".")]
+    pub paths: Vec<String>,
+
+    /// Only include atoms after this date (e.g. 2024-01-01, yesterday, '2 weeks ago')
+    #[arg(long)]
+    pub since: Option<String>,
+
+    /// Filter by trailer type: constraint, rejection, directive (default: all)
+    #[arg(long)]
+    pub trailer_type: Option<TrailerFilter>,
+
+    /// Output format (default: json for JSONL)
+    #[arg(long, value_enum, default_value_t = Format::Json)]
+    pub format: Format,
+}
+
+/// Supported trailer type filters for export.
+#[derive(Debug, Clone, clap::ValueEnum)]
+pub enum TrailerFilter {
+    Constraint,
+    Rejection,
+    Directive,
+}
+
+pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
+    let since_dt = super::parse_since(&args.since)?;
+
+    let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
+    let query_paths = super::normalize_query_paths(&args.paths, &repo_root);
+
+    let opts = lory_core::query::engine::QueryOpts {
+        max_tokens: Some(u32::MAX), // no budget limit for export
+        since: since_dt,
+        ..Default::default()
+    };
+
+    // Deduplicate atoms across query paths by commit hash
+    let mut seen = HashSet::new();
+
+    for qp in &query_paths {
+        let result = engine.context(qp, &opts)?;
+        for sa in &result.atoms {
+            let atom = &sa.atom;
+
+            // Skip duplicates from overlapping paths
+            if !seen.insert(atom.commit_hash.clone()) {
+                continue;
+            }
+
+            // Apply trailer type filter
+            if let Some(ref tt) = args.trailer_type {
+                let has_matching = match tt {
+                    TrailerFilter::Constraint => !atom.constraints.is_empty(),
+                    TrailerFilter::Rejection => !atom.rejected.is_empty(),
+                    TrailerFilter::Directive => !atom.directives.is_empty(),
+                };
+                if !has_matching {
+                    continue;
+                }
+            }
+
+            match args.format {
+                Format::Json => {
+                    let json = serde_json::to_string(atom).map_err(|e| {
+                        lory_core::git::GitError::Io(std::io::Error::other(format!(
+                            "JSON serialization failed for {}: {e}",
+                            atom.commit_hash
+                        )))
+                    })?;
+                    println!("{json}");
+                }
+                _ => {
+                    let short = &atom.commit_hash[..7.min(atom.commit_hash.len())];
+                    let date = atom.timestamp.format("%Y-%m-%d");
+                    println!("[{date} {short}] {}", sanitize(&atom.intent));
+                    for c in &atom.constraints {
+                        println!("  C: {}", sanitize(c));
+                    }
+                    for r in &atom.rejected {
+                        println!("  R: {} -> {}", sanitize(&r.alternative), sanitize(&r.reason));
+                    }
+                    for d in &atom.directives {
+                        println!("  D: {}", sanitize(d));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}

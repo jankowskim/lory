@@ -405,7 +405,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ReviewParams>,
     ) -> Result<CallToolResult, McpError> {
-        let result = {
+        {
             let engine = self.lock_engine()?;
             review::lory_review(
                 &engine,
@@ -413,8 +413,7 @@ impl LoryServer {
                 params.base.as_deref(),
                 params.staged.unwrap_or(false),
             )
-        }; // lock drops here
-        result
+        } // lock drops here
     }
 }
 

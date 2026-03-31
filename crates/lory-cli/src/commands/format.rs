@@ -16,33 +16,39 @@ use std::fmt::Write;
 
 use lory_core::LoryAtom;
 use lory_core::query::engine::{
-    ConstraintResult, CoverageReport, DirectiveResult, RejectionResult,
+    ConstraintResult, CoverageReport, DirectiveResult, RejectionResult, ScoredAtom,
 };
 use lory_core::review::{FindingKind, ReviewReport, ReviewSeverity};
 
 use super::Format;
 
-/// Format a slice of atom references according to the chosen output format.
+/// Format a slice of scored atom references according to the chosen output format.
+///
+/// When `ScoredAtom::compacted` is true, a `[compacted]` marker is appended
+/// to the header line (human format) or prefix line (compact format).
 ///
 /// Returns a string without trailing newline — callers should use `println!`.
-pub fn format_atoms_scored(atoms: &[&LoryAtom], format: Format) -> String {
+pub fn format_atoms_scored(scored_atoms: &[&ScoredAtom], format: Format) -> String {
     let raw = match format {
         Format::Human => {
-            let mut out = String::with_capacity(atoms.len() * 200);
-            for (i, atom) in atoms.iter().enumerate() {
+            let mut out = String::with_capacity(scored_atoms.len() * 200);
+            for (i, sa) in scored_atoms.iter().enumerate() {
                 if i > 0 {
                     out.push('\n');
                 }
-                format_human_atom(&mut out, atom);
+                format_human_atom(&mut out, &sa.atom, sa.compacted);
             }
             out
         }
-        Format::Json => serde_json::to_string_pretty(atoms)
-            .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string()),
+        Format::Json => {
+            let atoms: Vec<&LoryAtom> = scored_atoms.iter().map(|sa| &sa.atom).collect();
+            serde_json::to_string_pretty(&atoms)
+                .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
+        }
         Format::Compact => {
-            let mut out = String::with_capacity(atoms.len() * 200);
-            for atom in atoms {
-                format_compact_atom(&mut out, atom);
+            let mut out = String::with_capacity(scored_atoms.len() * 200);
+            for sa in scored_atoms {
+                format_compact_atom(&mut out, &sa.atom, sa.compacted);
             }
             out
         }
@@ -393,10 +399,11 @@ fn format_timestamp_date(timestamp: &str) -> String {
 ///   ⚠ Error handling is intentionally broad
 /// Confidence: high | Scope risk: narrow | Reversibility: clean
 /// ```
-fn format_human_atom(out: &mut String, atom: &LoryAtom) {
+fn format_human_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
     let short_hash = &atom.commit_hash[..7.min(atom.commit_hash.len())];
     let date = atom.timestamp.format("%Y-%m-%d");
-    let _ = writeln!(out, "═══ {short_hash} ({date}) ═══");
+    let compacted_tag = if compacted { " [compacted]" } else { "" };
+    let _ = writeln!(out, "═══ {short_hash} ({date}){compacted_tag} ═══");
     let _ = writeln!(out, "{}", sanitize(&atom.intent));
 
     if let Some(ref body) = atom.body {
@@ -443,6 +450,14 @@ fn format_human_atom(out: &mut String, atom: &LoryAtom) {
         }
     }
 
+    if !atom.related.is_empty() {
+        out.push_str("Related:\n");
+        for rel in &atom.related {
+            let short = &rel.commit_hash[..7.min(rel.commit_hash.len())];
+            let _ = writeln!(out, "  -> {} ({})", short, rel.kind);
+        }
+    }
+
     let mut meta = Vec::new();
     if let Some(ref c) = atom.confidence {
         meta.push(format!("Confidence: {c}"));
@@ -458,10 +473,15 @@ fn format_human_atom(out: &mut String, atom: &LoryAtom) {
     }
 }
 
-fn format_compact_atom(out: &mut String, atom: &LoryAtom) {
+fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
     let short_hash = &atom.commit_hash[..7.min(atom.commit_hash.len())];
     let date = atom.timestamp.format("%Y-%m-%d");
-    let _ = writeln!(out, "[{date} {short_hash}] {}", sanitize(&atom.intent));
+    let compacted_tag = if compacted { " [compacted]" } else { "" };
+    let _ = writeln!(
+        out,
+        "[{date} {short_hash}]{compacted_tag} {}",
+        sanitize(&atom.intent)
+    );
 
     for c in &atom.constraints {
         let _ = writeln!(out, "  C: {}", sanitize(c));
@@ -485,6 +505,11 @@ fn format_compact_atom(out: &mut String, atom: &LoryAtom) {
     }
     for t in &atom.not_tested {
         let _ = writeln!(out, "  NT: {}", sanitize(t));
+    }
+
+    for rel in &atom.related {
+        let short = &rel.commit_hash[..7.min(rel.commit_hash.len())];
+        let _ = writeln!(out, "  {}: {short}", rel.kind.compact_tag());
     }
 
     let mut meta = Vec::new();
@@ -703,7 +728,7 @@ mod tests {
     fn format_human_atom_contains_header_line() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_human_atom(&mut out, &atom);
+        format_human_atom(&mut out, &atom, false);
         assert!(out.contains("═══ a1b2c3d (2024-03-15) ═══"));
     }
 
@@ -711,7 +736,7 @@ mod tests {
     fn format_human_atom_contains_intent_and_body() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_human_atom(&mut out, &atom);
+        format_human_atom(&mut out, &atom, false);
         assert!(out.contains("Prevent silent session drops"));
         assert!(out.contains("Auth service returns inconsistent status codes."));
     }
@@ -720,7 +745,7 @@ mod tests {
     fn format_human_atom_contains_constraints_section() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_human_atom(&mut out, &atom);
+        format_human_atom(&mut out, &atom, false);
         assert!(out.contains("Constraints:\n"));
         assert!(out.contains("  • Auth service does not support token introspection"));
     }
@@ -729,7 +754,7 @@ mod tests {
     fn format_human_atom_contains_rejected_section() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_human_atom(&mut out, &atom);
+        format_human_atom(&mut out, &atom, false);
         assert!(out.contains("Rejected alternatives:\n"));
         assert!(out.contains("  ✗ Extend token TTL to 24h → security policy violation"));
     }
@@ -738,7 +763,7 @@ mod tests {
     fn format_human_atom_contains_directives_section() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_human_atom(&mut out, &atom);
+        format_human_atom(&mut out, &atom, false);
         assert!(out.contains("Directives:\n"));
         assert!(out.contains("  ⚠ Error handling intentionally broad"));
     }
@@ -747,7 +772,7 @@ mod tests {
     fn format_human_atom_contains_metadata_line() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_human_atom(&mut out, &atom);
+        format_human_atom(&mut out, &atom, false);
         assert!(out.contains("Confidence: high | Scope risk: narrow | Reversibility: clean"));
     }
 
@@ -778,7 +803,7 @@ mod tests {
             source: AtomSource::Trailer,
         };
         let mut out = String::new();
-        format_human_atom(&mut out, &atom);
+        format_human_atom(&mut out, &atom, false);
         assert!(!out.contains("Constraints:"));
         assert!(!out.contains("Rejected alternatives:"));
         assert!(!out.contains("Directives:"));
@@ -791,7 +816,7 @@ mod tests {
     fn format_compact_atom_has_date_hash_prefix() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_compact_atom(&mut out, &atom);
+        format_compact_atom(&mut out, &atom, false);
         assert!(out.contains("[2024-03-15 a1b2c3d] Prevent silent session drops"));
     }
 
@@ -799,7 +824,7 @@ mod tests {
     fn format_compact_atom_has_c_r_d_prefixes() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_compact_atom(&mut out, &atom);
+        format_compact_atom(&mut out, &atom, false);
         assert!(out.contains("  C: Auth service does not support token introspection"));
         assert!(out.contains("  R: Extend token TTL to 24h → security policy violation"));
         assert!(out.contains("  D: Error handling intentionally broad"));
@@ -809,7 +834,7 @@ mod tests {
     fn format_compact_atom_has_metadata() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_compact_atom(&mut out, &atom);
+        format_compact_atom(&mut out, &atom, false);
         assert!(out.contains("confidence=high"));
         assert!(out.contains("scope-risk=narrow"));
         assert!(out.contains("reversibility=clean"));
@@ -819,7 +844,7 @@ mod tests {
     fn format_compact_atom_has_t_nt_prefixes() {
         let atom = make_full_atom();
         let mut out = String::new();
-        format_compact_atom(&mut out, &atom);
+        format_compact_atom(&mut out, &atom, false);
         assert!(out.contains("  T: Token refresh under network partition"));
         assert!(out.contains("  NT: Concurrent session eviction"));
     }
@@ -895,6 +920,7 @@ mod tests {
                 commit_hash: "a1b2c3d4e5f6789".to_string(),
                 timestamp: "2024-03-15T10:30:00Z".to_string(),
                 confidence: Some("high".to_string()),
+                content_hash: None,
             },
             is_stale: false,
         }];
@@ -916,6 +942,7 @@ mod tests {
                 commit_hash: "a1b2c3d4e5f6789".to_string(),
                 timestamp: "2024-01-01T00:00:00Z".to_string(),
                 confidence: None,
+                content_hash: None,
             },
             is_stale: true,
         }];

@@ -62,7 +62,7 @@ pub fn format_context_result(
 
     let mut out = String::new();
     for sa in &result.atoms {
-        format_compact_atom(&mut out, &sa.atom);
+        format_compact_atom(&mut out, &sa.atom, sa.compacted);
     }
 
     if result.omitted_count > 0 {
@@ -152,10 +152,15 @@ pub fn format_directives_result(
 
 // ── Compact formatters (mirrors lory-cli format.rs, compact mode) ───
 
-fn format_compact_atom(out: &mut String, atom: &LoryAtom) {
+fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
     let short_hash = &atom.commit_hash[..7.min(atom.commit_hash.len())];
     let date = atom.timestamp.format("%Y-%m-%d");
-    let _ = writeln!(out, "[{date} {short_hash}] {}", sanitize(&atom.intent));
+    let compacted_tag = if compacted { " [compacted]" } else { "" };
+    let _ = writeln!(
+        out,
+        "[{date} {short_hash}]{compacted_tag} {}",
+        sanitize(&atom.intent)
+    );
 
     for c in &atom.constraints {
         let _ = writeln!(out, "  C: {}", sanitize(c));
@@ -172,6 +177,11 @@ fn format_compact_atom(out: &mut String, atom: &LoryAtom) {
 
     for d in &atom.directives {
         let _ = writeln!(out, "  D: {}", sanitize(d));
+    }
+
+    for rel in &atom.related {
+        let short = &rel.commit_hash[..7.min(rel.commit_hash.len())];
+        let _ = writeln!(out, "  {}: {short}", rel.kind.compact_tag());
     }
 
     let mut meta = Vec::new();
