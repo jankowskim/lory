@@ -224,7 +224,7 @@ mod tests {
                 name: "Test".to_string(),
                 email: "t@t.com".to_string(),
             },
-            files_changed: files.iter().map(|f| PathBuf::from(f)).collect(),
+            files_changed: files.iter().map(PathBuf::from).collect(),
             intent: intent.to_string(),
             body: None,
             constraints: vec![],

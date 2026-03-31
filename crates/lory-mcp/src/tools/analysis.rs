@@ -12,7 +12,7 @@ use std::path::Path;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
-use lory_core::output::sanitize;
+use lory_core::output::{sanitize, short_hash};
 use lory_core::stale::{StaleFinding, StaleReason};
 
 /// Find stale constraints from pre-loaded atoms and config.
@@ -70,7 +70,7 @@ pub fn format_coverage_result(
 fn format_stale_compact(findings: &[StaleFinding]) -> String {
     let mut out = String::new();
     for f in findings {
-        let short_hash = &f.atom.commit_hash[..7.min(f.atom.commit_hash.len())];
+        let short_hash = short_hash(&f.atom.commit_hash, 7);
         let date = f.atom.timestamp.format("%Y-%m-%d");
 
         let label = match &f.reason {

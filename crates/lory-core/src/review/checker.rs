@@ -10,6 +10,7 @@ use std::fmt::Write;
 
 use crate::git::DiffContent;
 use crate::index::IndexError;
+use crate::output::short_hash;
 use crate::query::engine::QueryEngine;
 use crate::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
 use crate::stale::detector::extract_keywords;
@@ -128,7 +129,7 @@ pub fn run_review(
                 let mut explanation = format!(
                     "Constraint \"{}\" from {} may be violated by changes to {}",
                     cr.record.content,
-                    &cr.record.commit_hash[..7.min(cr.record.commit_hash.len())],
+                    short_hash(&cr.record.commit_hash, 7),
                     path,
                 );
                 if cr.is_stale {
@@ -137,11 +138,10 @@ pub fn run_review(
                         "%Y-%m-%d",
                     ) {
                         let days = (today - ts).num_days();
-                        write!(
+                        let _ = write!(
                             explanation,
                             " (note: this constraint is {days} days old and may be outdated)"
-                        )
-                        .unwrap();
+                        );
                     }
                 }
                 findings.push(ReviewFinding {
@@ -182,7 +182,7 @@ pub fn run_review(
                     "Rejected alternative \"{}\" (reason: \"{}\") from {} may be re-implemented in {}",
                     rr.record.alternative,
                     rr.record.reason,
-                    &rr.record.commit_hash[..7.min(rr.record.commit_hash.len())],
+                    short_hash(&rr.record.commit_hash, 7),
                     path,
                 );
                 findings.push(ReviewFinding {
@@ -209,7 +209,7 @@ pub fn run_review(
             }
             let explanation = format!(
                 "Directive from {} applies to modified file {}",
-                &dr.record.commit_hash[..7.min(dr.record.commit_hash.len())],
+                short_hash(&dr.record.commit_hash, 7),
                 path,
             );
             findings.push(ReviewFinding {
@@ -286,7 +286,7 @@ mod tests {
                 name: "Test".to_string(),
                 email: "test@example.com".to_string(),
             },
-            files_changed: files.iter().map(|f| PathBuf::from(f)).collect(),
+            files_changed: files.iter().map(PathBuf::from).collect(),
             intent: "Test commit".to_string(),
             body: None,
             constraints: constraints.iter().map(|s| s.to_string()).collect(),

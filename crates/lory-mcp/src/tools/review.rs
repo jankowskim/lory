@@ -13,7 +13,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
 use lory_core::git::parser::GitParser;
-use lory_core::output::sanitize;
+use lory_core::output::{sanitize, short_hash};
 use lory_core::query::engine::QueryEngine;
 use lory_core::review::{FindingKind, ReviewSeverity};
 
@@ -81,11 +81,13 @@ pub fn lory_review(
                 commit_hash,
                 ..
             } => {
-                let short = &commit_hash[..7.min(commit_hash.len())];
+                let short = short_hash(commit_hash, 7);
                 let _ = writeln!(
                     out,
                     "{severity} {}: C \"{}\" ({short}) score={:.2}",
-                    sanitize(&finding.diff_path), sanitize(content), finding.match_score,
+                    sanitize(&finding.diff_path),
+                    sanitize(content),
+                    finding.match_score,
                 );
             }
             FindingKind::RejectionReimplemented {
@@ -94,11 +96,14 @@ pub fn lory_review(
                 commit_hash,
                 ..
             } => {
-                let short = &commit_hash[..7.min(commit_hash.len())];
+                let short = short_hash(commit_hash, 7);
                 let _ = writeln!(
                     out,
                     "{severity} {}: R \"{}\" | \"{}\" ({short}) score={:.2}",
-                    sanitize(&finding.diff_path), sanitize(alternative), sanitize(reason), finding.match_score,
+                    sanitize(&finding.diff_path),
+                    sanitize(alternative),
+                    sanitize(reason),
+                    finding.match_score,
                 );
             }
             FindingKind::DirectiveRelevant {
@@ -106,11 +111,12 @@ pub fn lory_review(
                 commit_hash,
                 ..
             } => {
-                let short = &commit_hash[..7.min(commit_hash.len())];
+                let short = short_hash(commit_hash, 7);
                 let _ = writeln!(
                     out,
                     "{severity} {}: D \"{}\" ({short})",
-                    sanitize(&finding.diff_path), sanitize(content),
+                    sanitize(&finding.diff_path),
+                    sanitize(content),
                 );
             }
         }

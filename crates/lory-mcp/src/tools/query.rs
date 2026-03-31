@@ -19,14 +19,10 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
 use lory_core::LoryAtom;
-use lory_core::query::engine::{
-    ConstraintResult, DirectiveResult, QueryResult, RejectionResult,
-};
+use lory_core::query::engine::{ConstraintResult, DirectiveResult, QueryResult, RejectionResult};
 
 /// Parse an optional ISO date string into a `chrono::DateTime<Utc>`.
-pub fn parse_since(
-    since: Option<&str>,
-) -> Result<Option<chrono::DateTime<chrono::Utc>>, McpError> {
+pub fn parse_since(since: Option<&str>) -> Result<Option<chrono::DateTime<chrono::Utc>>, McpError> {
     since
         .map(|s| {
             chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
@@ -153,7 +149,7 @@ pub fn format_directives_result(
 // ── Compact formatters (mirrors lory-cli format.rs, compact mode) ───
 
 fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
-    let short_hash = &atom.commit_hash[..7.min(atom.commit_hash.len())];
+    let short_hash = short_hash(&atom.commit_hash, 7);
     let date = atom.timestamp.format("%Y-%m-%d");
     let compacted_tag = if compacted { " [compacted]" } else { "" };
     let _ = writeln!(
@@ -180,7 +176,7 @@ fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
     }
 
     for rel in &atom.related {
-        let short = &rel.commit_hash[..7.min(rel.commit_hash.len())];
+        let short = lory_core::output::short_hash(&rel.commit_hash, 7);
         let _ = writeln!(out, "  {}: {short}", rel.kind.compact_tag());
     }
 
@@ -202,8 +198,8 @@ fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
 fn format_constraints_compact(results: &[ConstraintResult]) -> String {
     let mut out = String::new();
     for cr in results {
-        let short_hash = &cr.record.commit_hash[..7.min(cr.record.commit_hash.len())];
-        let date = format_timestamp_date(&cr.record.timestamp);
+        let short_hash = short_hash(&cr.record.commit_hash, 7);
+        let date = extract_date(&cr.record.timestamp);
         let stale = if cr.is_stale { " [stale]" } else { "" };
         let _ = writeln!(
             out,
@@ -217,8 +213,8 @@ fn format_constraints_compact(results: &[ConstraintResult]) -> String {
 fn format_rejections_compact(results: &[RejectionResult]) -> String {
     let mut out = String::new();
     for rr in results {
-        let short_hash = &rr.record.commit_hash[..7.min(rr.record.commit_hash.len())];
-        let date = format_timestamp_date(&rr.record.timestamp);
+        let short_hash = short_hash(&rr.record.commit_hash, 7);
+        let date = extract_date(&rr.record.timestamp);
         let alt = sanitize(&rr.record.alternative);
         if rr.record.reason.is_empty() {
             let _ = writeln!(out, "R: {alt} ({short_hash} {date})");
@@ -236,8 +232,8 @@ fn format_rejections_compact(results: &[RejectionResult]) -> String {
 fn format_directives_compact(results: &[DirectiveResult]) -> String {
     let mut out = String::new();
     for dr in results {
-        let short_hash = &dr.record.commit_hash[..7.min(dr.record.commit_hash.len())];
-        let date = format_timestamp_date(&dr.record.timestamp);
+        let short_hash = short_hash(&dr.record.commit_hash, 7);
+        let date = extract_date(&dr.record.timestamp);
         let _ = writeln!(
             out,
             "D: {} ({short_hash} {date})",
@@ -247,10 +243,5 @@ fn format_directives_compact(results: &[DirectiveResult]) -> String {
     out
 }
 
-/// Extract date portion from a timestamp string.
-fn format_timestamp_date(ts: &str) -> &str {
-    if ts.len() >= 10 { &ts[..10] } else { ts }
-}
-
 // Re-use shared output utilities from lory-core.
-use lory_core::output::{apply_token_budget, sanitize};
+use lory_core::output::{apply_token_budget, extract_date, sanitize, short_hash};

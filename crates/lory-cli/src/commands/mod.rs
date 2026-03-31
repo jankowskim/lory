@@ -104,7 +104,9 @@ pub fn parse_date(s: &str) -> Result<chrono::NaiveDate, String> {
         if parts.len() == 2 {
             if let Ok(n) = parts[0].parse::<i64>() {
                 if n <= 0 {
-                    return Err(format!("invalid --since date {s:?}: number must be positive"));
+                    return Err(format!(
+                        "invalid --since date {s:?}: number must be positive"
+                    ));
                 }
                 let days = match parts[1].trim_end_matches('s') {
                     "day" => Some(n),
@@ -128,19 +130,26 @@ pub fn parse_date(s: &str) -> Result<chrono::NaiveDate, String> {
 /// Parse an optional `--since` string into a `DateTime<Utc>`, or `None` if absent.
 ///
 /// Shared by `context`, `export`, and any future command with a `--since` flag.
-pub fn parse_since(since: &Option<String>) -> Result<Option<chrono::DateTime<chrono::Utc>>, lory_core::LoryError> {
+pub fn parse_since(
+    since: &Option<String>,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, lory_core::LoryError> {
     let Some(s) = since else { return Ok(None) };
     let date = parse_date(s).map_err(|msg| {
-        lory_core::git::GitError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            msg,
-        ))
+        lory_core::git::GitError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))
     })?;
     Ok(Some(
         date.and_hms_opt(0, 0, 0)
             .expect("midnight is always valid")
             .and_utc(),
     ))
+}
+
+/// Sort and deduplicate a Vec by a key function.
+///
+/// Sorts by the key, then removes adjacent duplicates with the same key.
+pub fn sort_dedup_by_key<T, K: Ord>(items: &mut Vec<T>, key_fn: impl Fn(&T) -> K) {
+    items.sort_by_key(|item| key_fn(item));
+    items.dedup_by(|a, b| key_fn(a) == key_fn(b));
 }
 
 /// Normalize user-supplied paths to be relative to the repo root.

@@ -1220,10 +1220,7 @@ Confidence: high";
         apply_trailers(&mut atom, &trailers);
         assert_eq!(atom.related.len(), 1);
         assert_eq!(atom.related[0].commit_hash, "abc1234");
-        assert_eq!(
-            atom.related[0].kind,
-            RelationshipKind::Supersedes
-        );
+        assert_eq!(atom.related[0].kind, RelationshipKind::Supersedes);
     }
 
     #[test]
@@ -1243,10 +1240,7 @@ Confidence: high";
         apply_trailers(&mut atom, &trailers);
         assert_eq!(atom.related.len(), 1);
         assert_eq!(atom.related[0].commit_hash, "abc1234");
-        assert_eq!(
-            atom.related[0].kind,
-            RelationshipKind::Contradicts
-        );
+        assert_eq!(atom.related[0].kind, RelationshipKind::Contradicts);
     }
 
     #[test]
@@ -1266,10 +1260,7 @@ Confidence: high";
         apply_trailers(&mut atom, &trailers);
         assert_eq!(atom.related.len(), 1);
         assert_eq!(atom.related[0].commit_hash, "abc1234");
-        assert_eq!(
-            atom.related[0].kind,
-            RelationshipKind::Duplicates
-        );
+        assert_eq!(atom.related[0].kind, RelationshipKind::Duplicates);
     }
 
     #[test]
@@ -1298,17 +1289,8 @@ Confidence: high";
         );
         apply_trailers(&mut atom, &trailers);
         assert_eq!(atom.related.len(), 3);
-        assert_eq!(
-            atom.related[0].kind,
-            RelationshipKind::RelatesTo
-        );
-        assert_eq!(
-            atom.related[1].kind,
-            RelationshipKind::Supersedes
-        );
-        assert_eq!(
-            atom.related[2].kind,
-            RelationshipKind::Contradicts
-        );
+        assert_eq!(atom.related[0].kind, RelationshipKind::RelatesTo);
+        assert_eq!(atom.related[1].kind, RelationshipKind::Supersedes);
+        assert_eq!(atom.related[2].kind, RelationshipKind::Contradicts);
     }
 }

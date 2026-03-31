@@ -6,12 +6,11 @@
 
 use std::fmt::Write;
 
-use clap::Args as ClapArgs;
-use lory_core::output::sanitize;
+use lory_core::output::{sanitize, short_hash};
 
 use super::Format;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Limit stale detection to specific paths
     pub paths: Vec<String>,
@@ -41,8 +40,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         for path in &query_paths {
             all.extend(engine.store().query_by_path(path)?);
         }
-        all.sort_by(|a, b| a.commit_hash.cmp(&b.commit_hash));
-        all.dedup_by(|a, b| a.commit_hash == b.commit_hash);
+        super::sort_dedup_by_key(&mut all, |a| a.commit_hash.clone());
         all
     };
 
@@ -120,7 +118,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 }
 
 fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding) {
-    let short_hash = &f.atom.commit_hash[..7.min(f.atom.commit_hash.len())];
+    let short_hash = short_hash(&f.atom.commit_hash, 7);
     let date = f.atom.timestamp.format("%Y-%m-%d");
 
     let label = match &f.reason {

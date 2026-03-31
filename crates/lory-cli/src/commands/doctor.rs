@@ -5,12 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-use clap::Args as ClapArgs;
-
 use lory_core::git::parser::GitParser;
 use lory_core::index::store::IndexStore;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args;
 
 struct Check {
@@ -223,10 +221,7 @@ fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut V
     let gitignore_path = repo_root.join(".gitignore");
     if gitignore_path.is_file() {
         let content = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
-        if content
-            .lines()
-            .any(|l| covers_lory_index_db(l.trim()))
-        {
+        if content.lines().any(|l| covers_lory_index_db(l.trim())) {
             checks.push(Check {
                 name: ".gitignore",
                 status: CheckStatus::Ok,
@@ -273,6 +268,30 @@ fn which(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+fn print_report(checks: &[Check], next_steps: &[String]) {
+    println!("Lory Doctor");
+    println!();
+    for check in checks {
+        println!(
+            "  [{:>4}] {} — {}",
+            check.symbol(),
+            check.name,
+            check.detail
+        );
+    }
+
+    if next_steps.is_empty() {
+        println!();
+        println!("Everything looks good!");
+    } else {
+        println!();
+        println!("Recommended next steps:");
+        for step in next_steps {
+            println!("  - {step}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,29 +329,5 @@ mod tests {
     #[test]
     fn covers_lory_index_db_unrelated() {
         assert!(!covers_lory_index_db("target/"));
-    }
-}
-
-fn print_report(checks: &[Check], next_steps: &[String]) {
-    println!("Lory Doctor");
-    println!();
-    for check in checks {
-        println!(
-            "  [{:>4}] {} — {}",
-            check.symbol(),
-            check.name,
-            check.detail
-        );
-    }
-
-    if next_steps.is_empty() {
-        println!();
-        println!("Everything looks good!");
-    } else {
-        println!();
-        println!("Recommended next steps:");
-        for step in next_steps {
-            println!("  - {step}");
-        }
     }
 }

@@ -4,7 +4,9 @@
 //! them into a valid Lory-enriched commit message.
 //! See spec Section 4 (Layer A: Git Trailer Protocol).
 
-use crate::atom::{Confidence, Rejection, Relationship, RelationshipKind, Reversibility, ScopeRisk};
+use crate::atom::{
+    Confidence, Rejection, Relationship, RelationshipKind, Reversibility, ScopeRisk,
+};
 use crate::trailer::{Trailer, format_trailers};
 
 /// Known Lory trailer keys that `strip_trailing_trailers` will recognise.
@@ -50,7 +52,10 @@ fn strip_trailing_trailers(body: &str) -> (String, bool) {
         let line = lines[end - 1];
         if let Some(colon) = line.find(": ") {
             let key = &line[..colon];
-            if KNOWN_TRAILER_KEYS.iter().any(|k| k.eq_ignore_ascii_case(key)) {
+            if KNOWN_TRAILER_KEYS
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case(key))
+            {
                 end -= 1;
                 continue;
             }
@@ -455,7 +460,10 @@ mod tests {
         );
 
         assert_eq!(atom.confidence, Some(Confidence::High));
-        assert!(atom.constraints.is_empty(), "injected constraint must not appear");
+        assert!(
+            atom.constraints.is_empty(),
+            "injected constraint must not appear"
+        );
         assert!(msg.contains("Real body text"));
     }
 
@@ -507,8 +515,7 @@ mod tests {
     #[test]
     fn strip_trailing_trailers_strips_known_key() {
         // "Constraint: Evil" IS a known Lory trailer key and should be stripped.
-        let (body, was_stripped) =
-            strip_trailing_trailers("Real body\n\nConstraint: Evil");
+        let (body, was_stripped) = strip_trailing_trailers("Real body\n\nConstraint: Evil");
         assert_eq!(body, "Real body");
         assert!(was_stripped);
     }

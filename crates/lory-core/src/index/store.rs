@@ -287,9 +287,7 @@ impl IndexStore {
                 .query_map([], |row| row.get::<_, String>(1))?
                 .any(|c| c.as_deref() == Ok(col));
             if !has_col {
-                conn.execute_batch(&format!(
-                    "ALTER TABLE {table} ADD COLUMN {col} TEXT;"
-                ))?;
+                conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} TEXT;"))?;
             }
             // Create index (idempotent) after ensuring column exists
             conn.execute_batch(&format!(
@@ -681,7 +679,8 @@ impl IndexStore {
 
         // rejections
         for rej in &atom.rejected {
-            let hash = compute_content_hash("rejection", &format!("{}\0{}", rej.alternative, rej.reason));
+            let hash =
+                compute_content_hash("rejection", &format!("{}\0{}", rej.alternative, rej.reason));
             tx.execute(
                 "INSERT INTO rejections (atom_id, alternative, reason, content_hash) VALUES (?1, ?2, ?3, ?4)",
                 (atom_id, &rej.alternative, &rej.reason, &hash),
@@ -866,9 +865,9 @@ impl IndexStore {
         atom_id: i64,
     ) -> Result<Vec<crate::atom::Relationship>, super::IndexError> {
         use crate::atom::{Relationship, RelationshipKind};
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT related_hash, kind FROM related_commits WHERE atom_id = ?1",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT related_hash, kind FROM related_commits WHERE atom_id = ?1")?;
         let rows = stmt
             .query_map([atom_id], |row| {
                 let hash: String = row.get(0)?;
@@ -1601,7 +1600,10 @@ mod tests {
     fn compute_content_hash_differs_by_type() {
         let h1 = compute_content_hash("constraint", "some text");
         let h2 = compute_content_hash("directive", "some text");
-        assert_ne!(h1, h2, "different trailer types should produce different hashes");
+        assert_ne!(
+            h1, h2,
+            "different trailer types should produce different hashes"
+        );
     }
 
     #[test]

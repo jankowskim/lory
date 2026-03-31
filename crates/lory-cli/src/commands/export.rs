@@ -5,12 +5,11 @@
 
 use std::collections::HashSet;
 
-use clap::Args as ClapArgs;
-use lory_core::output::sanitize;
+use lory_core::output::{sanitize, short_hash};
 
 use super::Format;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// File paths to export context for (default: entire repo)
     #[arg(default_value = ".")]
@@ -85,14 +84,18 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                     println!("{json}");
                 }
                 _ => {
-                    let short = &atom.commit_hash[..7.min(atom.commit_hash.len())];
+                    let short = short_hash(&atom.commit_hash, 7);
                     let date = atom.timestamp.format("%Y-%m-%d");
                     println!("[{date} {short}] {}", sanitize(&atom.intent));
                     for c in &atom.constraints {
                         println!("  C: {}", sanitize(c));
                     }
                     for r in &atom.rejected {
-                        println!("  R: {} -> {}", sanitize(&r.alternative), sanitize(&r.reason));
+                        println!(
+                            "  R: {} -> {}",
+                            sanitize(&r.alternative),
+                            sanitize(&r.reason)
+                        );
                     }
                     for d in &atom.directives {
                         println!("  D: {}", sanitize(d));

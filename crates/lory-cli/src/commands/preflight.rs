@@ -4,14 +4,13 @@
 //! a pass/fail summary. Each check runs independently — a failure in one
 //! does not prevent the others from executing.
 
-use clap::Args as ClapArgs;
 use lory_core::git::parser::GitParser;
 use lory_core::output::sanitize;
 use lory_core::review::ReviewSeverity;
 
 use super::Format;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Exit with non-zero code on any finding (for CI integration)
     #[arg(long)]
@@ -35,9 +34,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             let with_trailers = recent
                 .iter()
                 .filter(|a| {
-                    !a.constraints.is_empty()
-                        || !a.rejected.is_empty()
-                        || !a.directives.is_empty()
+                    !a.constraints.is_empty() || !a.rejected.is_empty() || !a.directives.is_empty()
                 })
                 .count();
             let without = recent.len() - with_trailers;
@@ -58,8 +55,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             match git2::Repository::discover(&repo_root) {
                 Ok(repo) => {
                     let config = lory_core::config::StaleConfig::default();
-                    let findings =
-                        lory_core::stale::detector::detect_stale(&repo, &atoms, &config);
+                    let findings = lory_core::stale::detector::detect_stale(&repo, &atoms, &config);
                     let count = findings.len() as u32;
                     let status = if count == 0 { "PASS" } else { "WARN" };
                     sections.push(format!("[{status}] stale: {count} stale atoms detected"));
@@ -94,11 +90,9 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     // 4. Review — check staged changes first, fall back to branch diff
     {
         let review_result = match parser.diff_staged() {
-            Ok(staged) if !staged.file_diffs.is_empty() => {
-                Some(lory_core::review::checker::run_review(
-                    &engine, &staged, "HEAD", "staged",
-                ))
-            }
+            Ok(staged) if !staged.file_diffs.is_empty() => Some(
+                lory_core::review::checker::run_review(&engine, &staged, "HEAD", "staged"),
+            ),
             Ok(_) => {
                 // No staged changes — try branch diff
                 parser
@@ -107,9 +101,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                     .and_then(|base| parser.diff_between(&base, "HEAD").ok())
                     .filter(|d| !d.file_diffs.is_empty())
                     .map(|d| {
-                        lory_core::review::checker::run_review(
-                            &engine, &d, "merge-base", "HEAD",
-                        )
+                        lory_core::review::checker::run_review(&engine, &d, "merge-base", "HEAD")
                     })
             }
             Err(e) => {
@@ -135,7 +127,10 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             Some(Err(e)) => {
                 sections.push(format!("[ERR] review: {}", sanitize(&e.to_string())));
             }
-            None if !sections.last().is_some_and(|s| s.starts_with("[ERR] review")) => {
+            None if !sections
+                .last()
+                .is_some_and(|s| s.starts_with("[ERR] review")) =>
+            {
                 sections.push("[SKIP] review: no staged or branch changes".to_string());
             }
             None => {} // error already pushed

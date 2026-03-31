@@ -405,7 +405,6 @@ mod tests {
         assert!(!r.passed);
     }
 
-
     #[test]
     fn valid_rejections_passes_with_reason() {
         let mut atom = make_atom("Some intent text here");

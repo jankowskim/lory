@@ -29,6 +29,7 @@ use chrono::{DateTime, Utc};
 
 use crate::atom::LoryAtom;
 use crate::config::StaleConfig;
+use crate::output::short_hash;
 use crate::stale::{StaleFinding, StaleReason};
 
 /// Stop words excluded from keyword extraction in contradiction detection.
@@ -218,7 +219,7 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
             let ratio = matched as f64 / keywords.len() as f64;
 
             if ratio >= 0.75 {
-                let short_hash = &newer.commit_hash[..7.min(newer.commit_hash.len())];
+                let short_hash = short_hash(&newer.commit_hash, 7);
                 let detail = format!(
                     "Rejected alternative {:?} was contradicted by {} {:?} (keyword-match confidence: moderate)",
                     rejection.alternative, short_hash, newer.intent,
@@ -266,7 +267,11 @@ pub fn code_drift_score(repo: &git2::Repository, atom: &LoryAtom, threshold: f64
 ///
 /// Returns 0.0 if there's nothing to compare (no files, or git errors).
 #[allow(clippy::cast_precision_loss)]
-fn code_drift_ratio(repo: &git2::Repository, atom: &LoryAtom, pre_resolved_head: Option<&git2::Tree<'_>>) -> f64 {
+fn code_drift_ratio(
+    repo: &git2::Repository,
+    atom: &LoryAtom,
+    pre_resolved_head: Option<&git2::Tree<'_>>,
+) -> f64 {
     if atom.files_changed.is_empty() {
         return 0.0;
     }
@@ -439,12 +444,14 @@ mod tests {
     fn contradiction_rejected_alt_later_implemented() {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background token refresh using periodic timer scheduler rotation".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler rotation"
+                .to_string(),
             reason: "race condition".to_string(),
         }];
 
         let mut newer = make_atom(50, "bbb2222bbb2222");
-        newer.intent = "Implement background token refresh using periodic timer scheduler".to_string();
+        newer.intent =
+            "Implement background token refresh using periodic timer scheduler".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
@@ -473,13 +480,15 @@ mod tests {
     fn contradiction_ignores_older_atoms() {
         let mut atom = make_atom(100, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background token refresh using periodic timer scheduler rotation".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler rotation"
+                .to_string(),
             reason: "race condition".to_string(),
         }];
 
         // This atom is older, so it should not be in newer_atoms
         let mut older = make_atom(200, "bbb2222bbb2222");
-        older.intent = "Implement background token refresh using periodic timer scheduler".to_string();
+        older.intent =
+            "Implement background token refresh using periodic timer scheduler".to_string();
 
         // newer_atoms is empty (older shouldn't be included)
         let newer_refs: Vec<&LoryAtom> = vec![];
@@ -536,13 +545,15 @@ mod tests {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.files_changed = vec![PathBuf::from("src/auth/mod.rs")];
         atom.rejected = vec![Rejection {
-            alternative: "Background token refresh using periodic timer scheduler rotation".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler rotation"
+                .to_string(),
             reason: "race condition".to_string(),
         }];
 
         let mut newer = make_atom(50, "bbb2222bbb2222");
         newer.files_changed = vec![PathBuf::from("src/scheduler/refresh.rs")];
-        newer.intent = "Implement background token refresh using periodic timer scheduler".to_string();
+        newer.intent =
+            "Implement background token refresh using periodic timer scheduler".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
@@ -556,15 +567,18 @@ mod tests {
     fn contradiction_multiple_newer_matches_returns_most_recent() {
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
-            alternative: "Background token refresh using periodic timer scheduler rotation".to_string(),
+            alternative: "Background token refresh using periodic timer scheduler rotation"
+                .to_string(),
             reason: "race condition".to_string(),
         }];
 
         let mut newer1 = make_atom(100, "bbb2222bbb2222");
-        newer1.intent = "Implement background token refresh using periodic timer scheduler".to_string();
+        newer1.intent =
+            "Implement background token refresh using periodic timer scheduler".to_string();
 
         let mut newer2 = make_atom(50, "ccc3333ccc3333");
-        newer2.intent = "Refactor background token refresh periodic timer scheduler logic".to_string();
+        newer2.intent =
+            "Refactor background token refresh periodic timer scheduler logic".to_string();
 
         let newer_refs = vec![&newer1, &newer2];
         let result = contradiction_score(&atom, &newer_refs);

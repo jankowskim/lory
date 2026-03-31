@@ -6,12 +6,11 @@
 
 use std::io::Write;
 
-use clap::Args as ClapArgs;
-
 use lory_core::backfill::engine::{BackfillConfig, BackfillEngine};
 use lory_core::backfill::llm::{AnthropicClient, OpenAIClient};
+use lory_core::output::short_hash;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Commit range to backfill (e.g., "HEAD~10..HEAD")
     #[arg(long)]
@@ -79,7 +78,7 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         for c in &eligible {
             eprintln!(
                 "  {}  {}  {}  ({} diff lines)",
-                &c.commit_hash[..7.min(c.commit_hash.len())],
+                short_hash(&c.commit_hash, 7),
                 c.timestamp.format("%Y-%m-%d"),
                 c.message_summary,
                 c.diff_lines
@@ -91,7 +90,7 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
             for c in &skipped {
                 eprintln!(
                     "  {}  {} ({})",
-                    &c.commit_hash[..7.min(c.commit_hash.len())],
+                    short_hash(&c.commit_hash, 7),
                     c.message_summary,
                     c.skip_reason.as_deref().unwrap_or("unknown")
                 );
@@ -137,13 +136,17 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
 
         match args.provider.as_str() {
             "anthropic" => {
-                let provider =
-                    AnthropicClient::from_env(&model, config.llm.api_version.as_deref(), config.llm.base_url.as_deref()).map_err(lory_core::LoryError::Backfill)?;
+                let provider = AnthropicClient::from_env(
+                    &model,
+                    config.llm.api_version.as_deref(),
+                    config.llm.base_url.as_deref(),
+                )
+                .map_err(lory_core::LoryError::Backfill)?;
                 run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
             "openai" => {
-                let provider =
-                    OpenAIClient::from_env(&model, config.llm.base_url.as_deref()).map_err(lory_core::LoryError::Backfill)?;
+                let provider = OpenAIClient::from_env(&model, config.llm.base_url.as_deref())
+                    .map_err(lory_core::LoryError::Backfill)?;
                 run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
             other => {
@@ -169,7 +172,7 @@ async fn run_with_provider<P: lory_core::backfill::llm::LlmProvider>(
                        candidate: &lory_core::backfill::engine::BackfillCandidate,
                        atom: Option<&lory_core::atom::LoryAtom>| {
         let n = processed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        let short_hash = &candidate.commit_hash[..7.min(candidate.commit_hash.len())];
+        let short_hash = short_hash(&candidate.commit_hash, 7);
         let status = if atom.is_some() { "✓" } else { "skipped" };
         eprint!("\r  Processing {n}/{total} — {short_hash} {status}   ");
         let _ = std::io::stderr().flush();

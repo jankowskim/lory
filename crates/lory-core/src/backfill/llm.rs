@@ -78,7 +78,11 @@ impl AnthropicClient {
     ///
     /// `api_version` overrides the Anthropic API version header (lory-c400).
     /// `base_url` overrides the default API base URL (lory-6rlf).
-    pub fn from_env(model: &str, api_version: Option<&str>, base_url: Option<&str>) -> Result<Self, super::BackfillError> {
+    pub fn from_env(
+        model: &str,
+        api_version: Option<&str>,
+        base_url: Option<&str>,
+    ) -> Result<Self, super::BackfillError> {
         validate_model(model, "anthropic")?;
 
         let api_key =

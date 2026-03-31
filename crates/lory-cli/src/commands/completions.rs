@@ -2,10 +2,10 @@
 //!
 //! Outputs shell completion scripts for bash, zsh, or fish to stdout.
 
-use clap::{Args as ClapArgs, CommandFactory};
+use clap::CommandFactory;
 use clap_complete::{Shell, generate};
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Shell to generate completions for
     #[arg(value_enum)]

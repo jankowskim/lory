@@ -14,11 +14,11 @@ use rmcp::model::{CallToolResult, Content};
 
 use lory_core::author::builder::CommitBuilder;
 use lory_core::author::commit::{sanitize_line, sanitize_text};
-use lory_core::output::sanitize;
 use lory_core::author::validator::{
     CommitValidation, ValidationStatus, ValidationSummary, validate_commit,
 };
 use lory_core::git::parser::GitParser;
+use lory_core::output::{sanitize, short_hash};
 use lory_core::{Confidence, Reversibility, ScopeRisk};
 
 use super::RejectedInput;
@@ -184,7 +184,7 @@ fn format_validation_compact(
     let mut out = String::new();
 
     for v in validations {
-        let hash_short = &v.commit_hash[..7.min(v.commit_hash.len())];
+        let hash_short = short_hash(&v.commit_hash, 7);
         let status = match v.status(strict) {
             ValidationStatus::Pass => "PASS",
             ValidationStatus::Warning => "WARN",

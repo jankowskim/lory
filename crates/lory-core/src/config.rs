@@ -302,9 +302,9 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
 
     const MAX_STALENESS_THRESHOLD_DAYS: u64 = 3650;
     if config.stale.staleness_threshold_days > MAX_STALENESS_THRESHOLD_DAYS {
-        return Err(ConfigError::Validation(
-            format!("staleness_threshold_days must be <= {MAX_STALENESS_THRESHOLD_DAYS}")
-        ));
+        return Err(ConfigError::Validation(format!(
+            "staleness_threshold_days must be <= {MAX_STALENESS_THRESHOLD_DAYS}"
+        )));
     }
 
     const MAX_SINGLE_WEIGHT: f64 = 0.6;
@@ -344,9 +344,10 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
 
     const MAX_BATCH_SIZE: u32 = 500;
     if config.llm.batch_size > MAX_BATCH_SIZE {
-        return Err(ConfigError::Validation(
-            format!("batch_size must be <= {MAX_BATCH_SIZE}, got {}", config.llm.batch_size),
-        ));
+        return Err(ConfigError::Validation(format!(
+            "batch_size must be <= {MAX_BATCH_SIZE}, got {}",
+            config.llm.batch_size
+        )));
     }
 
     Ok(())

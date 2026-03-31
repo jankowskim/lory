@@ -239,7 +239,7 @@ mod tests {
                 name: "Alice".to_string(),
                 email: "alice@example.com".to_string(),
             },
-            files_changed: files.iter().map(|f| PathBuf::from(f)).collect(),
+            files_changed: files.iter().map(PathBuf::from).collect(),
             intent: "Test atom".to_string(),
             body: None,
             constraints: vec![],

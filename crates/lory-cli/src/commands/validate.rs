@@ -4,8 +4,7 @@
 //! and produces a per-commit report with a summary.
 //! See spec Section 8.2: `lory validate`.
 
-use clap::Args as ClapArgs;
-use lory_core::output::sanitize;
+use lory_core::output::{sanitize, short_hash};
 
 use lory_core::author::validator::{
     CommitValidation, ValidationStatus, ValidationSummary, validate_commit,
@@ -14,7 +13,7 @@ use lory_core::git::parser::GitParser;
 
 use super::Format;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Number of recent commits to validate
     #[arg(long, default_value = "5")]
@@ -76,7 +75,7 @@ fn print_human(validations: &[CommitValidation], summary: &ValidationSummary, st
     );
 
     for v in validations {
-        let hash_short = &v.commit_hash[..7.min(v.commit_hash.len())];
+        let hash_short = short_hash(&v.commit_hash, 7);
         let status = v.status(strict);
         let symbol = match status {
             ValidationStatus::Pass => "\u{2713}",    // ✓
@@ -132,7 +131,7 @@ fn print_json(validations: &[CommitValidation], summary: &ValidationSummary, str
                 .collect();
 
             serde_json::json!({
-                "hash": &v.commit_hash[..7.min(v.commit_hash.len())],
+                "hash": short_hash(&v.commit_hash, 7),
                 "intent": v.intent,
                 "status": status,
                 "is_lory_commit": v.is_lory_commit,

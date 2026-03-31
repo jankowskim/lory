@@ -4,13 +4,11 @@
 //! to the specified paths, ranked by relevance and trimmed to token budget.
 //! See spec Section 8: `lory context <paths...>`.
 
-use clap::Args as ClapArgs;
-
 use super::Format;
 use crate::commands::format::{format_atoms_scored, format_no_results};
 use lory_core::query::engine::QueryOpts;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// File or directory paths to query context for
     #[arg(required = true)]

@@ -564,7 +564,7 @@ mod tests {
                 name: "Alice".to_string(),
                 email: "alice@example.com".to_string(),
             },
-            files_changed: files.iter().map(|f| PathBuf::from(f)).collect(),
+            files_changed: files.iter().map(PathBuf::from).collect(),
             intent: format!("Test commit {hash}"),
             body: None,
             constraints: vec![],
@@ -977,7 +977,10 @@ mod tests {
         a1.constraints = vec!["Must not break API".to_string()];
 
         let mut a2 = make_atom("bbb2222bbb2222", &["src/auth/mod.rs"], 5);
-        a2.constraints = vec!["Must not break API".to_string(), "Keep latency low".to_string()];
+        a2.constraints = vec![
+            "Must not break API".to_string(),
+            "Keep latency low".to_string(),
+        ];
 
         engine.store.insert_atom(&a1).unwrap();
         engine.store.insert_atom(&a2).unwrap();

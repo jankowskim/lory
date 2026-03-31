@@ -4,12 +4,10 @@
 //! previously considered and discarded approaches.
 //! See spec Section 8: `lory rejected <paths...>`.
 
-use clap::Args as ClapArgs;
-
 use super::Format;
 use crate::commands::format::{apply_token_budget, format_no_results_named, format_rejections};
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// File paths to query rejected alternatives for
     #[arg(required = true)]
@@ -37,8 +35,9 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         let results = engine.rejected(path, args.keyword.as_deref())?;
         all_results.extend(results);
     }
-    all_results.sort_by(|a, b| a.record.commit_hash.cmp(&b.record.commit_hash).then(a.record.alternative.cmp(&b.record.alternative)));
-    all_results.dedup_by(|a, b| a.record.commit_hash == b.record.commit_hash && a.record.alternative == b.record.alternative);
+    super::sort_dedup_by_key(&mut all_results, |r| {
+        (r.record.commit_hash.clone(), r.record.alternative.clone())
+    });
 
     if all_results.is_empty() {
         let paths_display = args.paths.join(", ");

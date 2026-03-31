@@ -482,7 +482,13 @@ fn lory_commit_with_uppercase_enums() {
     let _ = child.wait();
 
     let log_output = Command::new("git")
-        .args(["-C", dir.path().to_str().unwrap(), "log", "-1", "--format=%B"])
+        .args([
+            "-C",
+            dir.path().to_str().unwrap(),
+            "log",
+            "-1",
+            "--format=%B",
+        ])
         .output()
         .expect("git log failed");
     let commit_msg = String::from_utf8_lossy(&log_output.stdout);
@@ -598,7 +604,10 @@ fn lory_context_with_since_parameter() {
         .as_str()
         .expect("expected text content from lory_context with since");
     assert!(
-        text.contains("[") || text.contains("No decision") || text.contains("C:") || text.contains("D:"),
+        text.contains("[")
+            || text.contains("No decision")
+            || text.contains("C:")
+            || text.contains("D:"),
         "expected context or empty message in output: {text}"
     );
 

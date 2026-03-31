@@ -7,13 +7,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use clap::Args as ClapArgs;
-
 use lory_core::git::parser::GitParser;
 use lory_core::index::store::IndexStore;
 use lory_core::index::sync::IndexSync;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Drop existing index and rebuild from scratch
     #[arg(long)]

@@ -47,8 +47,7 @@ pub fn sanitize(s: &str) -> std::borrow::Cow<'_, str> {
                 }
             }
             // OSC (']'), DCS ('P'), APC ('_'), PM ('^') — consume until BEL or ST (ESC \)
-            else if matches!(chars.peek(), Some(']' | 'P' | '_' | '^'))
-            {
+            else if matches!(chars.peek(), Some(']' | 'P' | '_' | '^')) {
                 chars.next(); // consume the introducer character
                 while let Some(&next) = chars.peek() {
                     if next == '\x07' {
@@ -126,6 +125,22 @@ pub fn floor_char_boundary(s: &str, pos: usize) -> usize {
         i -= 1;
     }
     i
+}
+
+/// Extract the first `len` characters of a commit hash for display.
+///
+/// Returns the full hash if it is shorter than `len`.
+#[must_use]
+pub fn short_hash(hash: &str, len: usize) -> &str {
+    &hash[..len.min(hash.len())]
+}
+
+/// Extract the YYYY-MM-DD date portion from an RFC 3339 timestamp string.
+///
+/// Returns the full string if no T separator is found.
+#[must_use]
+pub fn extract_date(timestamp: &str) -> &str {
+    timestamp.split('T').next().unwrap_or(timestamp)
 }
 
 #[cfg(test)]

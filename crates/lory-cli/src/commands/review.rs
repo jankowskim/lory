@@ -4,14 +4,13 @@
 //! and reports findings. Designed for CI enforcement: exits with code 1 when
 //! violations are found.
 
-use clap::Args as ClapArgs;
 use lory_core::git::parser::GitParser;
 use lory_core::review::ReviewReport;
 
 use super::Format;
 use crate::commands::format::{apply_token_budget, format_review_report};
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Base ref to compare against (default: auto-detect merge base with main/master)
     #[arg(long, conflicts_with = "staged")]
@@ -91,14 +90,20 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     // Return error for violations (or warnings in strict mode) so main()
     // prints the error and exits with code 1.
     if report.violation_count > 0 {
-        return Err(lory_core::LoryError::Git(lory_core::git::GitError::Internal(
-            format!("review found {} violation(s)", report.violation_count),
-        )));
+        return Err(lory_core::LoryError::Git(
+            lory_core::git::GitError::Internal(format!(
+                "review found {} violation(s)",
+                report.violation_count
+            )),
+        ));
     }
     if args.strict && report.warning_count > 0 {
-        return Err(lory_core::LoryError::Git(lory_core::git::GitError::Internal(
-            format!("review found {} warning(s) (strict mode)", report.warning_count),
-        )));
+        return Err(lory_core::LoryError::Git(
+            lory_core::git::GitError::Internal(format!(
+                "review found {} warning(s) (strict mode)",
+                report.warning_count
+            )),
+        ));
     }
 
     Ok(())

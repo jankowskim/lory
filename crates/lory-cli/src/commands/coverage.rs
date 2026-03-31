@@ -4,12 +4,10 @@
 //! broken down by path, author, and time period.
 //! See spec Section 8: `lory coverage`.
 
-use clap::Args as ClapArgs;
-
 use super::Format;
 use crate::commands::format::{apply_token_budget, format_coverage};
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Limit coverage report to specific paths
     pub paths: Vec<String>,
@@ -42,8 +40,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         all_uncovered.extend(r.uncovered);
     }
     // Deduplicate covered files by path
-    all_covered.sort_by(|a, b| a.path.cmp(&b.path));
-    all_covered.dedup_by(|a, b| a.path == b.path);
+    super::sort_dedup_by_key(&mut all_covered, |c| c.path.clone());
     all_uncovered.sort();
     all_uncovered.dedup();
 

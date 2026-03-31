@@ -4,12 +4,10 @@
 //! previous developers for future work on these files.
 //! See spec Section 8: `lory directives <paths...>`.
 
-use clap::Args as ClapArgs;
-
 use super::Format;
 use crate::commands::format::{apply_token_budget, format_directives, format_no_results_named};
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// File paths to query directives for
     #[arg(required = true)]
@@ -33,8 +31,9 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         let results = engine.directives(path)?;
         all_results.extend(results);
     }
-    all_results.sort_by(|a, b| a.record.commit_hash.cmp(&b.record.commit_hash).then(a.record.content.cmp(&b.record.content)));
-    all_results.dedup_by(|a, b| a.record.commit_hash == b.record.commit_hash && a.record.content == b.record.content);
+    super::sort_dedup_by_key(&mut all_results, |r| {
+        (r.record.commit_hash.clone(), r.record.content.clone())
+    });
 
     if all_results.is_empty() {
         let paths_display = args.paths.join(", ");

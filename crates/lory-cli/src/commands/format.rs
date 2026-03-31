@@ -100,8 +100,8 @@ fn format_constraints_human(results: &[ConstraintResult], paths: &[String]) -> S
     out.push('\n');
 
     for cr in results {
-        let short_hash = &cr.record.commit_hash[..7.min(cr.record.commit_hash.len())];
-        let date = format_timestamp_date(&cr.record.timestamp);
+        let short_hash = short_hash(&cr.record.commit_hash, 7);
+        let date = extract_date(&cr.record.timestamp);
         let stale_marker = if cr.is_stale { " [stale]" } else { "" };
         let confidence = cr
             .record
@@ -132,14 +132,15 @@ fn format_constraints_json(results: &[ConstraintResult], paths: &[String]) -> St
         "path": paths.join(", "),
         "constraints": items,
     });
-    serde_json::to_string_pretty(&obj).unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
+    serde_json::to_string_pretty(&obj)
+        .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
 }
 
 fn format_constraints_compact(results: &[ConstraintResult]) -> String {
     let mut out = String::new();
     for cr in results {
-        let short_hash = &cr.record.commit_hash[..7.min(cr.record.commit_hash.len())];
-        let date = format_timestamp_date(&cr.record.timestamp);
+        let short_hash = short_hash(&cr.record.commit_hash, 7);
+        let date = extract_date(&cr.record.timestamp);
         let stale = if cr.is_stale { " [stale]" } else { "" };
         let _ = writeln!(
             out,
@@ -170,8 +171,8 @@ fn format_rejections_human(results: &[RejectionResult], paths: &[String]) -> Str
     out.push('\n');
 
     for rr in results {
-        let short_hash = &rr.record.commit_hash[..7.min(rr.record.commit_hash.len())];
-        let date = format_timestamp_date(&rr.record.timestamp);
+        let short_hash = short_hash(&rr.record.commit_hash, 7);
+        let date = extract_date(&rr.record.timestamp);
         let alt = sanitize(&rr.record.alternative);
         if rr.record.reason.is_empty() {
             let _ = writeln!(out, "  ✗ {alt}");
@@ -199,14 +200,15 @@ fn format_rejections_json(results: &[RejectionResult], paths: &[String]) -> Stri
         "path": paths.join(", "),
         "rejected": items,
     });
-    serde_json::to_string_pretty(&obj).unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
+    serde_json::to_string_pretty(&obj)
+        .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
 }
 
 fn format_rejections_compact(results: &[RejectionResult]) -> String {
     let mut out = String::new();
     for rr in results {
-        let short_hash = &rr.record.commit_hash[..7.min(rr.record.commit_hash.len())];
-        let date = format_timestamp_date(&rr.record.timestamp);
+        let short_hash = short_hash(&rr.record.commit_hash, 7);
+        let date = extract_date(&rr.record.timestamp);
         let alt = sanitize(&rr.record.alternative);
         if rr.record.reason.is_empty() {
             let _ = writeln!(out, "R: {alt} ({short_hash} {date})");
@@ -241,8 +243,8 @@ fn format_directives_human(results: &[DirectiveResult], paths: &[String]) -> Str
     out.push('\n');
 
     for dr in results {
-        let short_hash = &dr.record.commit_hash[..7.min(dr.record.commit_hash.len())];
-        let date = format_timestamp_date(&dr.record.timestamp);
+        let short_hash = short_hash(&dr.record.commit_hash, 7);
+        let date = extract_date(&dr.record.timestamp);
         let _ = writeln!(out, "  ⚠ {}", sanitize(&dr.record.content));
         let _ = writeln!(out, "    ({short_hash}, {date})");
     }
@@ -264,14 +266,15 @@ fn format_directives_json(results: &[DirectiveResult], paths: &[String]) -> Stri
         "path": paths.join(", "),
         "directives": items,
     });
-    serde_json::to_string_pretty(&obj).unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
+    serde_json::to_string_pretty(&obj)
+        .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
 }
 
 fn format_directives_compact(results: &[DirectiveResult]) -> String {
     let mut out = String::new();
     for dr in results {
-        let short_hash = &dr.record.commit_hash[..7.min(dr.record.commit_hash.len())];
-        let date = format_timestamp_date(&dr.record.timestamp);
+        let short_hash = short_hash(&dr.record.commit_hash, 7);
+        let date = extract_date(&dr.record.timestamp);
         let _ = writeln!(
             out,
             "D: {} ({short_hash} {date})",
@@ -348,7 +351,8 @@ fn format_coverage_json(report: &CoverageReport) -> String {
         "covered": covered,
         "uncovered": report.uncovered,
     });
-    serde_json::to_string_pretty(&obj).unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
+    serde_json::to_string_pretty(&obj)
+        .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
 }
 
 fn format_coverage_compact(report: &CoverageReport) -> String {
@@ -364,7 +368,8 @@ fn format_coverage_compact(report: &CoverageReport) -> String {
         let _ = writeln!(
             out,
             "  {} {} atoms (latest: {date})",
-            sanitize(&fc.path), fc.atom_count
+            sanitize(&fc.path),
+            fc.atom_count
         );
     }
     if !report.uncovered.is_empty() {
@@ -376,15 +381,9 @@ fn format_coverage_compact(report: &CoverageReport) -> String {
 // ── Re-exports from lory-core::output ────────────────────────────────────
 
 pub use lory_core::output::apply_token_budget;
-use lory_core::output::sanitize;
+use lory_core::output::{extract_date, sanitize, short_hash};
 
 // ── Helpers ─────────────────────────────────────────────────────────────
-
-/// Extract YYYY-MM-DD from an RFC 3339 timestamp string.
-fn format_timestamp_date(timestamp: &str) -> String {
-    // Timestamps are RFC 3339, e.g., "2024-03-15T10:30:00+00:00"
-    timestamp.split('T').next().unwrap_or(timestamp).to_string()
-}
 
 /// Human-readable format with unicode decorators.
 ///
@@ -400,7 +399,7 @@ fn format_timestamp_date(timestamp: &str) -> String {
 /// Confidence: high | Scope risk: narrow | Reversibility: clean
 /// ```
 fn format_human_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
-    let short_hash = &atom.commit_hash[..7.min(atom.commit_hash.len())];
+    let short_hash = short_hash(&atom.commit_hash, 7);
     let date = atom.timestamp.format("%Y-%m-%d");
     let compacted_tag = if compacted { " [compacted]" } else { "" };
     let _ = writeln!(out, "═══ {short_hash} ({date}){compacted_tag} ═══");
@@ -453,7 +452,7 @@ fn format_human_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
     if !atom.related.is_empty() {
         out.push_str("Related:\n");
         for rel in &atom.related {
-            let short = &rel.commit_hash[..7.min(rel.commit_hash.len())];
+            let short = lory_core::output::short_hash(&rel.commit_hash, 7);
             let _ = writeln!(out, "  -> {} ({})", short, rel.kind);
         }
     }
@@ -474,7 +473,7 @@ fn format_human_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
 }
 
 fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
-    let short_hash = &atom.commit_hash[..7.min(atom.commit_hash.len())];
+    let short_hash = short_hash(&atom.commit_hash, 7);
     let date = atom.timestamp.format("%Y-%m-%d");
     let compacted_tag = if compacted { " [compacted]" } else { "" };
     let _ = writeln!(
@@ -508,7 +507,7 @@ fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
     }
 
     for rel in &atom.related {
-        let short = &rel.commit_hash[..7.min(rel.commit_hash.len())];
+        let short = lory_core::output::short_hash(&rel.commit_hash, 7);
         let _ = writeln!(out, "  {}: {short}", rel.kind.compact_tag());
     }
 
@@ -567,8 +566,8 @@ fn format_review_human(report: &ReviewReport) -> String {
                 timestamp,
                 matched_keywords,
             } => {
-                let short_hash = &commit_hash[..7.min(commit_hash.len())];
-                let date = format_timestamp_date(timestamp);
+                let short_hash = short_hash(commit_hash, 7);
+                let date = extract_date(timestamp);
                 let _ = writeln!(out, "  Constraint: \"{}\"", sanitize(content));
                 let _ = writeln!(out, "  From: {short_hash} ({date})");
                 let _ = writeln!(out, "  Score: {:.2}", finding.match_score);
@@ -583,8 +582,8 @@ fn format_review_human(report: &ReviewReport) -> String {
                 timestamp,
                 matched_keywords,
             } => {
-                let short_hash = &commit_hash[..7.min(commit_hash.len())];
-                let date = format_timestamp_date(timestamp);
+                let short_hash = short_hash(commit_hash, 7);
+                let date = extract_date(timestamp);
                 let _ = writeln!(
                     out,
                     "  Rejected: \"{}\" → \"{}\"",
@@ -602,8 +601,8 @@ fn format_review_human(report: &ReviewReport) -> String {
                 commit_hash,
                 timestamp,
             } => {
-                let short_hash = &commit_hash[..7.min(commit_hash.len())];
-                let date = format_timestamp_date(timestamp);
+                let short_hash = short_hash(commit_hash, 7);
+                let date = extract_date(timestamp);
                 let _ = writeln!(out, "  Directive: \"{}\"", sanitize(content));
                 let _ = writeln!(out, "  From: {short_hash} ({date})");
             }
@@ -634,7 +633,7 @@ fn format_review_compact(report: &ReviewReport) -> String {
                 commit_hash,
                 ..
             } => {
-                let short_hash = &commit_hash[..7.min(commit_hash.len())];
+                let short_hash = short_hash(commit_hash, 7);
                 let _ = writeln!(
                     out,
                     "{severity} {}: C \"{}\" ({short_hash}) score={:.2}",
@@ -649,7 +648,7 @@ fn format_review_compact(report: &ReviewReport) -> String {
                 commit_hash,
                 ..
             } => {
-                let short_hash = &commit_hash[..7.min(commit_hash.len())];
+                let short_hash = short_hash(commit_hash, 7);
                 let _ = writeln!(
                     out,
                     "{severity} {}: R \"{}\" | \"{}\" ({short_hash}) score={:.2}",
@@ -664,7 +663,7 @@ fn format_review_compact(report: &ReviewReport) -> String {
                 commit_hash,
                 ..
             } => {
-                let short_hash = &commit_hash[..7.min(commit_hash.len())];
+                let short_hash = short_hash(commit_hash, 7);
                 let _ = writeln!(
                     out,
                     "{severity} {}: D \"{}\" ({short_hash})",
@@ -701,9 +700,7 @@ mod tests {
             files_changed: vec![PathBuf::from("src/auth/interceptor.rs")],
             intent: "Prevent silent session drops".to_string(),
             body: Some("Auth service returns inconsistent status codes.".to_string()),
-            constraints: vec![
-                "Auth service does not support token introspection".to_string(),
-            ],
+            constraints: vec!["Auth service does not support token introspection".to_string()],
             rejected: vec![Rejection {
                 alternative: "Extend token TTL to 24h".to_string(),
                 reason: "security policy violation".to_string(),
@@ -711,9 +708,7 @@ mod tests {
             confidence: Some(Confidence::High),
             scope_risk: Some(ScopeRisk::Narrow),
             reversibility: Some(Reversibility::Clean),
-            directives: vec![
-                "Error handling intentionally broad".to_string(),
-            ],
+            directives: vec!["Error handling intentionally broad".to_string()],
             tested: vec!["Token refresh under network partition".to_string()],
             not_tested: vec!["Concurrent session eviction".to_string()],
             related: vec![],
@@ -1108,10 +1103,7 @@ mod tests {
             output.contains("Use polling"),
             "expected rejected alternative"
         );
-        assert!(
-            output.contains("too slow"),
-            "expected rejection reason"
-        );
+        assert!(output.contains("too slow"), "expected rejection reason");
         assert!(
             output.contains("\"Use polling\" | \"too slow\""),
             "expected alternative | reason format"

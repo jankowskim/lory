@@ -82,15 +82,13 @@ impl IndexSync {
         // We need to move `store` out temporarily because the closure
         // borrows it mutably while `parser` is also borrowed.
         let store = &mut self.store;
-        self.parser.walk_all_chunked(
-            Self::FULL_SCAN_CHUNK_SIZE,
-            |chunk| {
+        self.parser
+            .walk_all_chunked(Self::FULL_SCAN_CHUNK_SIZE, |chunk| {
                 atoms_added += chunk.len();
                 store
                     .insert_atoms(&chunk)
                     .map_err(|e| crate::git::GitError::Internal(e.to_string()))
-            },
-        )?;
+            })?;
 
         // Update sync state once after all chunks are processed.
         let total_atoms = self.store.atom_count()?;
@@ -427,7 +425,10 @@ Related: b2c3d4e";
             .unwrap();
 
         // Add a new commit so HEAD has moved.
-        test_repo.commit("Third (after force-push)\n\nConstraint: c3", &[("c.txt", "ccc")]);
+        test_repo.commit(
+            "Third (after force-push)\n\nConstraint: c3",
+            &[("c.txt", "ccc")],
+        );
         sync.parser = GitParser::open(test_repo.path()).unwrap();
 
         // incremental_sync should detect the missing commit and fall back
@@ -524,9 +525,15 @@ Related: b2c3d4e";
     #[test]
     fn query_by_path_after_sync_returns_correct_atoms() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Auth work\n\nConstraint: c1", &[("src/auth/mod.rs", "auth")]);
+        test_repo.commit(
+            "Auth work\n\nConstraint: c1",
+            &[("src/auth/mod.rs", "auth")],
+        );
         test_repo.commit("DB work\n\nConstraint: c2", &[("src/db/pool.rs", "pool")]);
-        test_repo.commit("More auth\n\nConstraint: c3", &[("src/auth/login.rs", "login")]);
+        test_repo.commit(
+            "More auth\n\nConstraint: c3",
+            &[("src/auth/login.rs", "login")],
+        );
 
         let mut sync = test_repo.make_sync();
         sync.full_scan().unwrap();

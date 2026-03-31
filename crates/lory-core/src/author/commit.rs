@@ -194,7 +194,9 @@ pub fn create_commit(
             for path in paths {
                 let p = std::path::Path::new(path);
                 // Reject paths with .. components (path traversal)
-                if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                if p.components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
                     return Err(CommitError::InvalidPath(format!(
                         "path contains '..': {path}"
                     )));
@@ -579,7 +581,8 @@ mod tests {
         // Create a file
         std::fs::write(path.join("hello.txt"), "hello world").unwrap();
 
-        let oid = create_commit(&path, "Initial commit\n\nConstraint: test constraint", None).unwrap();
+        let oid =
+            create_commit(&path, "Initial commit\n\nConstraint: test constraint", None).unwrap();
         assert!(!oid.is_empty());
 
         // Verify the commit exists and has the right message

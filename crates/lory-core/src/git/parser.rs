@@ -205,7 +205,8 @@ impl GitParser {
             let valid = if part.len() == 40 && part.chars().all(|c| c.is_ascii_hexdigit()) {
                 true
             } else {
-                part.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.~^".contains(c))
+                part.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "/-_.~^".contains(c))
                     && !part.contains("@{")
                     && !part.contains(":/")
                     && !part.is_empty()
@@ -433,7 +434,7 @@ impl GitParser {
                         .or_insert_with(|| (String::new(), 0));
                     if entry.1 < MAX_DIFF_LINES_PER_FILE {
                         // Intentionally fall back to "" for non-UTF8 binary diff lines.
-                    let content = std::str::from_utf8(line.content()).unwrap_or("");
+                        let content = std::str::from_utf8(line.content()).unwrap_or("");
                         entry.0.push_str(content);
                         entry.1 += 1;
                     }
@@ -442,10 +443,7 @@ impl GitParser {
             true
         })?;
         Ok(super::DiffContent {
-            file_diffs: file_diffs
-                .into_iter()
-                .map(|(k, (v, _))| (k, v))
-                .collect(),
+            file_diffs: file_diffs.into_iter().map(|(k, (v, _))| (k, v)).collect(),
         })
     }
 
@@ -519,7 +517,11 @@ impl GitParser {
         let noted_oids: HashSet<Oid> = if has_notes_ref {
             self.repo
                 .notes(Some(super::LORY_NOTES_REF))
-                .map(|iter| iter.filter_map(|r| r.ok()).map(|(_note, target)| target).collect())
+                .map(|iter| {
+                    iter.filter_map(|r| r.ok())
+                        .map(|(_note, target)| target)
+                        .collect()
+                })
                 .unwrap_or_default()
         } else {
             HashSet::new()
@@ -567,7 +569,10 @@ impl GitParser {
             total_emitted += 1;
 
             if chunk.len() >= chunk_size {
-                on_chunk(std::mem::replace(&mut chunk, Vec::with_capacity(chunk_size)))?;
+                on_chunk(std::mem::replace(
+                    &mut chunk,
+                    Vec::with_capacity(chunk_size),
+                ))?;
             }
 
             if let Some(max) = max_atoms {
@@ -684,7 +689,11 @@ impl GitParser {
         let noted_oids: HashSet<Oid> = if has_notes_ref {
             self.repo
                 .notes(Some(super::LORY_NOTES_REF))
-                .map(|iter| iter.filter_map(|r| r.ok()).map(|(_note, target)| target).collect())
+                .map(|iter| {
+                    iter.filter_map(|r| r.ok())
+                        .map(|(_note, target)| target)
+                        .collect()
+                })
                 .unwrap_or_default()
         } else {
             HashSet::new()
@@ -1014,7 +1023,10 @@ Related: b2c3d4e";
         assert_eq!(atom.not_tested.len(), 1);
         assert_eq!(atom.related.len(), 1);
         assert_eq!(atom.related[0].commit_hash, "b2c3d4e");
-        assert_eq!(atom.related[0].kind, crate::atom::RelationshipKind::RelatesTo);
+        assert_eq!(
+            atom.related[0].kind,
+            crate::atom::RelationshipKind::RelatesTo
+        );
         assert_eq!(atom.source, crate::atom::AtomSource::Trailer);
     }
 
@@ -1119,7 +1131,10 @@ Related: b2c3d4e";
     #[test]
     fn files_changed_includes_both_paths_for_renames() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Add file\n\nConstraint: test", &[("src/old_name.rs", "content")]);
+        test_repo.commit(
+            "Add file\n\nConstraint: test",
+            &[("src/old_name.rs", "content")],
+        );
 
         // Rename by deleting old and adding new with same content.
         // git2 detect-renames is off by default, so we enable it via DiffOptions.
@@ -1273,9 +1288,18 @@ Confidence: low";
     #[test]
     fn walk_path_returns_only_commits_touching_path() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Add auth\n\nConstraint: c1", &[("src/auth/mod.rs", "mod auth;")]);
-        test_repo.commit("Add docs\n\nConstraint: c2", &[("docs/guide.md", "# Guide")]);
-        test_repo.commit("Fix auth bug\n\nConstraint: c3", &[("src/auth/mod.rs", "mod auth; // fixed")]);
+        test_repo.commit(
+            "Add auth\n\nConstraint: c1",
+            &[("src/auth/mod.rs", "mod auth;")],
+        );
+        test_repo.commit(
+            "Add docs\n\nConstraint: c2",
+            &[("docs/guide.md", "# Guide")],
+        );
+        test_repo.commit(
+            "Fix auth bug\n\nConstraint: c3",
+            &[("src/auth/mod.rs", "mod auth; // fixed")],
+        );
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_path(Path::new("src/auth")).unwrap();
@@ -1290,7 +1314,10 @@ Confidence: low";
     fn walk_path_does_not_match_partial_directory_names() {
         // Regression: "src/auth" must NOT match "src/authorize.rs"
         let test_repo = TestRepo::new();
-        test_repo.commit("Add auth\n\nConstraint: c1", &[("src/auth/mod.rs", "mod auth;")]);
+        test_repo.commit(
+            "Add auth\n\nConstraint: c1",
+            &[("src/auth/mod.rs", "mod auth;")],
+        );
         test_repo.commit(
             "Add authorize\n\nConstraint: c2",
             &[("src/authorize.rs", "fn authorize() {}")],
@@ -1307,8 +1334,14 @@ Confidence: low";
     #[test]
     fn walk_path_matches_exact_file() {
         let test_repo = TestRepo::new();
-        test_repo.commit("Add file\n\nConstraint: c1", &[("src/auth/mod.rs", "mod auth;")]);
-        test_repo.commit("Other file\n\nConstraint: c2", &[("src/auth/login.rs", "fn login() {}")]);
+        test_repo.commit(
+            "Add file\n\nConstraint: c1",
+            &[("src/auth/mod.rs", "mod auth;")],
+        );
+        test_repo.commit(
+            "Other file\n\nConstraint: c2",
+            &[("src/auth/login.rs", "fn login() {}")],
+        );
 
         let parser = GitParser::open(test_repo.path()).unwrap();
         let atoms = parser.walk_path(Path::new("src/auth/mod.rs")).unwrap();
@@ -1392,10 +1425,10 @@ Confidence: low";
 
         // Either Ok(empty vec) or Err — both are acceptable as long as
         // we don't panic. The implementation should decide which.
-        match result {
-            Ok(atoms) => assert!(atoms.is_empty(), "empty repo should yield no atoms"),
-            Err(_) => {} // Also acceptable — empty repo may be an error condition
+        if let Ok(atoms) = result {
+            assert!(atoms.is_empty(), "empty repo should yield no atoms");
         }
+        // Err is also acceptable — empty repo may be an error condition
     }
 
     #[test]
@@ -1405,9 +1438,8 @@ Confidence: low";
         let parser = GitParser::open(test_repo.path()).unwrap();
         let result = parser.walk_path(Path::new("anything"));
 
-        match result {
-            Ok(atoms) => assert!(atoms.is_empty()),
-            Err(_) => {}
+        if let Ok(atoms) = result {
+            assert!(atoms.is_empty());
         }
     }
 

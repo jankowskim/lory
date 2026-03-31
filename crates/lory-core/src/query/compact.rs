@@ -20,6 +20,7 @@
 //! during query execution and does **not** modify the persisted index.
 
 use crate::atom::LoryAtom;
+use crate::output::short_hash;
 
 /// Default staleness score above which atoms are compacted.
 pub const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.7;
@@ -31,7 +32,7 @@ pub const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.7;
 /// The counts are only appended when at least one child record exists.
 #[must_use]
 pub fn compact_summary(atom: &LoryAtom) -> String {
-    let short_hash = &atom.commit_hash[..7.min(atom.commit_hash.len())];
+    let short_hash = short_hash(&atom.commit_hash, 7);
     let date = atom.timestamp.format("%Y-%m-%d");
     let c = atom.constraints.len();
     let r = atom.rejected.len();
@@ -40,10 +41,7 @@ pub fn compact_summary(atom: &LoryAtom) -> String {
     if c == 0 && r == 0 && d == 0 {
         format!("[{date} {short_hash}] {}", atom.intent)
     } else {
-        format!(
-            "[{date} {short_hash}] {} | C:{c} R:{r} D:{d}",
-            atom.intent
-        )
+        format!("[{date} {short_hash}] {} | C:{c} R:{r} D:{d}", atom.intent)
     }
 }
 

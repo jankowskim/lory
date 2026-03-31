@@ -6,11 +6,9 @@
 
 use std::io::{self, BufRead, Read};
 
-use clap::Args as ClapArgs;
-
 use lory_core::author::commit;
 
-#[derive(Debug, ClapArgs)]
+#[derive(Debug, clap::Args)]
 pub struct Args {
     /// Accept a JSON LoryAtom and create a git commit.
     /// Use '-' to read JSON from stdin.
