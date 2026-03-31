@@ -946,7 +946,7 @@ mod tests {
         let candidates = engine.dry_run().unwrap();
         let noted = candidates.iter().find(|c| c.commit_hash == h1);
         assert!(
-            noted.map_or(true, |c| c.skip_reason.is_some()),
+            noted.is_none_or(|c| c.skip_reason.is_some()),
             "commit with existing note should be skipped"
         );
     }

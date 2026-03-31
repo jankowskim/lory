@@ -149,12 +149,9 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
                     .map_err(lory_core::LoryError::Backfill)?;
                 run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
-            other => {
-                eprintln!(
-                    "error: unknown provider {other:?} (expected \"anthropic\" or \"openai\")"
-                );
-                std::process::exit(1);
-            }
+            other => Err(lory_core::LoryError::Other(format!(
+                "unknown provider {other:?} (expected \"anthropic\" or \"openai\")"
+            ))),
         }
     })
 }

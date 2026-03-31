@@ -35,11 +35,10 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
                 .read_to_end(&mut buf)
                 .map_err(commit::CommitError::Io)?;
             if buf.len() > commit::MAX_STDIN_SIZE {
-                eprintln!(
-                    "error: stdin input exceeds {} byte limit",
+                return Err(lory_core::LoryError::Other(format!(
+                    "stdin input exceeds {} byte limit",
                     commit::MAX_STDIN_SIZE
-                );
-                std::process::exit(1);
+                )));
             }
             String::from_utf8(buf).map_err(|e| {
                 commit::CommitError::Io(io::Error::new(io::ErrorKind::InvalidData, e))
@@ -55,10 +54,12 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         let mut writer = stdout.lock();
         commit::from_interactive(&mut reader, &mut writer)?
     } else {
-        eprintln!("error: specify --from-json or --interactive");
-        eprintln!("  lory commit --from-json '{{\"intent\": \"...\"}}'");
-        eprintln!("  lory commit --interactive");
-        std::process::exit(1);
+        return Err(lory_core::LoryError::Other(
+            "specify --from-json or --interactive\n  \
+             lory commit --from-json '{\"intent\": \"...\"}'\n  \
+             lory commit --interactive"
+                .to_string(),
+        ));
     };
 
     // Build the commit message
