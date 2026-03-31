@@ -92,7 +92,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                     }
                     for r in &atom.rejected {
                         println!(
-                            "  R: {} -> {}",
+                            "  R: {} \u{2192} {}",
                             sanitize(&r.alternative),
                             sanitize(&r.reason)
                         );

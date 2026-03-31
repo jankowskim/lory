@@ -110,7 +110,7 @@ pub(crate) fn format_human_atom(out: &mut String, atom: &LoryAtom, compacted: bo
         out.push_str("Related:\n");
         for rel in &atom.related {
             let short = short_hash(&rel.commit_hash, 7);
-            let _ = writeln!(out, "  -> {} ({})", short, rel.kind);
+            let _ = writeln!(out, "  \u{2192} {} ({})", short, rel.kind);
         }
     }
 

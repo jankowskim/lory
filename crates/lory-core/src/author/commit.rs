@@ -814,4 +814,34 @@ mod tests {
         let result = sanitize_line(input);
         assert_eq!(result, "hello world!");
     }
+
+    #[test]
+    fn create_commit_rejects_path_with_dotdot() {
+        let (_dir, path) = setup_test_repo();
+
+        std::fs::write(path.join("legit.txt"), "ok").unwrap();
+        create_commit(&path, "Initial", None).unwrap();
+
+        std::fs::write(path.join("legit.txt"), "changed").unwrap();
+        let result = create_commit(&path, "Sneaky commit", Some(&["../../etc/passwd"]));
+        assert!(
+            matches!(result, Err(CommitError::InvalidPath(ref msg)) if msg.contains("..")),
+            "expected InvalidPath for '..' path, got: {result:?}"
+        );
+    }
+
+    #[test]
+    fn create_commit_rejects_absolute_path() {
+        let (_dir, path) = setup_test_repo();
+
+        std::fs::write(path.join("legit.txt"), "ok").unwrap();
+        create_commit(&path, "Initial", None).unwrap();
+
+        std::fs::write(path.join("legit.txt"), "changed").unwrap();
+        let result = create_commit(&path, "Sneaky commit", Some(&["/etc/passwd"]));
+        assert!(
+            matches!(result, Err(CommitError::InvalidPath(ref msg)) if msg.contains("absolute")),
+            "expected InvalidPath for absolute path, got: {result:?}"
+        );
+    }
 }

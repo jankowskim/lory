@@ -582,6 +582,13 @@ impl IndexStore {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
+        if paths.len() > MAX_BATCH_PATHS {
+            return Err(super::IndexError::SyncError(format!(
+                "batch query limited to {} paths, got {}",
+                MAX_BATCH_PATHS,
+                paths.len()
+            )));
+        }
         let (where_clause, params) = path_where_clause_batch(paths);
         let sql = format!(
             "SELECT DISTINCT c.content, a.commit_hash, a.timestamp, a.confidence, c.content_hash
@@ -620,6 +627,13 @@ impl IndexStore {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
+        if paths.len() > MAX_BATCH_PATHS {
+            return Err(super::IndexError::SyncError(format!(
+                "batch query limited to {} paths, got {}",
+                MAX_BATCH_PATHS,
+                paths.len()
+            )));
+        }
         let (where_clause, params) = path_where_clause_batch(paths);
         let sql = format!(
             "SELECT DISTINCT r.alternative, r.reason, a.commit_hash, a.timestamp, r.content_hash
@@ -657,6 +671,13 @@ impl IndexStore {
     ) -> Result<Vec<DirectiveRecord>, super::IndexError> {
         if paths.is_empty() {
             return Ok(Vec::new());
+        }
+        if paths.len() > MAX_BATCH_PATHS {
+            return Err(super::IndexError::SyncError(format!(
+                "batch query limited to {} paths, got {}",
+                MAX_BATCH_PATHS,
+                paths.len()
+            )));
         }
         let (where_clause, params) = path_where_clause_batch(paths);
         let sql = format!(
@@ -1142,6 +1163,11 @@ fn path_where_clause(path: &str) -> (&'static str, String) {
 
 /// Build a SQL WHERE clause fragment for multiple paths, ORed together.
 ///
+/// Maximum number of paths allowed in batch queries to stay within
+/// SQLite's SQLITE_MAX_VARIABLE_NUMBER limit (default 32766).
+/// Each path may generate 2+ SQL parameters, so we cap conservatively.
+const MAX_BATCH_PATHS: usize = 1000;
+
 /// Returns `(where_clause, params)` where `where_clause` uses numbered
 /// placeholders (`?1`, `?2`, ...) and `params` is the ordered list of values.
 ///
@@ -1912,5 +1938,41 @@ mod tests {
 
         let results = store.all_atoms(None).unwrap();
         assert_eq!(results.len(), 5);
+    }
+
+    // ── Test: MAX_BATCH_PATHS limit ────────────────────────────────
+
+    #[test]
+    fn query_constraints_batch_rejects_too_many_paths() {
+        let store = IndexStore::open_in_memory().unwrap();
+        let paths: Vec<&str> = (0..1001).map(|_| "src/").collect();
+        let result = store.query_constraints_batch(&paths);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn query_by_path_escapes_underscore_in_like() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/my_module/lib.rs"]))
+            .unwrap();
+
+        // Query for the directory containing the underscore — should match.
+        let results = store.query_by_path("src/my_module").unwrap();
+        assert_eq!(
+            results.len(),
+            1,
+            "query for 'src/my_module' should match 'src/my_module/lib.rs'"
+        );
+
+        // If the underscore were not escaped, '_' would act as a single-char
+        // wildcard in SQL LIKE, matching 'src/myXmodule/lib.rs' for any X.
+        // Verify that it does NOT match.
+        let results = store.query_by_path("src/myXmodule").unwrap();
+        assert!(
+            results.is_empty(),
+            "query for 'src/myXmodule' should NOT match when underscore is properly escaped"
+        );
     }
 }
