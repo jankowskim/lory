@@ -301,6 +301,20 @@ mod tests {
     }
 
     #[test]
+    fn create_commit_with_specific_files_returns_nothing_when_unchanged() {
+        let t = TestRepo::new();
+        t.seed_commit("initial", &[("file.txt", "content")]);
+
+        // Specify the file explicitly but don't change it — should get NothingToCommit
+        let result = create_commit(&t.repo, &minimal_atom("no-op change"), Some(&["file.txt"]));
+        assert!(
+            matches!(result, Err(super::super::GitError::NothingToCommit)),
+            "expected NothingToCommit, got {:?}",
+            result,
+        );
+    }
+
+    #[test]
     fn write_lory_note_creates_note() {
         let t = TestRepo::new();
         let oid = t.seed_commit("initial commit", &[("a.txt", "a")]);

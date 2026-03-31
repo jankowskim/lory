@@ -58,49 +58,23 @@ pub fn lory_commit(
     }
 
     if let Some(c) = confidence {
-        let parsed = match c.to_lowercase().as_str() {
-            "low" => Confidence::Low,
-            "medium" => Confidence::Medium,
-            "high" => Confidence::High,
-            other => {
-                return Err(McpError::invalid_params(
-                    format!("invalid confidence: '{other}' (expected: low, medium, high)"),
-                    None,
-                ));
-            }
-        };
+        let parsed: Confidence = c
+            .parse()
+            .map_err(|e| McpError::invalid_params(format!("invalid confidence: {e}"), None))?;
         builder = builder.confidence(parsed);
     }
 
     if let Some(s) = scope_risk {
-        let parsed = match s.to_lowercase().as_str() {
-            "narrow" => ScopeRisk::Narrow,
-            "moderate" => ScopeRisk::Moderate,
-            "wide" => ScopeRisk::Wide,
-            other => {
-                return Err(McpError::invalid_params(
-                    format!("invalid scope_risk: '{other}' (expected: narrow, moderate, wide)"),
-                    None,
-                ));
-            }
-        };
+        let parsed: ScopeRisk = s
+            .parse()
+            .map_err(|e| McpError::invalid_params(format!("invalid scope_risk: {e}"), None))?;
         builder = builder.scope_risk(parsed);
     }
 
     if let Some(r) = reversibility {
-        let parsed = match r.to_lowercase().as_str() {
-            "clean" => Reversibility::Clean,
-            "migration-needed" => Reversibility::MigrationNeeded,
-            "irreversible" => Reversibility::Irreversible,
-            other => {
-                return Err(McpError::invalid_params(
-                    format!(
-                        "invalid reversibility: '{other}' (expected: clean, migration-needed, irreversible)"
-                    ),
-                    None,
-                ));
-            }
-        };
+        let parsed: Reversibility = r
+            .parse()
+            .map_err(|e| McpError::invalid_params(format!("invalid reversibility: {e}"), None))?;
         builder = builder.reversibility(parsed);
     }
 
