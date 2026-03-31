@@ -61,7 +61,13 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         .any(|v| v.status(args.strict) == ValidationStatus::Fail);
 
     if has_failures {
-        std::process::exit(1);
+        return Err(lory_core::LoryError::ReviewViolation(format!(
+            "validation failed: {} commit(s) have issues",
+            validations
+                .iter()
+                .filter(|v| v.status(args.strict) == ValidationStatus::Fail)
+                .count()
+        )));
     }
 
     Ok(())

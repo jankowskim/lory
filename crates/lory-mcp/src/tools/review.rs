@@ -27,31 +27,9 @@ pub fn lory_review(
     let parser = GitParser::open(repo_root)
         .map_err(|e| McpError::internal_error(format!("git error: {e}"), None))?;
 
-    let (diff, base_ref, head_ref) = if staged {
-        let dc = parser
-            .diff_staged()
-            .map_err(|e| McpError::internal_error(format!("diff error: {e}"), None))?;
-        (dc, "HEAD".to_string(), "staged".to_string())
-    } else {
-        let resolved_base = match base {
-            Some(b) => {
-                if !GitParser::validate_git_ref(b) {
-                    return Err(McpError::invalid_params(
-                        format!("invalid git ref: {b}"),
-                        None,
-                    ));
-                }
-                b.to_string()
-            }
-            None => parser
-                .auto_merge_base()
-                .map_err(|e| McpError::internal_error(format!("merge base error: {e}"), None))?,
-        };
-        let dc = parser
-            .diff_between(&resolved_base, "HEAD")
-            .map_err(|e| McpError::internal_error(format!("diff error: {e}"), None))?;
-        (dc, resolved_base, "HEAD".to_string())
-    };
+    let (diff, base_ref, head_ref) = parser
+        .resolve_review_diff(base, staged)
+        .map_err(|e| McpError::internal_error(format!("diff error: {e}"), None))?;
 
     if diff.file_diffs.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(

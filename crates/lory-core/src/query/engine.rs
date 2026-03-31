@@ -31,7 +31,7 @@
 //! println!("Matched {} atoms ({} omitted)", result.atoms.len(), result.omitted_count);
 //! ```
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::LoryError;
@@ -96,7 +96,9 @@ impl QueryEngine {
 
         let lory_dir = repo_root.join(".lory");
         if !lory_dir.exists() {
-            std::fs::create_dir_all(&lory_dir).map_err(crate::git::GitError::Io)?;
+            std::fs::create_dir_all(&lory_dir).map_err(|e| {
+                crate::index::IndexError::Io(format!("cannot create {}: {e}", lory_dir.display()))
+            })?;
         }
 
         let store = IndexStore::open_or_create(&lory_dir)?;
@@ -349,6 +351,72 @@ impl QueryEngine {
             .into_iter()
             .map(|record| DirectiveResult { record })
             .collect())
+    }
+
+    /// Like [`constraints_batch`] but returns results grouped by file path.
+    ///
+    /// Each key in the returned map is a file path from the index; the value
+    /// is the list of constraint results whose atom includes that file.
+    pub fn constraints_batch_grouped(
+        &self,
+        paths: &[&str],
+        include_stale: bool,
+    ) -> Result<HashMap<String, Vec<ConstraintResult>>, IndexError> {
+        let rows = self.store.query_constraints_batch_grouped(paths)?;
+        let threshold_days = self.config.stale.staleness_threshold_days;
+        let now = chrono::Utc::now();
+
+        let mut map: HashMap<String, Vec<ConstraintResult>> = HashMap::new();
+        for (file_path, record) in rows {
+            let is_stale = is_timestamp_stale(&record.timestamp, now, threshold_days);
+            if include_stale || !is_stale {
+                map.entry(file_path)
+                    .or_default()
+                    .push(ConstraintResult { record, is_stale });
+            }
+        }
+        Ok(map)
+    }
+
+    /// Like [`rejected_batch`] but returns results grouped by file path.
+    pub fn rejected_batch_grouped(
+        &self,
+        paths: &[&str],
+        keyword: Option<&str>,
+    ) -> Result<HashMap<String, Vec<RejectionResult>>, IndexError> {
+        let rows = self.store.query_rejections_batch_grouped(paths)?;
+        let kw_lower = keyword.map(|kw| kw.to_lowercase());
+
+        let mut map: HashMap<String, Vec<RejectionResult>> = HashMap::new();
+        for (file_path, record) in rows {
+            let dominated = if let Some(ref kw) = kw_lower {
+                record.alternative.to_lowercase().contains(kw)
+                    || record.reason.to_lowercase().contains(kw)
+            } else {
+                true
+            };
+            if dominated {
+                map.entry(file_path)
+                    .or_default()
+                    .push(RejectionResult { record });
+            }
+        }
+        Ok(map)
+    }
+
+    /// Like [`directives_batch`] but returns results grouped by file path.
+    pub fn directives_batch_grouped(
+        &self,
+        paths: &[&str],
+    ) -> Result<HashMap<String, Vec<DirectiveResult>>, IndexError> {
+        let rows = self.store.query_directives_batch_grouped(paths)?;
+        let mut map: HashMap<String, Vec<DirectiveResult>> = HashMap::new();
+        for (file_path, record) in rows {
+            map.entry(file_path)
+                .or_default()
+                .push(DirectiveResult { record });
+        }
+        Ok(map)
     }
 
     /// Knowledge coverage map.
@@ -622,11 +690,9 @@ fn coverage_label(count: usize, max: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::{
-        AtomSource, Author, Confidence, LoryAtom, Rejection, Reversibility, ScopeRisk,
-    };
+    use crate::atom::{Confidence, Rejection, Reversibility, ScopeRisk};
+    use crate::test_fixtures::TestAtomBuilder;
     use chrono::Utc;
-    use std::path::PathBuf;
 
     // ── Helpers ──────────────────────────────────────────────────────
 
@@ -639,44 +705,29 @@ mod tests {
     }
 
     fn make_atom(hash: &str, files: &[&str], days_ago: i64) -> LoryAtom {
-        let now = Utc::now();
-        let ts = now - chrono::Duration::days(days_ago);
-        LoryAtom {
-            commit_hash: hash.to_string(),
-            timestamp: ts,
-            author: Author {
-                name: "Alice".to_string(),
-                email: "alice@example.com".to_string(),
-            },
-            files_changed: files.iter().map(PathBuf::from).collect(),
-            intent: format!("Test commit {hash}"),
-            body: None,
-            constraints: vec![],
-            rejected: vec![],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec![],
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .commit_hash(hash)
+            .author("Alice", "alice@example.com")
+            .files(files)
+            .days_ago(days_ago)
+            .intent(&format!("Test commit {hash}"))
+            .build()
     }
 
     fn make_rich_atom(hash: &str, files: &[&str], days_ago: i64) -> LoryAtom {
-        let mut atom = make_atom(hash, files, days_ago);
-        atom.constraints = vec!["Must not break API".to_string()];
-        atom.rejected = vec![Rejection {
-            alternative: "Use token extension".to_string(),
-            reason: "security policy".to_string(),
-        }];
-        atom.directives = vec!["Verify upstream before narrowing".to_string()];
-        atom.confidence = Some(Confidence::High);
-        atom.scope_risk = Some(ScopeRisk::Narrow);
-        atom.reversibility = Some(Reversibility::Clean);
-        atom
+        TestAtomBuilder::new()
+            .commit_hash(hash)
+            .author("Alice", "alice@example.com")
+            .files(files)
+            .days_ago(days_ago)
+            .intent(&format!("Test commit {hash}"))
+            .constraints(&["Must not break API"])
+            .rejected(&[("Use token extension", "security policy")])
+            .directives(&["Verify upstream before narrowing"])
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .reversibility(Reversibility::Clean)
+            .build()
     }
 
     // ── context() ────────────────────────────────────────────────────

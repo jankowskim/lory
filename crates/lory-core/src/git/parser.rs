@@ -389,6 +389,32 @@ impl GitParser {
         Self::parse_diff_added_lines(&diff)
     }
 
+    /// Resolve diff for review: either staged changes or diff against a base ref.
+    ///
+    /// Returns `(diff, base_label, head_label)`. If `base` is `None`,
+    /// auto-detects the merge base. If `staged` is true, diffs staged changes.
+    pub fn resolve_review_diff(
+        &self,
+        base: Option<&str>,
+        staged: bool,
+    ) -> Result<(super::DiffContent, String, String), super::GitError> {
+        if staged {
+            let dc = self.diff_staged()?;
+            return Ok((dc, "HEAD".to_string(), "staged".to_string()));
+        }
+        let resolved_base = match base {
+            Some(b) => {
+                if !Self::validate_git_ref(b) {
+                    return Err(super::GitError::InvalidRef(b.to_string()));
+                }
+                b.to_string()
+            }
+            None => self.auto_merge_base()?,
+        };
+        let dc = self.diff_between(&resolved_base, "HEAD")?;
+        Ok((dc, resolved_base, "HEAD".to_string()))
+    }
+
     /// Auto-detect the merge base between HEAD and the default branch.
     ///
     /// Tries local `main`, `master`, then remote `origin/main`, `origin/master`.

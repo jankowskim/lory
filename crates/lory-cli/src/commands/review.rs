@@ -38,24 +38,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let parser = GitParser::open(&repo_root)?;
 
     // Compute diff and labels.
-    let (diff, base_ref, head_ref) = if args.staged {
-        let dc = parser.diff_staged()?;
-        (dc, "HEAD".to_string(), "staged".to_string())
-    } else {
-        let base = match &args.base {
-            Some(b) => {
-                if !GitParser::validate_git_ref(b) {
-                    return Err(lory_core::LoryError::Git(
-                        lory_core::git::GitError::InvalidRef(b.clone()),
-                    ));
-                }
-                b.clone()
-            }
-            None => parser.auto_merge_base()?,
-        };
-        let dc = parser.diff_between(&base, "HEAD")?;
-        (dc, base, "HEAD".to_string())
-    };
+    let (diff, base_ref, head_ref) =
+        parser.resolve_review_diff(args.base.as_deref(), args.staged)?;
 
     // Handle empty diff.
     if diff.file_diffs.is_empty() {

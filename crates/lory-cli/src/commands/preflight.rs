@@ -167,11 +167,9 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     }
 
     if args.strict && total_issues > 0 {
-        return Err(lory_core::LoryError::Git(
-            lory_core::git::GitError::Internal(format!(
-                "preflight failed: {total_issues} issue(s) found"
-            )),
-        ));
+        return Err(lory_core::LoryError::ReviewViolation(format!(
+            "preflight failed: {total_issues} issue(s) found"
+        )));
     }
 
     Ok(())

@@ -185,22 +185,6 @@ const ALL_TABLES: &[&str] = &[
     "atoms",
 ];
 
-// ── AtomStore trait ──────────────────────────────────────────────────────
-
-/// Trait abstracting index storage operations.
-///
-/// Enables the query engine to work against both the real [`IndexStore`]
-/// and test doubles (e.g., in-memory stores).
-pub trait AtomStore {
-    /// Query atoms by file path prefix (for path-scoped queries).
-    ///
-    /// # Security
-    ///
-    /// Implementations MUST use parameterized queries. The `path_prefix`
-    /// comes from user input and could contain SQL injection payloads.
-    fn query_by_path(&self, path_prefix: &str) -> Result<Vec<LoryAtom>, super::IndexError>;
-}
-
 // ── IndexStore ───────────────────────────────────────────────────────────
 
 /// SQLite-backed store for the local Lory index.
@@ -559,6 +543,54 @@ impl IndexStore {
         Ok(records)
     }
 
+    /// Like [`query_child_table_batch`] but includes `af.file_path` in each
+    /// result, returning `(file_path, T)` pairs.  This allows the caller to
+    /// group results by the file they matched against.
+    fn query_child_table_batch_grouped<T, F>(
+        &self,
+        paths: &[&str],
+        select_columns: &str,
+        from_table: &str,
+        mut map_row: F,
+    ) -> Result<Vec<(String, T)>, super::IndexError>
+    where
+        F: FnMut(&rusqlite::Row<'_>, usize) -> rusqlite::Result<T>,
+    {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        if paths.len() > MAX_BATCH_PATHS {
+            return Err(super::IndexError::SyncError(format!(
+                "batch query limited to {} paths, got {}",
+                MAX_BATCH_PATHS,
+                paths.len()
+            )));
+        }
+        let alias = from_table.split_whitespace().last().unwrap_or(from_table);
+        let (where_clause, params) = path_where_clause_batch(paths);
+        let sql = format!(
+            "SELECT DISTINCT af.file_path, {select_columns}
+             FROM {from_table}
+             JOIN atoms a ON {alias}.atom_id = a.id
+             JOIN atom_files af ON a.id = af.atom_id
+             WHERE {where_clause}
+             ORDER BY a.timestamp DESC"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params
+            .iter()
+            .map(|p| p as &dyn rusqlite::types::ToSql)
+            .collect();
+        let records = stmt
+            .query_map(param_refs.as_slice(), |row| {
+                let file_path: String = row.get(0)?;
+                let record = map_row(row, 1)?;
+                Ok((file_path, record))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(records)
+    }
+
     /// Query constraints that apply to files matching a path.
     ///
     /// Uses the same component-boundary semantics as [`IndexStore::query_by_path`].
@@ -681,6 +713,69 @@ impl IndexStore {
                     commit_hash: row.get(1)?,
                     timestamp: row.get(2)?,
                     content_hash: row.get(3)?,
+                })
+            },
+        )
+    }
+
+    /// Like [`query_constraints_batch`] but returns `(file_path, record)` pairs
+    /// so results can be grouped by the file they matched against.
+    pub fn query_constraints_batch_grouped(
+        &self,
+        paths: &[&str],
+    ) -> Result<Vec<(String, ConstraintRecord)>, super::IndexError> {
+        self.query_child_table_batch_grouped(
+            paths,
+            "c.content, a.commit_hash, a.timestamp, a.confidence, c.content_hash",
+            "constraints c",
+            |row, offset| {
+                Ok(ConstraintRecord {
+                    content: row.get(offset)?,
+                    commit_hash: row.get(offset + 1)?,
+                    timestamp: row.get(offset + 2)?,
+                    confidence: row.get(offset + 3)?,
+                    content_hash: row.get(offset + 4)?,
+                })
+            },
+        )
+    }
+
+    /// Like [`query_rejections_batch`] but returns `(file_path, record)` pairs.
+    pub fn query_rejections_batch_grouped(
+        &self,
+        paths: &[&str],
+    ) -> Result<Vec<(String, RejectionRecord)>, super::IndexError> {
+        self.query_child_table_batch_grouped(
+            paths,
+            "r.alternative, r.reason, a.commit_hash, a.timestamp, r.content_hash",
+            "rejections r",
+            |row, offset| {
+                Ok(RejectionRecord {
+                    alternative: row.get(offset)?,
+                    reason: row.get(offset + 1)?,
+                    commit_hash: row.get(offset + 2)?,
+                    timestamp: row.get(offset + 3)?,
+                    content_hash: row.get(offset + 4)?,
+                })
+            },
+        )
+    }
+
+    /// Like [`query_directives_batch`] but returns `(file_path, record)` pairs.
+    pub fn query_directives_batch_grouped(
+        &self,
+        paths: &[&str],
+    ) -> Result<Vec<(String, DirectiveRecord)>, super::IndexError> {
+        self.query_child_table_batch_grouped(
+            paths,
+            "d.content, a.commit_hash, a.timestamp, d.content_hash",
+            "directives d",
+            |row, offset| {
+                Ok(DirectiveRecord {
+                    content: row.get(offset)?,
+                    commit_hash: row.get(offset + 1)?,
+                    timestamp: row.get(offset + 2)?,
+                    content_hash: row.get(offset + 3)?,
                 })
             },
         )
@@ -889,18 +984,27 @@ impl IndexStore {
             }
         };
 
-        let confidence = row
-            .confidence
-            .as_deref()
-            .and_then(|s| Confidence::from_str(s).ok());
-        let scope_risk = row
-            .scope_risk
-            .as_deref()
-            .and_then(|s| ScopeRisk::from_str(s).ok());
-        let reversibility = row
-            .reversibility
-            .as_deref()
-            .and_then(|s| Reversibility::from_str(s).ok());
+        let confidence = row.confidence.as_deref().and_then(|s| {
+            Confidence::from_str(s)
+                .map_err(|e| {
+                    tracing::warn!(value = s, "ignoring invalid confidence in index: {e}");
+                })
+                .ok()
+        });
+        let scope_risk = row.scope_risk.as_deref().and_then(|s| {
+            ScopeRisk::from_str(s)
+                .map_err(|e| {
+                    tracing::warn!(value = s, "ignoring invalid scope_risk in index: {e}");
+                })
+                .ok()
+        });
+        let reversibility = row.reversibility.as_deref().and_then(|s| {
+            Reversibility::from_str(s)
+                .map_err(|e| {
+                    tracing::warn!(value = s, "ignoring invalid reversibility in index: {e}");
+                })
+                .ok()
+        });
         let source = match row.source.as_str() {
             "git_note" => AtomSource::GitNote,
             "backfilled" => AtomSource::Backfilled,
@@ -1023,12 +1127,6 @@ impl IndexStore {
             .query_map([atom_id], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<(String, String)>, _>>()?;
         Ok(rows)
-    }
-}
-
-impl AtomStore for IndexStore {
-    fn query_by_path(&self, path_prefix: &str) -> Result<Vec<LoryAtom>, super::IndexError> {
-        self.query_by_path(path_prefix)
     }
 }
 

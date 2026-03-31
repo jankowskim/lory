@@ -94,11 +94,13 @@ pub fn run_review(
     // same constraint or rejection content appears for multiple files (lory-c2qz).
     let mut keyword_cache: HashMap<String, Vec<String>> = HashMap::new();
 
-    // TODO(lory-2as): This loop issues 3 SQL queries per file (constraints,
-    // rejections, directives).  For large diffs this is an N+1 pattern.
-    // Batch methods already exist (`constraints_batch`, `rejected_batch`,
-    // `directives_batch` in QueryEngine) — refactor this loop to collect all
-    // paths up-front and call those batch methods once instead.
+    // Collect all file paths up-front and issue 3 batch queries instead of
+    // 3 × N per-file queries (lory-h4ub).
+    let path_refs: Vec<&str> = diff.file_diffs.keys().map(String::as_str).collect();
+    let constraints_by_file = engine.constraints_batch_grouped(&path_refs, true)?;
+    let rejections_by_file = engine.rejected_batch_grouped(&path_refs, None)?;
+    let directives_by_file = engine.directives_batch_grouped(&path_refs)?;
+
     for (path, added_lines) in &diff.file_diffs {
         // Stop accumulating once we hit the cap (lory-ceyr).
         if findings.len() >= MAX_FINDINGS {
@@ -109,8 +111,9 @@ pub fn run_review(
         let corpus_words = tokenize_corpus(&corpus);
 
         // 1. Constraints
-        let constraints = engine.constraints(path, true)?;
-        for cr in &constraints {
+        let empty_constraints = Vec::new();
+        let constraints = constraints_by_file.get(path).unwrap_or(&empty_constraints);
+        for cr in constraints {
             if findings.len() >= MAX_FINDINGS {
                 break;
             }
@@ -161,8 +164,9 @@ pub fn run_review(
         }
 
         // 2. Rejections
-        let rejections = engine.rejected(path, None)?;
-        for rr in &rejections {
+        let empty_rejections = Vec::new();
+        let rejections = rejections_by_file.get(path).unwrap_or(&empty_rejections);
+        for rr in rejections {
             if findings.len() >= MAX_FINDINGS {
                 break;
             }
@@ -203,8 +207,9 @@ pub fn run_review(
         }
 
         // 3. Directives
-        let directives = engine.directives(path)?;
-        for dr in &directives {
+        let empty_directives = Vec::new();
+        let directives = directives_by_file.get(path).unwrap_or(&empty_directives);
+        for dr in directives {
             if findings.len() >= MAX_FINDINGS {
                 break;
             }

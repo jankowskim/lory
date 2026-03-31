@@ -352,6 +352,47 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
         )));
     }
 
+    const MAX_TOKEN_BUDGET: u32 = 128_000;
+    if config.query.default_max_tokens > MAX_TOKEN_BUDGET {
+        return Err(ConfigError::Validation(format!(
+            "default_max_tokens must be <= {MAX_TOKEN_BUDGET}, got {}",
+            config.query.default_max_tokens
+        )));
+    }
+
+    // Validate base_url scheme to prevent SSRF / credential theft via config.
+    if let Some(ref url) = config.llm.base_url {
+        if !(url.starts_with("https://") || url.starts_with("http://localhost")) {
+            return Err(ConfigError::Validation(
+                "llm.base_url must start with https:// (or http://localhost for local dev)"
+                    .to_string(),
+            ));
+        }
+    }
+
+    // Validate api_version contains only safe header characters.
+    if let Some(ref ver) = config.llm.api_version {
+        if !ver
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        {
+            return Err(ConfigError::Validation(
+                "llm.api_version must contain only alphanumeric characters, hyphens, and dots"
+                    .to_string(),
+            ));
+        }
+    }
+
+    // Validate model string for control characters (fail-fast instead of at request time).
+    if config.llm.model.is_empty()
+        || config.llm.model.len() > 256
+        || config.llm.model.chars().any(|c| c.is_control())
+    {
+        return Err(ConfigError::Validation(
+            "llm.model must be 1-256 characters with no control characters".to_string(),
+        ));
+    }
+
     Ok(())
 }
 

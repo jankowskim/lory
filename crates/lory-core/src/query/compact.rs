@@ -75,39 +75,20 @@ pub fn compact_atom_in_place(atom: &mut LoryAtom) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::atom::{AtomSource, Author, LoryAtom, Rejection};
-    use chrono::Utc;
-    use std::path::PathBuf;
+    use crate::test_fixtures::TestAtomBuilder;
 
     fn make_atom(intent: &str) -> LoryAtom {
-        LoryAtom {
-            commit_hash: "abc1234def5678".to_string(),
-            timestamp: Utc::now(),
-            author: Author {
-                name: "Test".to_string(),
-                email: "t@t.com".to_string(),
-            },
-            files_changed: vec![PathBuf::from("src/main.rs")],
-            intent: intent.to_string(),
-            body: Some("Detailed body text here.".to_string()),
-            constraints: vec![
-                "Must not break API".to_string(),
-                "Keep backward compat".to_string(),
-            ],
-            rejected: vec![Rejection {
-                alternative: "Rewrite everything".to_string(),
-                reason: "too risky".to_string(),
-            }],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec!["Check upstream first".to_string()],
-            tested: vec!["unit tests pass".to_string()],
-            not_tested: vec!["load testing".to_string()],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        TestAtomBuilder::new()
+            .commit_hash("abc1234def5678")
+            .author("Test", "t@t.com")
+            .intent(intent)
+            .body("Detailed body text here.")
+            .constraints(&["Must not break API", "Keep backward compat"])
+            .rejected(&[("Rewrite everything", "too risky")])
+            .directives(&["Check upstream first"])
+            .tested(&["unit tests pass"])
+            .not_tested(&["load testing"])
+            .build()
     }
 
     #[test]

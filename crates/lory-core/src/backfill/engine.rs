@@ -117,7 +117,10 @@ impl BackfillEngine {
             // Cache the truncated diff so run() can reuse it (lory-n7y).
             let raw_diff = parser
                 .diff_text_for_commit(&atom.commit_hash)
-                .unwrap_or_default();
+                .unwrap_or_else(|e| {
+                    warn!(commit = %atom.commit_hash, error = %e, "failed to get diff, using empty");
+                    String::new()
+                });
             let truncated = prompt::truncate_diff(&raw_diff, self.config.max_diff_lines);
             let diff_lines = truncated.lines().count();
 

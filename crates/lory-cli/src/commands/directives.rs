@@ -1,6 +1,6 @@
 //! `lory directives` — show forward-looking directives for given paths.
 //!
-//! Displays `Lory-Directive` trailers containing instructions left by
+//! Displays `Directive:` trailers containing instructions left by
 //! previous developers for future work on these files.
 //! See spec Section 8: `lory directives <paths...>`.
 

@@ -66,6 +66,9 @@ pub enum CommitError {
 
     #[error("invalid path: {0}")]
     InvalidPath(String),
+
+    #[error("{0}")]
+    Other(String),
 }
 
 impl From<crate::git::GitError> for CommitError {
@@ -75,7 +78,7 @@ impl From<crate::git::GitError> for CommitError {
             crate::git::GitError::InvalidPath(msg) => CommitError::InvalidPath(msg),
             crate::git::GitError::Git2(e) => CommitError::Git(e),
             crate::git::GitError::Io(e) => CommitError::Io(e),
-            other => CommitError::Git(git2::Error::from_str(&other.to_string())),
+            other => CommitError::Other(other.to_string()),
         }
     }
 }

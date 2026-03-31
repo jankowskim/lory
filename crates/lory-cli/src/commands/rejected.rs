@@ -1,6 +1,6 @@
 //! `lory rejected` — show rejected alternatives for given paths.
 //!
-//! Displays `Lory-Rejected` trailers to help agents avoid re-proposing
+//! Displays `Rejected:` trailers to help agents avoid re-proposing
 //! previously considered and discarded approaches.
 //! See spec Section 8: `lory rejected <paths...>`.
 

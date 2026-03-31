@@ -17,9 +17,8 @@
 //! - [`stale`] — Stale detection heuristics (Section 10 of spec)
 //! - [`backfill`] — LLM-powered backfill engine (Layer C: Backfill Engine)
 //! - [`config`] — Configuration loading and defaults
+//! - [`output`] — Output formatting and sanitization
 
-// Pedantic clippy — allow categories that don't apply to todo!() stubs.
-// These will be removed as modules are implemented.
 #![allow(clippy::missing_errors_doc)]
 #![allow(clippy::missing_panics_doc)]
 #![allow(clippy::module_name_repetitions)]

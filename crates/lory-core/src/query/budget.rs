@@ -89,16 +89,15 @@ pub fn estimate_tokens(atom: &LoryAtom) -> u32 {
         chars += d.len();
     }
 
-    // Metadata line: use actual Display lengths so estimates stay accurate
-    // if enum variants change.
+    // Metadata line: use prefix length + Display length to avoid allocations.
     if let Some(ref conf) = atom.confidence {
-        chars += format!("confidence={conf}").len();
+        chars += "confidence=".len() + conf.to_string().len();
     }
     if let Some(ref risk) = atom.scope_risk {
-        chars += format!("scope-risk={risk}").len();
+        chars += "scope-risk=".len() + risk.to_string().len();
     }
     if let Some(ref rev) = atom.reversibility {
-        chars += format!("reversibility={rev}").len();
+        chars += "reversibility=".len() + rev.to_string().len();
     }
 
     for t in &atom.tested {

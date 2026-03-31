@@ -1,6 +1,6 @@
 //! `lory constraints` — list active constraints affecting given paths.
 //!
-//! Extracts and displays `Lory-Constraint` trailers relevant to the queried files.
+//! Extracts and displays `Constraint:` trailers relevant to the queried files.
 //! See spec Section 8: `lory constraints <paths...>`.
 
 use super::Format;
