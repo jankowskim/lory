@@ -443,16 +443,14 @@ impl IndexStore {
                    FROM atoms
                    ORDER BY timestamp DESC
                    LIMIT ?"
-                .to_string()
         } else {
             "SELECT id, commit_hash, timestamp, author_name,
                           author_email, intent, body, confidence, scope_risk,
                           reversibility, source
                    FROM atoms
                    ORDER BY timestamp DESC"
-                .to_string()
         };
-        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let mut stmt = self.conn.prepare_cached(sql)?;
         let rows = if let Some(n) = limit {
             stmt.query_map([n as i64], Self::map_atom_row)?
                 .collect::<Result<Vec<_>, _>>()?

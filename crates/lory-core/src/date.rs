@@ -82,7 +82,7 @@ pub fn parse_since(since: Option<&str>) -> Result<Option<DateTime<Utc>>, String>
 
     let dt = date
         .and_hms_opt(0, 0, 0)
-        .expect("midnight is always valid")
+        .ok_or_else(|| "midnight is always valid".to_string())?
         .and_utc();
     Ok(Some(dt))
 }

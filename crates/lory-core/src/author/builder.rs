@@ -14,7 +14,11 @@ use crate::trailer::{Trailer, format_trailers};
 /// Only these keys are stripped from the body to prevent trailer injection.
 /// Generic `Key: Value` lines (e.g. "See: https://example.com") are left
 /// intact so they are not falsely removed.
+///
+/// Includes all built-in trailers from [`crate::init::BUILTIN_TRAILER_KEYS`]
+/// plus relationship trailer keys (Supersedes, Duplicates, Contradicts).
 const KNOWN_TRAILER_KEYS: &[&str] = &[
+    // Base trailers — keep in sync with crate::init::BUILTIN_TRAILER_KEYS
     "Constraint",
     "Rejected",
     "Confidence",
@@ -24,6 +28,8 @@ const KNOWN_TRAILER_KEYS: &[&str] = &[
     "Tested",
     "Not-tested",
     "Related",
+    // Relationship trailers (not in BUILTIN_TRAILER_KEYS because they're
+    // not user-visible custom trailer conflicts — they're structural).
     "Supersedes",
     "Duplicates",
     "Contradicts",

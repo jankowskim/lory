@@ -39,22 +39,21 @@ const DEFAULT_CONFIG_TOML: &str = "\
 
 [query]
 # default_max_tokens = 4000
-# default_format = \"human\"  # human | json | compact
 
 [stale]
 # staleness_threshold_days = 180
-# drift_threshold = 0.5
+# drift_threshold = 0.7
 
 # [scoring]
 # recency_weight = 0.3
-# path_depth_weight = 0.2
-# annotation_weight = 0.2
-# confidence_weight = 0.15
-# scope_weight = 0.15
+# scope_risk_weight = 0.2
+# confidence_weight = 0.1
+# path_distance_weight = 0.25
+# staleness_penalty_weight = 0.15
 
 # [llm]
 # model = \"claude-sonnet-4-6\"
-# batch_size = 5
+# batch_size = 10
 ";
 
 /// The .cursorrules snippet for Cursor integration.

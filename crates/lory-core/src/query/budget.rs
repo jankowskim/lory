@@ -86,15 +86,33 @@ pub(crate) fn estimate_tokens(atom: &LoryAtom) -> u32 {
         chars += d.len();
     }
 
-    // Metadata line: use prefix length + Display length to avoid allocations.
+    // Metadata line: use known display lengths to avoid heap allocations.
     if let Some(ref conf) = atom.confidence {
-        chars += "confidence=".len() + conf.to_string().len();
+        use crate::atom::Confidence;
+        chars += "confidence=".len()
+            + match conf {
+                Confidence::Low => 3,
+                Confidence::Medium => 6,
+                Confidence::High => 4,
+            };
     }
     if let Some(ref risk) = atom.scope_risk {
-        chars += "scope-risk=".len() + risk.to_string().len();
+        use crate::atom::ScopeRisk;
+        chars += "scope-risk=".len()
+            + match risk {
+                ScopeRisk::Narrow => 6,
+                ScopeRisk::Moderate => 8,
+                ScopeRisk::Wide => 4,
+            };
     }
     if let Some(ref rev) = atom.reversibility {
-        chars += "reversibility=".len() + rev.to_string().len();
+        use crate::atom::Reversibility;
+        chars += "reversibility=".len()
+            + match rev {
+                Reversibility::Clean => 5,
+                Reversibility::MigrationNeeded => 16,
+                Reversibility::Irreversible => 12,
+            };
     }
 
     for t in &atom.tested {

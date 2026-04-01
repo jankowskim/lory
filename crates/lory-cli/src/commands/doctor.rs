@@ -245,7 +245,6 @@ fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut V
     }
 }
 
-
 fn find_mcp_binary() -> bool {
     which("lory-mcp").is_some()
 }

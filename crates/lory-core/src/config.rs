@@ -76,6 +76,7 @@ impl Default for IndexConfig {
 
 /// Query default settings. See spec Section 12.2.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QueryConfig {
     /// Default maximum token budget
     #[serde(default = "default_max_tokens")]

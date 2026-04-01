@@ -140,7 +140,9 @@ pub fn build_manifest_json(custom_trailers: &BTreeMap<String, String>) -> String
         "trailer_vocabulary": trailer_vocabulary(),
         "custom_trailers": custom_trailers,
     });
-    serde_json::to_string_pretty(&manifest).expect("manifest serialization cannot fail")
+    // serde_json serialization of a Value built from literals cannot fail,
+    // but we avoid .expect() per AGENTS.md convention.
+    serde_json::to_string_pretty(&manifest).unwrap_or_else(|_| "{}".to_string())
 }
 
 /// Parse custom trailers from a manifest.json string.
