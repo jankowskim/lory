@@ -1,0 +1,151 @@
+//! Date parsing utilities shared across CLI and MCP.
+//!
+//! Supports ISO 8601 dates (YYYY-MM-DD), ISO datetimes (YYYY-MM-DDTHH:MM:SS),
+//! and natural language expressions ("yesterday", "2 weeks ago", etc.).
+
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
+
+/// Parse a date string that may be ISO 8601 or natural language.
+///
+/// Accepted formats:
+/// - ISO 8601 date: `YYYY-MM-DD`
+/// - ISO 8601 datetime: `YYYY-MM-DDTHH:MM:SS`
+/// - Natural language: `"today"`, `"yesterday"`, `"last week"`,
+///   `"last month"`, `"last year"`, `"<N> <unit> ago"`
+///
+/// Month/year approximations use 30/365 days respectively.
+pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
+    // Try ISO 8601 date
+    if let Ok(date) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        return Ok(date);
+    }
+
+    // Try ISO 8601 datetime
+    if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S") {
+        return Ok(ndt.date());
+    }
+
+    let today = Utc::now().date_naive();
+    let lower = s.trim().to_lowercase();
+
+    // Simple natural language expressions
+    match lower.as_str() {
+        "today" => return Ok(today),
+        "yesterday" => return Ok(today - chrono::Duration::days(1)),
+        "last week" => return Ok(today - chrono::Duration::weeks(1)),
+        "last month" => return Ok(today - chrono::Duration::days(30)),
+        "last year" => return Ok(today - chrono::Duration::days(365)),
+        _ => {}
+    }
+
+    // "<N> <unit> ago" pattern
+    if let Some(rest) = lower.strip_suffix(" ago") {
+        let parts: Vec<&str> = rest.split_whitespace().collect();
+        if parts.len() == 2 {
+            if let Ok(n) = parts[0].parse::<i64>() {
+                if n <= 0 {
+                    return Err(format!(
+                        "invalid date {s:?}: number must be positive"
+                    ));
+                }
+                let days = match parts[1].trim_end_matches('s') {
+                    "day" => Some(n),
+                    "week" => Some(n * 7),
+                    "month" => Some(n * 30),
+                    "year" => Some(n * 365),
+                    _ => None,
+                };
+                if let Some(d) = days {
+                    return Ok(today - chrono::Duration::days(d));
+                }
+            }
+        }
+    }
+
+    Err(format!(
+        "invalid date {s:?}: expected YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or natural language (e.g., 'yesterday', '2 weeks ago')"
+    ))
+}
+
+/// Parse an optional date string into a `DateTime<Utc>`, or `None` if absent.
+///
+/// The parsed date is set to midnight UTC. Validates year range 2005–2100
+/// to catch obvious typos.
+pub fn parse_since(since: Option<&str>) -> Result<Option<DateTime<Utc>>, String> {
+    let Some(s) = since else { return Ok(None) };
+    let date = parse_date(s)?;
+
+    let year = date.year();
+    if !(2005..=2100).contains(&year) {
+        return Err(format!("date out of range (2005-2100): {s}"));
+    }
+
+    let dt = date
+        .and_hms_opt(0, 0, 0)
+        .expect("midnight is always valid")
+        .and_utc();
+    Ok(Some(dt))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_iso_date() {
+        let d = parse_date("2024-03-15").unwrap();
+        assert_eq!(d, NaiveDate::from_ymd_opt(2024, 3, 15).unwrap());
+    }
+
+    #[test]
+    fn parse_iso_datetime() {
+        let d = parse_date("2024-03-15T10:30:00").unwrap();
+        assert_eq!(d, NaiveDate::from_ymd_opt(2024, 3, 15).unwrap());
+    }
+
+    #[test]
+    fn parse_yesterday() {
+        let d = parse_date("yesterday").unwrap();
+        let expected = Utc::now().date_naive() - chrono::Duration::days(1);
+        assert_eq!(d, expected);
+    }
+
+    #[test]
+    fn parse_n_weeks_ago() {
+        let d = parse_date("2 weeks ago").unwrap();
+        let expected = Utc::now().date_naive() - chrono::Duration::weeks(2);
+        assert_eq!(d, expected);
+    }
+
+    #[test]
+    fn parse_invalid() {
+        assert!(parse_date("not a date").is_err());
+    }
+
+    #[test]
+    fn parse_since_none() {
+        assert_eq!(parse_since(None).unwrap(), None);
+    }
+
+    #[test]
+    fn parse_since_valid() {
+        let dt = parse_since(Some("2024-01-01")).unwrap().unwrap();
+        assert_eq!(dt.date_naive(), NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
+    }
+
+    #[test]
+    fn parse_since_out_of_range() {
+        assert!(parse_since(Some("1990-01-01")).is_err());
+        assert!(parse_since(Some("2200-01-01")).is_err());
+    }
+
+    #[test]
+    fn parse_zero_rejected() {
+        assert!(parse_date("0 days ago").is_err());
+    }
+
+    #[test]
+    fn parse_negative_rejected() {
+        assert!(parse_date("-1 days ago").is_err());
+    }
+}

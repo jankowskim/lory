@@ -221,7 +221,7 @@ fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut V
     let gitignore_path = repo_root.join(".gitignore");
     if gitignore_path.is_file() {
         let content = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
-        if content.lines().any(|l| covers_lory_index_db(l.trim())) {
+        if content.lines().any(|l| lory_core::init::covers_lory_index_db(l.trim())) {
             checks.push(Check {
                 name: ".gitignore",
                 status: CheckStatus::Ok,
@@ -245,16 +245,6 @@ fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut V
     }
 }
 
-/// Returns `true` if the gitignore pattern covers `.lory/index.db`.
-///
-/// Recognises the exact entry as well as broader patterns that subsume it:
-/// `.lory/`, `.lory`, `.lory/*`, `.lory/**`, and `*.db`.
-fn covers_lory_index_db(pattern: &str) -> bool {
-    matches!(
-        pattern,
-        ".lory/index.db" | ".lory/" | ".lory" | ".lory/*" | "*.db" | ".lory/**"
-    )
-}
 
 fn find_mcp_binary() -> bool {
     which("lory-mcp").is_some()
@@ -292,42 +282,4 @@ fn print_report(checks: &[Check], next_steps: &[String]) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn covers_lory_index_db_exact() {
-        assert!(covers_lory_index_db(".lory/index.db"));
-    }
-
-    #[test]
-    fn covers_lory_index_db_directory() {
-        assert!(covers_lory_index_db(".lory/"));
-    }
-
-    #[test]
-    fn covers_lory_index_db_star() {
-        assert!(covers_lory_index_db(".lory/*"));
-    }
-
-    #[test]
-    fn covers_lory_index_db_bare() {
-        assert!(covers_lory_index_db(".lory"));
-    }
-
-    #[test]
-    fn covers_lory_index_db_glob_db() {
-        assert!(covers_lory_index_db("*.db"));
-    }
-
-    #[test]
-    fn covers_lory_index_db_recursive() {
-        assert!(covers_lory_index_db(".lory/**"));
-    }
-
-    #[test]
-    fn covers_lory_index_db_unrelated() {
-        assert!(!covers_lory_index_db("target/"));
-    }
-}
+// Tests for covers_lory_index_db are in lory_core::init::tests.

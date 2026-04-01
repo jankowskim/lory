@@ -162,64 +162,7 @@ pub fn write_lory_note(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_fixtures::TestAtomBuilder;
-    use std::path::Path;
-
-    /// A temporary git repository for testing.
-    struct TestRepo {
-        _dir: tempfile::TempDir,
-        repo: git2::Repository,
-    }
-
-    impl TestRepo {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("failed to create tempdir");
-            let repo = git2::Repository::init(dir.path()).expect("failed to init repo");
-
-            let mut config = repo.config().expect("failed to get config");
-            config
-                .set_str("user.name", "Test Author")
-                .expect("failed to set user.name");
-            config
-                .set_str("user.email", "test@example.com")
-                .expect("failed to set user.email");
-
-            Self { _dir: dir, repo }
-        }
-
-        fn path(&self) -> &Path {
-            self.repo.workdir().expect("not a bare repo")
-        }
-
-        /// Write a file to the working directory (without staging).
-        fn write_file(&self, rel_path: &str, contents: &str) {
-            let full_path = self.path().join(rel_path);
-            if let Some(parent) = full_path.parent() {
-                std::fs::create_dir_all(parent).expect("failed to create dirs");
-            }
-            std::fs::write(&full_path, contents).expect("failed to write file");
-        }
-
-        /// Create a commit directly (bypassing `create_commit`), for test setup.
-        fn seed_commit(&self, message: &str, files: &[(&str, &str)]) -> git2::Oid {
-            let mut index = self.repo.index().expect("failed to get index");
-            for (path, contents) in files {
-                self.write_file(path, contents);
-                index
-                    .add_path(Path::new(path))
-                    .expect("failed to add to index");
-            }
-            index.write().expect("failed to write index");
-            let tree_oid = index.write_tree().expect("failed to write tree");
-            let tree = self.repo.find_tree(tree_oid).expect("failed to find tree");
-            let sig = self.repo.signature().expect("failed to get signature");
-            let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-            let parents: Vec<&git2::Commit<'_>> = parent.as_ref().map_or(vec![], |c| vec![c]);
-            self.repo
-                .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
-                .expect("failed to create commit")
-        }
-    }
+    use crate::test_fixtures::{TestAtomBuilder, TestRepo};
 
     fn minimal_atom(intent: &str) -> LoryAtom {
         TestAtomBuilder::new()

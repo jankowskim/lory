@@ -792,175 +792,7 @@ fn git_time_to_chrono(time: &git2::Time) -> chrono::DateTime<chrono::Utc> {
 mod tests {
     use super::*;
 
-    // ── Test Fixture Helper ────────────────────────────────────────────
-
-    /// A temporary git repository for testing.
-    ///
-    /// Creates a fresh git repo in a tempdir, provides helpers to add
-    /// commits with specific messages and file changes, and to add git
-    /// notes to specific commits. Automatically cleaned up on drop.
-    struct TestRepo {
-        /// The temporary directory (kept alive for the repo's lifetime).
-        _dir: tempfile::TempDir,
-        /// The git2 repository handle.
-        repo: git2::Repository,
-    }
-
-    impl TestRepo {
-        /// Create a new empty git repository in a temporary directory.
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("failed to create tempdir");
-            let repo = git2::Repository::init(dir.path()).expect("failed to init repo");
-
-            // Configure a test identity for commits.
-            let mut config = repo.config().expect("failed to get config");
-            config
-                .set_str("user.name", "Test Author")
-                .expect("failed to set user.name");
-            config
-                .set_str("user.email", "test@example.com")
-                .expect("failed to set user.email");
-
-            Self { _dir: dir, repo }
-        }
-
-        /// Return the path to the repository's working directory.
-        fn path(&self) -> &Path {
-            self.repo.workdir().expect("not a bare repo")
-        }
-
-        /// Add a commit with the given message and file changes.
-        ///
-        /// Each entry in `files` is a `(relative_path, contents)` pair.
-        /// Returns the new commit's OID as a hex string.
-        fn commit(&self, message: &str, files: &[(&str, &str)]) -> String {
-            let mut index = self.repo.index().expect("failed to get index");
-
-            for (path, contents) in files {
-                let full_path = self.path().join(path);
-                if let Some(parent) = full_path.parent() {
-                    std::fs::create_dir_all(parent).expect("failed to create dirs");
-                }
-                std::fs::write(&full_path, contents).expect("failed to write file");
-                index
-                    .add_path(Path::new(path))
-                    .expect("failed to add to index");
-            }
-
-            index.write().expect("failed to write index");
-            let tree_oid = index.write_tree().expect("failed to write tree");
-            let tree = self.repo.find_tree(tree_oid).expect("failed to find tree");
-
-            let sig = self.repo.signature().expect("failed to get signature");
-            let parent_commit = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-            let parents: Vec<&git2::Commit<'_>> =
-                parent_commit.as_ref().map_or(vec![], |c| vec![c]);
-
-            let oid = self
-                .repo
-                .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
-                .expect("failed to create commit");
-
-            oid.to_string()
-        }
-
-        /// Add a commit that also stages file deletions.
-        ///
-        /// `files` are written and staged as usual. `deletions` are removed
-        /// from the index (and disk, if present).
-        fn commit_with_deletions(
-            &self,
-            message: &str,
-            files: &[(&str, &str)],
-            deletions: &[&str],
-        ) -> String {
-            let mut index = self.repo.index().expect("failed to get index");
-
-            for (path, contents) in files {
-                let full_path = self.path().join(path);
-                if let Some(parent) = full_path.parent() {
-                    std::fs::create_dir_all(parent).expect("failed to create dirs");
-                }
-                std::fs::write(&full_path, contents).expect("failed to write file");
-                index
-                    .add_path(Path::new(path))
-                    .expect("failed to add to index");
-            }
-
-            for path in deletions {
-                let full_path = self.path().join(path);
-                if full_path.exists() {
-                    std::fs::remove_file(&full_path).expect("failed to delete file");
-                }
-                index
-                    .remove_path(Path::new(path))
-                    .expect("failed to remove from index");
-            }
-
-            index.write().expect("failed to write index");
-            let tree_oid = index.write_tree().expect("failed to write tree");
-            let tree = self.repo.find_tree(tree_oid).expect("failed to find tree");
-
-            let sig = self.repo.signature().expect("failed to get signature");
-            let parent_commit = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-            let parents: Vec<&git2::Commit<'_>> =
-                parent_commit.as_ref().map_or(vec![], |c| vec![c]);
-
-            let oid = self
-                .repo
-                .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
-                .expect("failed to create commit");
-
-            oid.to_string()
-        }
-
-        /// Add a git note to `refs/notes/lory` for the given commit hash.
-        fn add_note(&self, commit_hash: &str, note_body: &str) {
-            let oid = git2::Oid::from_str(commit_hash).expect("invalid commit hash");
-            let sig = self.repo.signature().expect("failed to get signature");
-            self.repo
-                .note(
-                    &sig,
-                    &sig,
-                    Some(super::super::LORY_NOTES_REF),
-                    oid,
-                    note_body,
-                    false,
-                )
-                .expect("failed to create note");
-        }
-
-        /// Create a merge commit combining the current HEAD with another branch tip.
-        ///
-        /// Returns the merge commit's OID as a hex string.
-        fn merge_commit(&self, message: &str, other_hash: &str) -> String {
-            let head_commit = self
-                .repo
-                .head()
-                .expect("no HEAD")
-                .peel_to_commit()
-                .expect("HEAD not a commit");
-            let other_oid = git2::Oid::from_str(other_hash).expect("invalid hash");
-            let other_commit = self.repo.find_commit(other_oid).expect("commit not found");
-
-            let sig = self.repo.signature().expect("failed to get signature");
-            let tree = head_commit.tree().expect("failed to get tree");
-
-            let oid = self
-                .repo
-                .commit(
-                    Some("HEAD"),
-                    &sig,
-                    &sig,
-                    message,
-                    &tree,
-                    &[&head_commit, &other_commit],
-                )
-                .expect("failed to create merge commit");
-
-            oid.to_string()
-        }
-    }
+    use crate::test_fixtures::TestRepo;
 
     // ── Test: Open and Walk ────────────────────────────────────────────
 
@@ -1565,5 +1397,47 @@ Confidence: low";
     fn test_validate_git_ref_rejects_special_chars() {
         assert!(!GitParser::validate_git_ref("ref with spaces"));
         assert!(!GitParser::validate_git_ref("ref;rm -rf /"));
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_shell_injection() {
+        assert!(!GitParser::validate_git_ref("$(whoami)"));
+        assert!(!GitParser::validate_git_ref("`id`"));
+        assert!(!GitParser::validate_git_ref("main|cat /etc/passwd"));
+        assert!(!GitParser::validate_git_ref("ref\ninjection"));
+    }
+
+    #[test]
+    fn test_validate_git_ref_short_hex_accepted() {
+        // Short hex hashes (not 40 chars) go through the character check
+        assert!(GitParser::validate_git_ref("abc123"));
+        assert!(GitParser::validate_git_ref("deadbeef"));
+    }
+
+    #[test]
+    fn test_validate_git_ref_hex_hash_wrong_length() {
+        // 39 chars: not a full hash, goes through character check (still valid chars)
+        assert!(GitParser::validate_git_ref(
+            "abc123def456789abc123def456789abc123def4"
+        ));
+        // 41 chars: also goes through character check
+        assert!(GitParser::validate_git_ref(
+            "abc123def456789abc123def456789abc123def456"
+        ));
+    }
+
+    #[test]
+    fn test_validate_git_ref_accepts_caret_and_tilde() {
+        assert!(GitParser::validate_git_ref("HEAD^"));
+        assert!(GitParser::validate_git_ref("HEAD^^"));
+        assert!(GitParser::validate_git_ref("main~5"));
+        assert!(GitParser::validate_git_ref("v1.0^2~3"));
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_colon_slash() {
+        // ":/" is the commit search syntax
+        assert!(!GitParser::validate_git_ref(":/fix"));
+        assert!(!GitParser::validate_git_ref("main:/search"));
     }
 }

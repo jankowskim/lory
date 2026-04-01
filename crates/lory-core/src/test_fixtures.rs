@@ -1,10 +1,12 @@
 //! Shared test fixtures for `lory-core`.
 //!
-//! Provides a `TestAtomBuilder` for fluent construction of [`LoryAtom`] values
-//! with sensible defaults, eliminating duplicated factory functions across test
-//! modules.
+//! Provides:
+//! - [`TestAtomBuilder`]: fluent construction of [`LoryAtom`] values with
+//!   sensible defaults.
+//! - [`TestRepo`]: temporary git repository with helpers for commits, notes,
+//!   merge commits, and file deletions.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 
@@ -201,5 +203,196 @@ impl TestAtomBuilder {
             extensions: self.extensions,
             source: self.source,
         }
+    }
+}
+
+/// A temporary git repository for testing.
+///
+/// Creates a fresh git repo in a tempdir, provides helpers to add commits
+/// with specific messages and file changes, git notes, merge commits, and
+/// file deletions. Automatically cleaned up on drop.
+pub(crate) struct TestRepo {
+    _dir: tempfile::TempDir,
+    pub repo: git2::Repository,
+}
+
+impl TestRepo {
+    /// Create a new empty git repository in a temporary directory.
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().expect("failed to create tempdir");
+        let repo = git2::Repository::init(dir.path()).expect("failed to init repo");
+
+        let mut config = repo.config().expect("failed to get config");
+        config
+            .set_str("user.name", "Test Author")
+            .expect("failed to set user.name");
+        config
+            .set_str("user.email", "test@example.com")
+            .expect("failed to set user.email");
+
+        Self { _dir: dir, repo }
+    }
+
+    /// Return the path to the repository's working directory.
+    pub fn path(&self) -> &Path {
+        self.repo.workdir().expect("not a bare repo")
+    }
+
+    /// Return the `.lory` subdirectory path (for backfill/index state).
+    pub fn lory_dir(&self) -> PathBuf {
+        self.path().join(".lory")
+    }
+
+    /// Write a file to the working directory (without staging).
+    pub fn write_file(&self, rel_path: &str, contents: &str) {
+        let full_path = self.path().join(rel_path);
+        if let Some(parent) = full_path.parent() {
+            std::fs::create_dir_all(parent).expect("failed to create dirs");
+        }
+        std::fs::write(&full_path, contents).expect("failed to write file");
+    }
+
+    /// Add a commit with the given message and file changes.
+    ///
+    /// Each entry in `files` is a `(relative_path, contents)` pair.
+    /// Returns the new commit's OID as a hex string.
+    pub fn commit(&self, message: &str, files: &[(&str, &str)]) -> String {
+        let mut index = self.repo.index().expect("failed to get index");
+
+        for (path, contents) in files {
+            self.write_file(path, contents);
+            index
+                .add_path(Path::new(path))
+                .expect("failed to add to index");
+        }
+
+        index.write().expect("failed to write index");
+        let tree_oid = index.write_tree().expect("failed to write tree");
+        let tree = self.repo.find_tree(tree_oid).expect("failed to find tree");
+
+        let sig = self.repo.signature().expect("failed to get signature");
+        let parent_commit = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let parents: Vec<&git2::Commit<'_>> =
+            parent_commit.as_ref().map_or(vec![], |c| vec![c]);
+
+        let oid = self
+            .repo
+            .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+            .expect("failed to create commit");
+
+        oid.to_string()
+    }
+
+    /// Add a commit that also stages file deletions.
+    ///
+    /// `files` are written and staged as usual. `deletions` are removed
+    /// from the index (and disk, if present).
+    pub fn commit_with_deletions(
+        &self,
+        message: &str,
+        files: &[(&str, &str)],
+        deletions: &[&str],
+    ) -> String {
+        let mut index = self.repo.index().expect("failed to get index");
+
+        for (path, contents) in files {
+            self.write_file(path, contents);
+            index
+                .add_path(Path::new(path))
+                .expect("failed to add to index");
+        }
+
+        for path in deletions {
+            let full_path = self.path().join(path);
+            if full_path.exists() {
+                std::fs::remove_file(&full_path).expect("failed to delete file");
+            }
+            index
+                .remove_path(Path::new(path))
+                .expect("failed to remove from index");
+        }
+
+        index.write().expect("failed to write index");
+        let tree_oid = index.write_tree().expect("failed to write tree");
+        let tree = self.repo.find_tree(tree_oid).expect("failed to find tree");
+
+        let sig = self.repo.signature().expect("failed to get signature");
+        let parent_commit = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let parents: Vec<&git2::Commit<'_>> =
+            parent_commit.as_ref().map_or(vec![], |c| vec![c]);
+
+        let oid = self
+            .repo
+            .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+            .expect("failed to create commit");
+
+        oid.to_string()
+    }
+
+    /// Add a git note to `refs/notes/lory` for the given commit hash.
+    pub fn add_note(&self, commit_hash: &str, note_body: &str) {
+        let oid = git2::Oid::from_str(commit_hash).expect("invalid commit hash");
+        let sig = self.repo.signature().expect("failed to get signature");
+        self.repo
+            .note(
+                &sig,
+                &sig,
+                Some(crate::git::LORY_NOTES_REF),
+                oid,
+                note_body,
+                false,
+            )
+            .expect("failed to create note");
+    }
+
+    /// Create a merge commit combining the current HEAD with another branch tip.
+    ///
+    /// Returns the merge commit's OID as a hex string.
+    pub fn merge_commit(&self, message: &str, other_hash: &str) -> String {
+        let head_commit = self
+            .repo
+            .head()
+            .expect("no HEAD")
+            .peel_to_commit()
+            .expect("HEAD not a commit");
+        let other_oid = git2::Oid::from_str(other_hash).expect("invalid hash");
+        let other_commit = self.repo.find_commit(other_oid).expect("commit not found");
+
+        let sig = self.repo.signature().expect("failed to get signature");
+        let tree = head_commit.tree().expect("failed to get tree");
+
+        let oid = self
+            .repo
+            .commit(
+                Some("HEAD"),
+                &sig,
+                &sig,
+                message,
+                &tree,
+                &[&head_commit, &other_commit],
+            )
+            .expect("failed to create merge commit");
+
+        oid.to_string()
+    }
+
+    /// Create a commit directly, returning the OID (for low-level test setup).
+    pub fn seed_commit(&self, message: &str, files: &[(&str, &str)]) -> git2::Oid {
+        let mut index = self.repo.index().expect("failed to get index");
+        for (path, contents) in files {
+            self.write_file(path, contents);
+            index
+                .add_path(Path::new(path))
+                .expect("failed to add to index");
+        }
+        index.write().expect("failed to write index");
+        let tree_oid = index.write_tree().expect("failed to write tree");
+        let tree = self.repo.find_tree(tree_oid).expect("failed to find tree");
+        let sig = self.repo.signature().expect("failed to get signature");
+        let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let parents: Vec<&git2::Commit<'_>> = parent.as_ref().map_or(vec![], |c| vec![c]);
+        self.repo
+            .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
+            .expect("failed to create commit")
     }
 }

@@ -76,36 +76,18 @@ impl Default for IndexConfig {
 
 /// Query default settings. See spec Section 12.2.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct QueryConfig {
     /// Default maximum token budget
     #[serde(default = "default_max_tokens")]
     pub default_max_tokens: u32,
-    /// Default output format (human, json, compact). See spec Section 7.3.
-    #[serde(default)]
-    pub default_format: OutputFormat,
 }
 
 impl Default for QueryConfig {
     fn default() -> Self {
         Self {
             default_max_tokens: default_max_tokens(),
-            default_format: OutputFormat::default(),
         }
     }
-}
-
-/// Output format for query results. See spec Section 7.3.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum OutputFormat {
-    /// Human-readable text (default)
-    #[default]
-    Human,
-    /// Structured JSON
-    Json,
-    /// Minimal, high-density text optimized for agent context windows
-    Compact,
 }
 
 /// Stale detection config. See spec Section 10.1.

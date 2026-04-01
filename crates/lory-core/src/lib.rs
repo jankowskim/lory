@@ -28,8 +28,10 @@ pub mod author;
 #[cfg(feature = "backfill")]
 pub mod backfill;
 pub mod config;
+pub mod date;
 pub mod git;
 pub mod index;
+pub mod init;
 pub mod output;
 pub mod query;
 pub mod review;

@@ -241,7 +241,7 @@ fn context_invalid_since_date_shows_error() {
         .args(["context", ".", "--since", "not-a-date"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("invalid --since date"));
+        .stderr(predicate::str::contains("invalid date"));
 }
 
 // ---------------------------------------------------------------------------

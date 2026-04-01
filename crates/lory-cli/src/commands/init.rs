@@ -27,138 +27,10 @@ pub struct Args {
     pub cursorrules: bool,
 }
 
-/// Built-in trailer vocabulary per spec Section 4.1 / 7.1.
-fn trailer_vocabulary() -> BTreeMap<String, String> {
-    let mut m = BTreeMap::new();
-    m.insert("Constraint".into(), "Rules that shaped a decision".into());
-    m.insert(
-        "Rejected".into(),
-        "Alternatives dismissed (format: alt | reason)".into(),
-    );
-    m.insert("Confidence".into(), "low / medium / high".into());
-    m.insert("Scope-risk".into(), "narrow / moderate / wide".into());
-    m.insert(
-        "Reversibility".into(),
-        "clean / migration-needed / irreversible".into(),
-    );
-    m.insert(
-        "Directive".into(),
-        "Instructions for future modifiers".into(),
-    );
-    m.insert("Tested".into(), "What was verified".into());
-    m.insert("Not-tested".into(), "What was not verified".into());
-    m.insert("Related".into(), "Related commit hash".into());
-    m
-}
-
-/// Command descriptions per spec Section 7.1.
-fn command_descriptions() -> BTreeMap<String, String> {
-    let mut m = BTreeMap::new();
-    m.insert(
-        "context".into(),
-        "lory context <path> — full decision context for a code region".into(),
-    );
-    m.insert(
-        "constraints".into(),
-        "lory constraints <path> — active constraints".into(),
-    );
-    m.insert(
-        "rejected".into(),
-        "lory rejected <path> — previously rejected alternatives".into(),
-    );
-    m.insert(
-        "directives".into(),
-        "lory directives <path> — forward-looking warnings".into(),
-    );
-    m.insert(
-        "coverage".into(),
-        "lory coverage [path] — knowledge coverage map".into(),
-    );
-    m.insert(
-        "stale".into(),
-        "lory stale [--older-than <days>] — flag outdated assumptions".into(),
-    );
-    m.insert(
-        "commit".into(),
-        "lory commit --from-json <json> — create lory-enriched commit".into(),
-    );
-    m.insert(
-        "review".into(),
-        "lory review [--base <ref>|--staged] — check changes against decision context".into(),
-    );
-    m.insert(
-        "validate".into(),
-        "lory validate [--count <n>] — check recent commits".into(),
-    );
-    m
-}
-
-/// Built-in trailer keys that cannot be overridden by custom trailers.
-const BUILTIN_TRAILER_KEYS: &[&str] = &[
-    "Constraint",
-    "Rejected",
-    "Confidence",
-    "Scope-risk",
-    "Reversibility",
-    "Directive",
-    "Tested",
-    "Not-tested",
-    "Related",
-];
-
-/// Parse a `--custom-trailer` value of the form `"Key: description"`.
-fn parse_custom_trailer(input: &str) -> Result<(String, String), String> {
-    let Some((key, desc)) = input.split_once(':') else {
-        return Err(format!(
-            "invalid custom trailer format: {input:?} (expected \"Key: description\")"
-        ));
-    };
-    let key = key.trim().to_string();
-    let desc = desc.trim().to_string();
-
-    if key.is_empty() || desc.is_empty() {
-        return Err(format!(
-            "custom trailer key and description must not be empty: {input:?}"
-        ));
-    }
-
-    // Key must start with uppercase letter, contain only [A-Za-z0-9-]
-    if !key.starts_with(|c: char| c.is_ascii_uppercase()) {
-        return Err(format!(
-            "custom trailer key must start with an uppercase letter: {key:?}"
-        ));
-    }
-    if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err(format!(
-            "custom trailer key must contain only letters, digits, and hyphens: {key:?}"
-        ));
-    }
-
-    // Must not conflict with built-in keys
-    if BUILTIN_TRAILER_KEYS
-        .iter()
-        .any(|k| k.eq_ignore_ascii_case(&key))
-    {
-        return Err(format!(
-            "custom trailer key {key:?} conflicts with a built-in trailer"
-        ));
-    }
-
-    Ok((key, desc))
-}
-
-/// Build manifest.json content with optional custom trailers.
-fn build_manifest_json(custom_trailers: &BTreeMap<String, String>) -> String {
-    let manifest = serde_json::json!({
-        "version": "1.0.0",
-        "tool": "lory",
-        "description": "Institutional knowledge protocol for this repository",
-        "commands": command_descriptions(),
-        "trailer_vocabulary": trailer_vocabulary(),
-        "custom_trailers": custom_trailers,
-    });
-    serde_json::to_string_pretty(&manifest).expect("manifest serialization cannot fail")
-}
+// Pure logic delegated to lory_core::init:
+// - parse_custom_trailer, build_manifest_json, trailer_vocabulary,
+//   command_descriptions, BUILTIN_TRAILER_KEYS
+use lory_core::init::{build_manifest_json, parse_custom_trailer};
 
 /// Default config.toml scaffolded by `lory init`.
 const DEFAULT_CONFIG_TOML: &str = "\
@@ -392,9 +264,6 @@ Not-tested: Behavior under concurrent backfill sessions
 /// Generate or update the lory section in AGENTS.md (spec Section 13.4).
 ///
 /// Uses `<!-- lory:begin -->` / `<!-- lory:end -->` markers for idempotent replacement.
-/// - If markers exist: replaces the section between them.
-/// - If no markers exist: appends the section at end of file.
-/// - If no AGENTS.md exists: creates one with only the lory section.
 fn generate_agents_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::LoryError> {
     let agents_path = repo_root.join("AGENTS.md");
     let existing = match std::fs::read_to_string(&agents_path) {
@@ -407,62 +276,33 @@ fn generate_agents_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
             )));
         }
     };
-    if existing.is_empty() {
-        std::fs::write(&agents_path, AGENTS_MD_LORY_SECTION).map_err(|e| {
-            lory_core::index::IndexError::Io(format!("cannot write {}: {e}", agents_path.display()))
-        })?;
-        if !quiet {
-            println!("Created AGENTS.md with lory section.");
-        }
+
+    let had_markers = existing.contains(LORY_BEGIN_MARKER) && existing.contains(LORY_END_MARKER);
+    let was_empty = existing.is_empty();
+
+    let content = if was_empty {
+        AGENTS_MD_LORY_SECTION.to_string()
     } else {
-        let content = if let (Some(begin), Some(end_start)) = (
-            existing.find(LORY_BEGIN_MARKER),
-            existing.find(LORY_END_MARKER),
-        ) {
-            if begin >= end_start {
-                // Markers are corrupted (begin at or after end); fall through to append
-                let mut result = existing;
-                if !result.ends_with('\n') {
-                    result.push('\n');
-                }
-                result.push('\n');
-                result.push_str(AGENTS_MD_LORY_SECTION);
-                if !quiet {
-                    println!("Appended lory section to AGENTS.md (markers were corrupted).");
-                }
-                result
-            } else {
-                // Replace existing section (include the end marker + trailing newline)
-                let end = end_start + LORY_END_MARKER.len();
-                let end = if existing[end..].starts_with('\n') {
-                    end + 1
-                } else {
-                    end
-                };
-                let mut result = existing[..begin].to_string();
-                result.push_str(AGENTS_MD_LORY_SECTION);
-                result.push_str(&existing[end..]);
-                if !quiet {
-                    println!("Updated lory section in AGENTS.md.");
-                }
-                result
-            }
+        lory_core::init::replace_markdown_section(
+            &existing,
+            LORY_BEGIN_MARKER,
+            LORY_END_MARKER,
+            AGENTS_MD_LORY_SECTION,
+        )
+    };
+
+    std::fs::write(&agents_path, &content).map_err(|e| {
+        lory_core::index::IndexError::Io(format!("cannot write {}: {e}", agents_path.display()))
+    })?;
+
+    if !quiet {
+        if was_empty {
+            println!("Created AGENTS.md with lory section.");
+        } else if had_markers {
+            println!("Updated lory section in AGENTS.md.");
         } else {
-            // Append at end
-            let mut result = existing;
-            if !result.ends_with('\n') {
-                result.push('\n');
-            }
-            result.push('\n');
-            result.push_str(AGENTS_MD_LORY_SECTION);
-            if !quiet {
-                println!("Appended lory section to AGENTS.md.");
-            }
-            result
-        };
-        std::fs::write(&agents_path, content).map_err(|e| {
-            lory_core::index::IndexError::Io(format!("cannot write {}: {e}", agents_path.display()))
-        })?;
+            println!("Appended lory section to AGENTS.md.");
+        }
     }
     Ok(())
 }
@@ -476,15 +316,7 @@ fn load_existing_custom_trailers(lory_dir: &Path) -> BTreeMap<String, String> {
     let Ok(content) = std::fs::read_to_string(&manifest_path) else {
         return BTreeMap::new();
     };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) else {
-        return BTreeMap::new();
-    };
-    let Some(obj) = val.get("custom_trailers").and_then(|v| v.as_object()) else {
-        return BTreeMap::new();
-    };
-    obj.iter()
-        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
-        .collect()
+    lory_core::init::parse_custom_trailers_from_json(&content)
 }
 
 /// Append an entry to `.gitignore` if it's not already present.
@@ -505,13 +337,7 @@ fn add_to_gitignore(
         }
     };
 
-    // Check if already present — either the exact entry or a broader pattern
-    // that subsumes it (e.g. ".lory/" covers ".lory/index.db").
-    let dominated_by_broader = |line: &str| -> bool {
-        let trimmed = line.trim();
-        trimmed == entry || matches!(trimmed, ".lory/" | ".lory" | ".lory/*")
-    };
-    if existing.lines().any(dominated_by_broader) {
+    if lory_core::init::is_gitignore_covered(&existing, entry) {
         return Ok(());
     }
 
@@ -533,76 +359,4 @@ fn add_to_gitignore(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_valid_custom_trailer() {
-        let (key, desc) = parse_custom_trailer("Priority: low|medium|high").unwrap();
-        assert_eq!(key, "Priority");
-        assert_eq!(desc, "low|medium|high");
-    }
-
-    #[test]
-    fn parse_custom_trailer_trims_whitespace() {
-        let (key, desc) = parse_custom_trailer("  Team :  backend  ").unwrap();
-        assert_eq!(key, "Team");
-        assert_eq!(desc, "backend");
-    }
-
-    #[test]
-    fn parse_custom_trailer_rejects_missing_colon() {
-        assert!(parse_custom_trailer("NoColon").is_err());
-    }
-
-    #[test]
-    fn parse_custom_trailer_rejects_lowercase_key() {
-        assert!(parse_custom_trailer("priority: low").is_err());
-    }
-
-    #[test]
-    fn parse_custom_trailer_rejects_builtin_conflict() {
-        assert!(parse_custom_trailer("Constraint: custom").is_err());
-        assert!(parse_custom_trailer("constraint: custom").is_err());
-    }
-
-    #[test]
-    fn parse_custom_trailer_rejects_special_chars() {
-        assert!(parse_custom_trailer("Key@Name: desc").is_err());
-    }
-
-    #[test]
-    fn parse_custom_trailer_allows_hyphenated_key() {
-        let (key, _) = parse_custom_trailer("Review-Status: pending|approved").unwrap();
-        assert_eq!(key, "Review-Status");
-    }
-
-    #[test]
-    fn build_manifest_without_custom_trailers() {
-        let manifest = build_manifest_json(&BTreeMap::new());
-        let parsed: serde_json::Value = serde_json::from_str(&manifest).unwrap();
-        assert_eq!(parsed["version"], "1.0.0");
-        assert_eq!(parsed["tool"], "lory");
-        assert!(parsed["commands"]["context"].is_string());
-        assert!(parsed["trailer_vocabulary"]["Constraint"].is_string());
-        assert!(parsed["custom_trailers"].as_object().unwrap().is_empty());
-    }
-
-    #[test]
-    fn build_manifest_with_custom_trailers() {
-        let mut custom = BTreeMap::new();
-        custom.insert("Priority".into(), "low|medium|high".into());
-        let manifest = build_manifest_json(&custom);
-        let parsed: serde_json::Value = serde_json::from_str(&manifest).unwrap();
-        assert_eq!(parsed["custom_trailers"]["Priority"], "low|medium|high");
-    }
-
-    #[test]
-    fn manifest_json_is_deterministic() {
-        let custom = BTreeMap::new();
-        let a = build_manifest_json(&custom);
-        let b = build_manifest_json(&custom);
-        assert_eq!(a, b);
-    }
-}
+// Tests for parse_custom_trailer, build_manifest_json, etc. are in lory_core::init::tests.

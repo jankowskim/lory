@@ -30,3 +30,69 @@ pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
         .filter(|w| !stop_words().contains(w.as_str()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_input() {
+        assert!(extract_keywords("").is_empty());
+    }
+
+    #[test]
+    fn only_stop_words() {
+        assert!(extract_keywords("the with from this will have been").is_empty());
+    }
+
+    #[test]
+    fn short_words_filtered() {
+        // Words < 4 chars are dropped
+        assert!(extract_keywords("if at on to do go is am be").is_empty());
+    }
+
+    #[test]
+    fn hyphen_to_underscore() {
+        let kw = extract_keywords("rate-limit");
+        assert_eq!(kw, vec!["rate_limit"]);
+    }
+
+    #[test]
+    fn mixed_content() {
+        let kw = extract_keywords("the quick database migration failed silently");
+        assert!(kw.contains(&"quick".to_string()));
+        assert!(kw.contains(&"database".to_string()));
+        assert!(kw.contains(&"migration".to_string()));
+        assert!(kw.contains(&"failed".to_string()));
+        assert!(kw.contains(&"silently".to_string()));
+        // "the" is a stop word
+        assert!(!kw.contains(&"the".to_string()));
+    }
+
+    #[test]
+    fn punctuation_stripped() {
+        let kw = extract_keywords("(timeout) [retry] {config}");
+        assert_eq!(kw, vec!["timeout", "retry", "config"]);
+    }
+
+    #[test]
+    fn case_normalized() {
+        let kw = extract_keywords("DATABASE Connection POOL");
+        assert!(kw.contains(&"database".to_string()));
+        assert!(kw.contains(&"connection".to_string()));
+        assert!(kw.contains(&"pool".to_string()));
+    }
+
+    #[test]
+    fn unicode_preserved() {
+        let kw = extract_keywords("über configuration");
+        assert!(kw.contains(&"über".to_string()));
+        assert!(kw.contains(&"configuration".to_string()));
+    }
+
+    #[test]
+    fn whitespace_variations() {
+        let kw = extract_keywords("  timeout\t\tretry  \n  config  ");
+        assert_eq!(kw, vec!["timeout", "retry", "config"]);
+    }
+}

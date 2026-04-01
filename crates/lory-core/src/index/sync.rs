@@ -214,82 +214,14 @@ impl IndexSync {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
+    use crate::test_fixtures::TestRepo;
 
-    // ── Test Fixture ─────────────────────────────────────────────────
-
-    /// A temporary git repository for testing (mirrors git::parser::tests::TestRepo).
-    struct TestRepo {
-        _dir: tempfile::TempDir,
-        repo: git2::Repository,
-    }
-
-    impl TestRepo {
-        fn new() -> Self {
-            let dir = tempfile::tempdir().expect("failed to create tempdir");
-            let repo = git2::Repository::init(dir.path()).expect("failed to init repo");
-
-            let mut config = repo.config().expect("failed to get config");
-            config
-                .set_str("user.name", "Test Author")
-                .expect("failed to set user.name");
-            config
-                .set_str("user.email", "test@example.com")
-                .expect("failed to set user.email");
-
-            Self { _dir: dir, repo }
-        }
-
-        fn path(&self) -> &Path {
-            self.repo.workdir().expect("not a bare repo")
-        }
-
-        fn commit(&self, message: &str, files: &[(&str, &str)]) -> String {
-            let mut index = self.repo.index().expect("failed to get index");
-
-            for (path, contents) in files {
-                let full_path = self.path().join(path);
-                if let Some(parent) = full_path.parent() {
-                    std::fs::create_dir_all(parent).expect("failed to create dirs");
-                }
-                std::fs::write(&full_path, contents).expect("failed to write file");
-                index
-                    .add_path(Path::new(path))
-                    .expect("failed to add to index");
-            }
-
-            index.write().expect("failed to write index");
-            let tree_oid = index.write_tree().expect("failed to write tree");
-            let tree = self.repo.find_tree(tree_oid).expect("failed to find tree");
-
-            let sig = self.repo.signature().expect("failed to get signature");
-            let parent_commit = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-            let parents: Vec<&git2::Commit<'_>> =
-                parent_commit.as_ref().map_or(vec![], |c| vec![c]);
-
-            let oid = self
-                .repo
-                .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
-                .expect("failed to create commit");
-
-            oid.to_string()
-        }
-
-        fn add_note(&self, commit_hash: &str, note_body: &str) {
-            let oid = git2::Oid::from_str(commit_hash).expect("invalid commit hash");
-            let sig = self.repo.signature().expect("failed to get signature");
-            self.repo
-                .note(&sig, &sig, Some("refs/notes/lory"), oid, note_body, false)
-                .expect("failed to create note");
-        }
-
-        /// Build an IndexSync for this repo.
-        fn make_sync(&self) -> IndexSync {
-            let parser = GitParser::open(self.path()).unwrap();
-            let lory_dir = self.path().join(".lory");
-            let store = IndexStore::open_or_create(&lory_dir).unwrap();
-            IndexSync::new(parser, store)
-        }
+    /// Build an IndexSync for a TestRepo.
+    fn make_sync(test_repo: &TestRepo) -> IndexSync {
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let lory_dir = test_repo.path().join(".lory");
+        let store = IndexStore::open_or_create(&lory_dir).unwrap();
+        IndexSync::new(parser, store)
     }
 
     // ── Test: full_scan ──────────────────────────────────────────────
@@ -301,7 +233,7 @@ mod tests {
         test_repo.commit("Second commit\n\nConstraint: c2", &[("b.txt", "bbb")]);
         let hash3 = test_repo.commit("Third commit\n\nConstraint: c3", &[("c.txt", "ccc")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         let report = sync.full_scan().unwrap();
 
         assert_eq!(report.atoms_added, 3);
@@ -320,7 +252,7 @@ mod tests {
         let test_repo = TestRepo::new();
         // No commits.
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         let report = sync.full_scan().unwrap();
 
         assert_eq!(report.atoms_added, 0);
@@ -349,7 +281,7 @@ Related: b2c3d4e";
 
         test_repo.commit(message, &[("src/auth/interceptor.rs", "code")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
 
         let constraints = sync.store().query_constraints("src/auth/").unwrap();
@@ -384,7 +316,7 @@ Related: b2c3d4e";
         test_repo.commit("First\n\nConstraint: c1", &[("a.txt", "aaa")]);
         test_repo.commit("Second\n\nConstraint: c2", &[("b.txt", "bbb")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
         assert_eq!(sync.store().atom_count().unwrap(), 2);
 
@@ -410,7 +342,7 @@ Related: b2c3d4e";
         test_repo.commit("First\n\nConstraint: c1", &[("a.txt", "aaa")]);
         test_repo.commit("Second\n\nConstraint: c2", &[("b.txt", "bbb")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
 
         let report = sync.incremental_sync().unwrap();
@@ -425,7 +357,7 @@ Related: b2c3d4e";
         test_repo.commit("First\n\nConstraint: c1", &[("a.txt", "aaa")]);
         test_repo.commit("Second\n\nConstraint: c2", &[("b.txt", "bbb")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
         assert_eq!(sync.store().atom_count().unwrap(), 2);
 
@@ -460,7 +392,7 @@ Related: b2c3d4e";
         let test_repo = TestRepo::new();
         test_repo.commit("A commit", &[("f.txt", "data")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         let result = sync.incremental_sync();
 
         assert!(result.is_err());
@@ -480,7 +412,7 @@ Related: b2c3d4e";
         test_repo.commit("B\n\nConstraint: c2", &[("b.txt", "b")]);
         test_repo.commit("C\n\nConstraint: c3", &[("c.txt", "c")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         let report = sync.ensure_current().unwrap();
 
         assert!(report.full_scan);
@@ -494,7 +426,7 @@ Related: b2c3d4e";
         test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
         test_repo.commit("B\n\nConstraint: c2", &[("b.txt", "b")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         let r1 = sync.ensure_current().unwrap();
         assert!(r1.full_scan);
 
@@ -519,7 +451,7 @@ Related: b2c3d4e";
         test_repo.commit("Add db", &[("src/db/pool.rs", "pool")]);
         test_repo.commit("Fix auth", &[("src/auth/mod.rs", "fixed")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
 
         let count_before = sync.store().atom_count().unwrap();
@@ -550,7 +482,7 @@ Related: b2c3d4e";
             &[("src/auth/login.rs", "login")],
         );
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
 
         let auth = sync.store().query_by_path("src/auth/").unwrap();
@@ -571,7 +503,7 @@ Related: b2c3d4e";
         test_repo.commit("Middle\n\nConstraint: c2", &[("src/f.rs", "v2")]);
         test_repo.commit("New\n\nConstraint: c3", &[("src/f.rs", "v3")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
 
         let results = sync.store().query_by_path("src/").unwrap();
@@ -590,7 +522,7 @@ Related: b2c3d4e";
         test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
         test_repo.commit("B\n\nConstraint: c2", &[("b.txt", "b")]);
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
 
         // Simulate an interrupted scan by writing the sentinel marker.
         sync.store_mut()
@@ -620,7 +552,7 @@ Related: b2c3d4e";
         let hash = test_repo.commit("Base commit", &[("src/auth/mod.rs", "code")]);
         test_repo.add_note(&hash, "Constraint: Added via note\nConfidence: high");
 
-        let mut sync = test_repo.make_sync();
+        let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
 
         let constraints = sync.store().query_constraints("src/auth/").unwrap();

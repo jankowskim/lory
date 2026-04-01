@@ -48,73 +48,14 @@ pub fn ensure_lory_ready(no_index: bool) -> Result<(QueryEngine, PathBuf), lory_
     QueryEngine::from_repo(&cwd, no_index)
 }
 
-/// Parse a date string that may be either ISO 8601 (YYYY-MM-DD) or a natural
-/// language expression like "yesterday", "last week", "2 months ago", etc.
-///
-/// Month/year approximations use 30/365 days respectively (not calendar-precise).
-///
-/// Returns a `NaiveDate` on success, or an error message on failure.
-pub fn parse_date(s: &str) -> Result<chrono::NaiveDate, String> {
-    // Try ISO 8601 first
-    if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        return Ok(date);
-    }
-
-    let today = chrono::Utc::now().date_naive();
-    let lower = s.trim().to_lowercase();
-
-    // Simple natural language expressions
-    match lower.as_str() {
-        "today" => return Ok(today),
-        "yesterday" => return Ok(today - chrono::Duration::days(1)),
-        "last week" => return Ok(today - chrono::Duration::weeks(1)),
-        "last month" => return Ok(today - chrono::Duration::days(30)),
-        "last year" => return Ok(today - chrono::Duration::days(365)),
-        _ => {}
-    }
-
-    // "<N> <unit> ago" pattern
-    if let Some(rest) = lower.strip_suffix(" ago") {
-        let parts: Vec<&str> = rest.split_whitespace().collect();
-        if parts.len() == 2 {
-            if let Ok(n) = parts[0].parse::<i64>() {
-                if n <= 0 {
-                    return Err(format!(
-                        "invalid --since date {s:?}: number must be positive"
-                    ));
-                }
-                let days = match parts[1].trim_end_matches('s') {
-                    "day" => Some(n),
-                    "week" => Some(n * 7),
-                    "month" => Some(n * 30),
-                    "year" => Some(n * 365),
-                    _ => None,
-                };
-                if let Some(d) = days {
-                    return Ok(today - chrono::Duration::days(d));
-                }
-            }
-        }
-    }
-
-    Err(format!(
-        "invalid --since date {s:?}: expected YYYY-MM-DD or natural language (e.g., 'yesterday', '2 weeks ago')"
-    ))
-}
-
 /// Parse an optional `--since` string into a `DateTime<Utc>`, or `None` if absent.
 ///
-/// Shared by `context`, `export`, and any future command with a `--since` flag.
+/// Delegates to `lory_core::date::parse_since` for unified date parsing
+/// (supports ISO 8601 and natural language like "yesterday", "2 weeks ago").
 pub fn parse_since(
     since: &Option<String>,
 ) -> Result<Option<chrono::DateTime<chrono::Utc>>, lory_core::LoryError> {
-    let Some(s) = since else { return Ok(None) };
-    let date = parse_date(s).map_err(lory_core::LoryError::Other)?;
-    Ok(Some(
-        date.and_hms_opt(0, 0, 0)
-            .expect("midnight is always valid")
-            .and_utc(),
-    ))
+    lory_core::date::parse_since(since.as_deref()).map_err(lory_core::LoryError::Other)
 }
 
 /// Sort and deduplicate a Vec by a key function.
@@ -198,64 +139,31 @@ mod tests {
         );
     }
 
-    // ── parse_date ──────────────────────────────────────────────────
+    // ── parse_since (delegates to lory_core::date) ───────────────────
 
     #[test]
-    fn parse_date_iso8601() {
+    fn parse_since_iso8601() {
+        let result = parse_since(&Some("2024-03-15".to_string())).unwrap().unwrap();
         assert_eq!(
-            parse_date("2024-03-15").unwrap(),
+            result.date_naive(),
             chrono::NaiveDate::from_ymd_opt(2024, 3, 15).unwrap()
         );
     }
 
     #[test]
-    fn parse_date_yesterday() {
+    fn parse_since_yesterday() {
+        let result = parse_since(&Some("yesterday".to_string())).unwrap().unwrap();
         let today = chrono::Utc::now().date_naive();
-        assert_eq!(
-            parse_date("yesterday").unwrap(),
-            today - chrono::Duration::days(1)
-        );
+        assert_eq!(result.date_naive(), today - chrono::Duration::days(1));
     }
 
     #[test]
-    fn parse_date_last_week() {
-        let today = chrono::Utc::now().date_naive();
-        assert_eq!(
-            parse_date("last week").unwrap(),
-            today - chrono::Duration::weeks(1)
-        );
+    fn parse_since_none() {
+        assert!(parse_since(&None).unwrap().is_none());
     }
 
     #[test]
-    fn parse_date_n_days_ago() {
-        let today = chrono::Utc::now().date_naive();
-        assert_eq!(
-            parse_date("3 days ago").unwrap(),
-            today - chrono::Duration::days(3)
-        );
-    }
-
-    #[test]
-    fn parse_date_n_weeks_ago() {
-        let today = chrono::Utc::now().date_naive();
-        assert_eq!(
-            parse_date("2 weeks ago").unwrap(),
-            today - chrono::Duration::weeks(2)
-        );
-    }
-
-    #[test]
-    fn parse_date_n_months_ago() {
-        let today = chrono::Utc::now().date_naive();
-        assert_eq!(
-            parse_date("6 months ago").unwrap(),
-            today - chrono::Duration::days(180)
-        );
-    }
-
-    #[test]
-    fn parse_date_invalid() {
-        assert!(parse_date("not a date").is_err());
-        assert!(parse_date("").is_err());
+    fn parse_since_invalid() {
+        assert!(parse_since(&Some("not a date".to_string())).is_err());
     }
 }
