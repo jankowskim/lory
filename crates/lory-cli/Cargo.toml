@@ -22,9 +22,9 @@ clap = { version = "4", features = ["derive"] }
 # Shell completion generation
 clap_complete = "4"
 # JSON serialization for --format json
-serde_json = "1"
+serde_json = { workspace = true }
 # Date parsing for --since flag
-chrono = "0.4"
+chrono = { workspace = true }
 # Async runtime for backfill engine
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 

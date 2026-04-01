@@ -23,7 +23,7 @@ use crate::atom::LoryAtom;
 use crate::output::short_hash;
 
 /// Default staleness score above which atoms are compacted.
-pub const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.7;
+pub(crate) const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.7;
 
 /// Produce a one-line compacted summary string for an atom.
 ///
@@ -31,7 +31,7 @@ pub const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.7;
 ///
 /// The counts are only appended when at least one child record exists.
 #[must_use]
-pub fn compact_summary(atom: &LoryAtom) -> String {
+pub(crate) fn compact_summary(atom: &LoryAtom) -> String {
     let short_hash = short_hash(&atom.commit_hash, 7);
     let date = atom.timestamp.format("%Y-%m-%d");
     let c = atom.constraints.len();
@@ -49,7 +49,7 @@ pub fn compact_summary(atom: &LoryAtom) -> String {
 ///
 /// Returns `true` when `staleness_score > threshold`.
 #[must_use]
-pub fn should_compact(staleness_score: f64, threshold: f64) -> bool {
+pub(crate) fn should_compact(staleness_score: f64, threshold: f64) -> bool {
     staleness_score > threshold
 }
 
@@ -58,7 +58,7 @@ pub fn should_compact(staleness_score: f64, threshold: f64) -> bool {
 ///
 /// The intent is preserved as-is. Tested/not-tested and related records are
 /// also cleared since the compacted form is meant to be a minimal stub.
-pub fn compact_atom_in_place(atom: &mut LoryAtom) {
+pub(crate) fn compact_atom_in_place(atom: &mut LoryAtom) {
     let summary = compact_summary(atom);
     atom.body = Some(summary);
     atom.constraints.clear();

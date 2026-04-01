@@ -260,11 +260,13 @@ fn default_batch_size() -> u32 {
 /// If the file exists but is malformed, returns an error.
 pub fn load_config(lory_dir: &Path) -> Result<LoryConfig, ConfigError> {
     let config_path = lory_dir.join("config.toml");
-    if !config_path.exists() {
-        return Ok(LoryConfig::default());
-    }
-
-    let content = std::fs::read_to_string(&config_path)?;
+    let content = match std::fs::read_to_string(&config_path) {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LoryConfig::default());
+        }
+        Err(e) => return Err(e.into()),
+    };
     let config: LoryConfig = toml::from_str(&content)?;
     validate_config(&config)?;
     Ok(config)
@@ -362,7 +364,11 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
 
     // Validate base_url scheme to prevent SSRF / credential theft via config.
     if let Some(ref url) = config.llm.base_url {
-        if !(url.starts_with("https://") || url.starts_with("http://localhost")) {
+        if !(url.starts_with("https://")
+            || url == "http://localhost"
+            || url.starts_with("http://localhost/")
+            || url.starts_with("http://localhost:"))
+        {
             return Err(ConfigError::Validation(
                 "llm.base_url must start with https:// (or http://localhost for local dev)"
                     .to_string(),

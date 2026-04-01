@@ -89,8 +89,7 @@ pub fn sanitize(s: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(result)
 }
 
-/// Approximate chars per token (conservative, from spec Section 7.2).
-const CHARS_PER_TOKEN: u32 = 4;
+use crate::query::budget::CHARS_PER_TOKEN;
 
 /// Truncate output to fit within a token budget.
 ///

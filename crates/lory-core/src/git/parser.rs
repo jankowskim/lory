@@ -142,11 +142,6 @@ impl GitParser {
         self.walk_revwalk_chunked(None, None, None, false, chunk_size, &mut on_chunk)
     }
 
-    /// Walk all commits including unannotated ones (for backfill).
-    pub fn walk_all_raw(&self) -> Result<Vec<LoryAtom>, super::GitError> {
-        self.walk_revwalk(None, None, None, true)
-    }
-
     /// Walk up to `max_commits` commits reachable from HEAD.
     ///
     /// Identical to [`walk_all`](Self::walk_all) but stops the revwalk after
@@ -211,17 +206,8 @@ impl GitParser {
 
         // Validate both halves to prevent revparse injection
         for part in &parts {
-            let valid = if part.len() == 40 && part.chars().all(|c| c.is_ascii_hexdigit()) {
-                true
-            } else {
-                part.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "/-_.~^".contains(c))
-                    && !part.contains("@{")
-                    && !part.contains(":/")
-                    && !part.is_empty()
-            };
-            if !valid {
-                return Err(super::GitError::CommitNotFound(format!(
+            if !Self::validate_git_ref(part) {
+                return Err(super::GitError::InvalidRef(format!(
                     "invalid ref '{part}' in range"
                 )));
             }
@@ -322,7 +308,7 @@ impl GitParser {
     /// hashes are fast-pathed. Rejects `@{` (reflog/upstream traversal),
     /// `:/` (commit search), empty strings, and special characters.
     #[must_use]
-    pub fn validate_git_ref(s: &str) -> bool {
+    pub(crate) fn validate_git_ref(s: &str) -> bool {
         if s.is_empty() {
             return false;
         }
@@ -347,10 +333,10 @@ impl GitParser {
         head: &str,
     ) -> Result<super::DiffContent, super::GitError> {
         if !Self::validate_git_ref(base) {
-            return Err(super::GitError::CommitNotFound(base.to_string()));
+            return Err(super::GitError::InvalidRef(base.to_string()));
         }
         if !Self::validate_git_ref(head) {
-            return Err(super::GitError::CommitNotFound(head.to_string()));
+            return Err(super::GitError::InvalidRef(head.to_string()));
         }
         let base_commit = self
             .repo

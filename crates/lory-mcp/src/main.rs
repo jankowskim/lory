@@ -47,9 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             service.waiting().await?;
         }
         other => {
-            eprintln!("lory-mcp: unsupported transport: {other}");
-            eprintln!("Currently only 'stdio' is supported.");
-            std::process::exit(1);
+            return Err(format!("unsupported transport: {other} (currently only 'stdio' is supported)").into());
         }
     }
 

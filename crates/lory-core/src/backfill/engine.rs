@@ -193,7 +193,10 @@ impl BackfillEngine {
                 let parser = GitParser::open(&repo_path)?;
                 let mut map = std::collections::HashMap::new();
                 for hash in &needs_diff {
-                    let raw = parser.diff_text_for_commit(hash).unwrap_or_default();
+                    let raw = parser.diff_text_for_commit(hash).unwrap_or_else(|e| {
+                        tracing::warn!("diff failed for {hash}: {e} (proceeding with empty diff)");
+                        String::new()
+                    });
                     map.insert(hash.clone(), prompt::truncate_diff(&raw, max_lines));
                 }
                 Ok::<_, super::BackfillError>(map)

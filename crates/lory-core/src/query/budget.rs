@@ -30,12 +30,9 @@
 use crate::atom::LoryAtom;
 use crate::query::engine::ScoredAtom;
 
-/// Default token budget when none is specified (matches config default).
-pub const DEFAULT_TOKEN_BUDGET: u32 = 4000;
-
 /// Approximate characters per token for budget estimation.
 /// See spec Section 7.2: "~4 chars per token".
-pub const CHARS_PER_TOKEN: u32 = 4;
+pub(crate) const CHARS_PER_TOKEN: u32 = 4;
 
 /// Result of budget trimming.
 #[derive(Debug)]
@@ -68,7 +65,7 @@ pub struct BudgetResult {
 ///
 /// Returns at least 1 token for any non-empty atom.
 #[must_use]
-pub fn estimate_tokens(atom: &LoryAtom) -> u32 {
+pub(crate) fn estimate_tokens(atom: &LoryAtom) -> u32 {
     let mut chars: usize = 0;
 
     chars += atom.intent.len();
@@ -123,7 +120,7 @@ pub fn estimate_tokens(atom: &LoryAtom) -> u32 {
 /// the omitted content. The summary is metadata and does not count
 /// against the token budget.
 #[must_use]
-pub fn trim_to_budget(atoms: Vec<ScoredAtom>, budget: u32) -> BudgetResult {
+pub(crate) fn trim_to_budget(atoms: Vec<ScoredAtom>, budget: u32) -> BudgetResult {
     let mut included = Vec::new();
     let mut included_tokens: u32 = 0;
     let mut omitted = Vec::new();
@@ -162,7 +159,7 @@ pub fn trim_to_budget(atoms: Vec<ScoredAtom>, budget: u32) -> BudgetResult {
 ///
 /// Where `{details}` breaks down the omitted atoms by content type.
 #[must_use]
-pub fn generate_omission_summary(omitted: &[ScoredAtom]) -> Option<String> {
+pub(crate) fn generate_omission_summary(omitted: &[ScoredAtom]) -> Option<String> {
     if omitted.is_empty() {
         return None;
     }

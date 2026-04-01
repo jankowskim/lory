@@ -1275,10 +1275,7 @@ fn path_where_clause_batch(paths: &[&str]) -> (String, Vec<String>) {
         }
     }
     let combined = if clauses.len() == 1 {
-        clauses
-            .into_iter()
-            .next()
-            .expect("clauses has exactly one element (len checked)")
+        clauses.into_iter().next().unwrap_or_default()
     } else {
         format!("({})", clauses.join(" OR "))
     };

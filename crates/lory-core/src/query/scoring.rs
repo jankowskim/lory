@@ -75,7 +75,7 @@ pub fn score_atom(
 /// Linear decay: `1.0 - min(1.0, days_old / 365.0)`.
 /// Negative values (future timestamps / clock skew) are clamped to 1.0.
 #[must_use]
-pub fn recency_score(days_old: f64) -> f64 {
+pub(crate) fn recency_score(days_old: f64) -> f64 {
     if days_old <= 0.0 {
         return 1.0;
     }
@@ -87,7 +87,7 @@ pub fn recency_score(days_old: f64) -> f64 {
 /// Spec Section 11.2: narrow=0.3, moderate=0.6, wide=1.0.
 /// Returns 0.5 (midpoint) if `scope_risk` is not set.
 #[must_use]
-pub fn scope_risk_score(atom: &LoryAtom) -> f64 {
+pub(crate) fn scope_risk_score(atom: &LoryAtom) -> f64 {
     match atom.scope_risk {
         Some(ScopeRisk::Narrow) => 0.3,
         Some(ScopeRisk::Moderate) => 0.6,
@@ -101,7 +101,7 @@ pub fn scope_risk_score(atom: &LoryAtom) -> f64 {
 /// Spec Section 11.2: low=0.3, medium=0.6, high=1.0.
 /// Returns 0.5 (midpoint) if confidence is not set.
 #[must_use]
-pub fn confidence_score(atom: &LoryAtom) -> f64 {
+pub(crate) fn confidence_score(atom: &LoryAtom) -> f64 {
     match atom.confidence {
         Some(Confidence::Low) => 0.3,
         Some(Confidence::Medium) => 0.6,
@@ -117,7 +117,7 @@ pub fn confidence_score(atom: &LoryAtom) -> f64 {
 ///
 /// See spec Section 11.3 for the distance hierarchy.
 #[must_use]
-pub fn path_distance_score(atom: &LoryAtom, query_paths: &[String]) -> f64 {
+pub(crate) fn path_distance_score(atom: &LoryAtom, query_paths: &[String]) -> f64 {
     if atom.files_changed.is_empty() || query_paths.is_empty() {
         return 0.0;
     }
@@ -144,7 +144,7 @@ pub fn path_distance_score(atom: &LoryAtom, query_paths: &[String]) -> f64 {
 /// - `0.7` — ancestor (query path is under the file's parent)
 /// - `0.3` — same repo, different area
 #[must_use]
-pub fn path_distance(file: &str, query_path: &str) -> f64 {
+pub(crate) fn path_distance(file: &str, query_path: &str) -> f64 {
     let file = file.trim_end_matches('/');
     let query = query_path.trim_end_matches('/');
 
@@ -191,7 +191,7 @@ pub fn path_distance(file: &str, query_path: &str) -> f64 {
 /// so that fresh atoms contribute positively.
 /// Negative values (future timestamps) are clamped to 0.0.
 #[must_use]
-pub fn staleness_score(days_old: f64) -> f64 {
+pub(crate) fn staleness_score(days_old: f64) -> f64 {
     if days_old <= 0.0 {
         return 0.0;
     }
@@ -203,11 +203,11 @@ pub fn staleness_score(days_old: f64) -> f64 {
 /// A superseded atom is one that another atom explicitly marks via a
 /// `Supersedes:` trailer. Such atoms are still returned (they may contain
 /// useful historical context) but are ranked significantly lower.
-pub const SUPERSESSION_PENALTY: f64 = 0.3;
+pub(crate) const SUPERSESSION_PENALTY: f64 = 0.3;
 
 /// Apply the supersession penalty to a score if the atom is superseded.
 #[must_use]
-pub fn apply_supersession_penalty(score: f64, is_superseded: bool) -> f64 {
+pub(crate) fn apply_supersession_penalty(score: f64, is_superseded: bool) -> f64 {
     if is_superseded {
         score * SUPERSESSION_PENALTY
     } else {

@@ -78,6 +78,7 @@ impl From<crate::git::GitError> for CommitError {
             crate::git::GitError::InvalidPath(msg) => CommitError::InvalidPath(msg),
             crate::git::GitError::Git2(e) => CommitError::Git(e),
             crate::git::GitError::Io(e) => CommitError::Io(e),
+            crate::git::GitError::Builder(e) => CommitError::Builder(e),
             other => CommitError::Other(other.to_string()),
         }
     }

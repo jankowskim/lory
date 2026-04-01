@@ -138,7 +138,7 @@ pub fn run_review(
                 );
                 if cr.is_stale {
                     if let Ok(ts) = chrono::NaiveDate::parse_from_str(
-                        &cr.record.timestamp[..10.min(cr.record.timestamp.len())],
+                        cr.record.timestamp.get(..10).unwrap_or(&cr.record.timestamp),
                         "%Y-%m-%d",
                     ) {
                         let days = (today - ts).num_days();

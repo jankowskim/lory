@@ -47,9 +47,7 @@ fn atom_to_message(atom: &LoryAtom) -> Result<String, super::GitError> {
         builder = builder.related(&r.commit_hash, r.kind);
     }
 
-    builder
-        .build()
-        .map_err(|e| git2::Error::from_str(&e.to_string()).into())
+    builder.build().map_err(super::GitError::Builder)
 }
 
 /// Stage changes, validate paths, and create a git commit.

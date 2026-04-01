@@ -46,6 +46,9 @@ pub enum GitError {
     #[error("invalid git ref: {0}")]
     InvalidRef(String),
 
+    #[error("commit builder error: {0}")]
+    Builder(#[from] crate::author::builder::CommitBuilderError),
+
     #[error("internal error: {0}")]
     Internal(String),
 }
