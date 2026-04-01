@@ -52,9 +52,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         atoms
     };
 
-    // Open the git repo for code drift analysis
-    let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
-    let parser = lory_core::git::parser::GitParser::open(&cwd)?;
+    // Open the git repo for code drift analysis (reuse repo_root from ensure_lory_ready).
+    let parser = lory_core::git::parser::GitParser::open(&repo_root)?;
 
     let findings =
         lory_core::stale::detector::detect_stale(&parser, &atoms, &engine.config().stale);

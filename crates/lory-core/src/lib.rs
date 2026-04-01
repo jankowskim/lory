@@ -33,6 +33,7 @@ pub mod git;
 pub mod index;
 pub mod init;
 pub mod output;
+pub mod preflight;
 pub mod query;
 pub mod review;
 pub mod stale;

@@ -254,6 +254,74 @@ pub fn format_directives_compact(results: &[DirectiveResult]) -> String {
     out
 }
 
+/// Format a review report in compact text form.
+///
+/// Shared by both CLI (compact format) and MCP (default output).
+pub fn format_review_compact(report: &crate::review::ReviewReport) -> String {
+    use crate::review::{FindingKind, ReviewSeverity};
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Review: {} violations, {} warnings",
+        report.violation_count, report.warning_count,
+    );
+
+    for finding in &report.findings {
+        let severity = match finding.severity {
+            ReviewSeverity::Violation => "VIOLATION",
+            ReviewSeverity::Warning => "WARNING",
+        };
+
+        match &finding.kind {
+            FindingKind::ConstraintViolation {
+                content,
+                commit_hash,
+                ..
+            } => {
+                let short = short_hash(commit_hash, 7);
+                let _ = writeln!(
+                    out,
+                    "{severity} {}: C \"{}\" ({short}) score={:.2}",
+                    sanitize(&finding.diff_path),
+                    sanitize(content),
+                    finding.match_score,
+                );
+            }
+            FindingKind::RejectionReimplemented {
+                alternative,
+                reason,
+                commit_hash,
+                ..
+            } => {
+                let short = short_hash(commit_hash, 7);
+                let _ = writeln!(
+                    out,
+                    "{severity} {}: R \"{}\" | \"{}\" ({short}) score={:.2}",
+                    sanitize(&finding.diff_path),
+                    sanitize(alternative),
+                    sanitize(reason),
+                    finding.match_score,
+                );
+            }
+            FindingKind::DirectiveRelevant {
+                content,
+                commit_hash,
+                ..
+            } => {
+                let short = short_hash(commit_hash, 7);
+                let _ = writeln!(
+                    out,
+                    "{severity} {}: D \"{}\" ({short})",
+                    sanitize(&finding.diff_path),
+                    sanitize(content),
+                );
+            }
+        }
+    }
+
+    out.trim_end().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

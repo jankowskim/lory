@@ -303,6 +303,91 @@ mod tests {
         }
     }
 
+    // ── tokenize_corpus ──────────────────────────────────────────────
+
+    #[test]
+    fn tokenize_corpus_splits_on_non_alpha() {
+        let tokens = tokenize_corpus("rate-limit the_connection pool.size");
+        assert!(tokens.contains("rate"));
+        assert!(tokens.contains("limit"));
+        assert!(tokens.contains("connection"));
+        assert!(tokens.contains("pool"));
+        assert!(tokens.contains("size"));
+        // "the" is 3 chars, passes the >2 filter
+        assert!(tokens.contains("the"));
+    }
+
+    #[test]
+    fn tokenize_corpus_filters_short_tokens() {
+        let tokens = tokenize_corpus("if a is at to do");
+        // All tokens are ≤2 chars, should be filtered out
+        assert!(tokens.is_empty());
+    }
+
+    #[test]
+    fn tokenize_corpus_empty_input() {
+        assert!(tokenize_corpus("").is_empty());
+    }
+
+    // ── keyword_matches ─────────────────────────────────────────────
+
+    #[test]
+    fn keyword_matches_direct_hit() {
+        let corpus = tokenize_corpus("rate limit timeout");
+        assert!(keyword_matches("rate", &corpus));
+        assert!(keyword_matches("limit", &corpus));
+        assert!(keyword_matches("timeout", &corpus));
+        assert!(!keyword_matches("missing", &corpus));
+    }
+
+    #[test]
+    fn keyword_matches_compound_keyword() {
+        let corpus = tokenize_corpus("set the rate and limit values");
+        // "rate_limit" splits into "rate" and "limit", both in corpus
+        assert!(keyword_matches("rate_limit", &corpus));
+    }
+
+    #[test]
+    fn keyword_matches_compound_partial_miss() {
+        let corpus = tokenize_corpus("rate adjustment handler");
+        // "rate_limit" needs both "rate" AND "limit"
+        assert!(!keyword_matches("rate_limit", &corpus));
+    }
+
+    // ── MAX_FINDINGS cap ────────────────────────────────────────────
+
+    #[test]
+    fn max_findings_cap_respected() {
+        // Create enough atoms/files to exceed MAX_FINDINGS
+        let mut atoms = Vec::new();
+        for i in 0..60 {
+            atoms.push(
+                TestAtomBuilder::new()
+                    .commit_hash(&format!("hash{i:04}hash{i:04}"))
+                    .files(&[&format!("src/file{i}.rs")])
+                    .directives(&["Always check this file carefully"])
+                    .days_ago(1)
+                    .build(),
+            );
+        }
+        let engine = engine_with_atoms(&atoms);
+
+        let mut diff_entries: Vec<(String, String)> = Vec::new();
+        for i in 0..60 {
+            diff_entries.push((format!("src/file{i}.rs"), "some change".to_string()));
+        }
+        let diff = DiffContent {
+            file_diffs: diff_entries.into_iter().collect(),
+        };
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert!(
+            report.findings.len() <= MAX_FINDINGS,
+            "findings ({}) should be capped at {MAX_FINDINGS}",
+            report.findings.len(),
+        );
+    }
+
     // ── Constraint violation tests ───────────────────────────────────
 
     #[test]
