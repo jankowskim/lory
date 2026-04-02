@@ -77,16 +77,13 @@ pub fn detect_stale(
         }
 
         // 2. Contradiction — all atoms after index i are newer (due to sort)
-        let all_newer: Vec<&LoryAtom> = sorted_atoms[i + 1..].to_vec();
-        if let Some((by_commit, detail)) = contradiction_score(atom, &all_newer) {
+        if let Some((by_commit, detail)) = contradiction_score(atom, &sorted_atoms[i + 1..]) {
             // Contradiction scores 0.5 for keyword-based matches (lory-ju6p).
             // Only upgrade if this beats the current best (don't overwrite a
             // higher time-based or drift score).
             if 0.5 > best_score {
                 best_score = 0.5;
-                best_reason = Some(StaleReason::Contradicted {
-                    by_commit: by_commit.clone(),
-                });
+                best_reason = Some(StaleReason::Contradicted { by_commit });
                 best_explanation = detail;
             }
         }
@@ -119,7 +116,7 @@ pub fn detect_stale(
         if best_score > 0.0 {
             if let Some(reason) = best_reason {
                 findings.push(StaleFinding {
-                    atom: (*atom).clone(),
+                    atom: atom.clone(),
                     score: best_score,
                     reason,
                     explanation: best_explanation,
@@ -150,7 +147,7 @@ fn days_since(atom: &LoryAtom, now: DateTime<Utc>) -> u64 {
 /// See spec Section 10.1 — Time-Based Staleness.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
-pub fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTime<Utc>) -> f64 {
+pub(crate) fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTime<Utc>) -> f64 {
     if threshold_days == 0 {
         return 1.0;
     }
@@ -176,7 +173,7 @@ pub fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTime<Utc>
 /// See spec Section 10.1 — Contradiction Detection.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
-pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option<(String, String)> {
+pub(crate) fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option<(String, String)> {
     // Pre-compute lowercase text for all newer atoms once, sorted by
     // timestamp descending so the first match is the most recent (lory-47d).
     let mut newer_with_text: Vec<(&LoryAtom, String)> = newer_atoms
@@ -223,13 +220,64 @@ pub fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option
 /// Returns `min(1.0, drift_ratio / threshold)`.
 ///
 /// See spec Section 10.1 — Code Drift.
+#[cfg(test)]
 #[must_use]
-pub fn code_drift_score(parser: &GitParser, atom: &LoryAtom, threshold: f64) -> f64 {
+fn code_drift_score(parser: &GitParser, atom: &LoryAtom, threshold: f64) -> f64 {
     if atom.files_changed.is_empty() || threshold <= 0.0 {
         return 0.0;
     }
     let ratio = code_drift_ratio(parser.repo(), atom, None);
     (ratio / threshold).min(1.0)
+}
+
+/// Resolve the tree snapshot for a given commit hash.
+///
+/// Returns `None` (with a warning) if the OID is invalid, the commit is
+/// missing, or the tree cannot be read.
+fn resolve_commit_tree<'a>(repo: &'a git2::Repository, commit_hash: &str) -> Option<git2::Tree<'a>> {
+    let oid = git2::Oid::from_str(commit_hash)
+        .map_err(|_| warn!(commit = %commit_hash, "resolve_commit_tree: invalid OID"))
+        .ok()?;
+    let commit = repo
+        .find_commit(oid)
+        .map_err(|_| warn!(commit = %commit_hash, "resolve_commit_tree: commit not found"))
+        .ok()?;
+    commit
+        .tree()
+        .map_err(|_| warn!(commit = %commit_hash, "resolve_commit_tree: cannot read tree"))
+        .ok()
+}
+
+/// Count total lines across `files` in the given tree.
+///
+/// Deleted files (not present in tree) are counted as `deleted_proxy` lines
+/// so that drift still registers for them.
+fn count_lines_in_tree(
+    repo: &git2::Repository,
+    tree: &git2::Tree<'_>,
+    files: &[std::path::PathBuf],
+    deleted_proxy: usize,
+) -> usize {
+    let mut total: usize = 0;
+    for path in files {
+        let path_str = path.to_string_lossy();
+        match tree.get_path(std::path::Path::new(path_str.as_ref())) {
+            Ok(entry) => {
+                if let Ok(blob) = repo.find_blob(entry.id()) {
+                    if !blob.is_binary() {
+                        #[allow(clippy::naive_bytecount)]
+                        let newlines = blob.content().iter().filter(|&&b| b == b'\n').count();
+                        total += newlines;
+                        if !blob.content().is_empty() && blob.content().last() != Some(&b'\n') {
+                            total += 1;
+                        }
+                    }
+                }
+            }
+            Err(_) => total += deleted_proxy,
+        }
+    }
+    total
 }
 
 /// Compute the raw drift ratio for an atom (`changed_lines` / `total_lines`).
@@ -248,17 +296,7 @@ fn code_drift_ratio(
         return 0.0;
     }
 
-    // Try to find the atom's commit tree
-    let Ok(atom_oid) = git2::Oid::from_str(&atom.commit_hash) else {
-        warn!(commit = %atom.commit_hash, "code_drift_ratio: invalid OID, returning 0.0");
-        return 0.0;
-    };
-    let Ok(atom_commit) = repo.find_commit(atom_oid) else {
-        warn!(commit = %atom.commit_hash, "code_drift_ratio: commit not found, returning 0.0");
-        return 0.0;
-    };
-    let Ok(old_tree) = atom_commit.tree() else {
-        warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot read commit tree, returning 0.0");
+    let Some(old_tree) = resolve_commit_tree(repo, &atom.commit_hash) else {
         return 0.0;
     };
 
@@ -268,64 +306,38 @@ fn code_drift_ratio(
         head_tree
     } else {
         let Ok(head_ref) = repo.head() else {
-            warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot resolve HEAD, returning 0.0");
+            warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot resolve HEAD");
             return 0.0;
         };
         let Ok(head_commit) = head_ref.peel_to_commit() else {
-            warn!(commit = %atom.commit_hash, "code_drift_ratio: HEAD is not a commit, returning 0.0");
+            warn!(commit = %atom.commit_hash, "code_drift_ratio: HEAD is not a commit");
             return 0.0;
         };
         let Ok(tree) = head_commit.tree() else {
-            warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot read HEAD tree, returning 0.0");
+            warn!(commit = %atom.commit_hash, "code_drift_ratio: cannot read HEAD tree");
             return 0.0;
         };
         fallback_tree = tree;
         &fallback_tree
     };
 
-    // Compute diff between atom's commit and HEAD, limited to the atom's files
     let mut opts = git2::DiffOptions::new();
     for path in &atom.files_changed {
         opts.pathspec(path);
     }
 
     let Ok(diff) = repo.diff_tree_to_tree(Some(&old_tree), Some(new_tree), Some(&mut opts)) else {
-        warn!(commit = %atom.commit_hash, "code_drift_ratio: tree-to-tree diff failed, returning 0.0");
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: tree-to-tree diff failed");
         return 0.0;
     };
 
     let Ok(stats) = diff.stats() else {
-        warn!(commit = %atom.commit_hash, "code_drift_ratio: diff stats failed, returning 0.0");
+        warn!(commit = %atom.commit_hash, "code_drift_ratio: diff stats failed");
         return 0.0;
     };
 
     let changed_lines = stats.insertions().saturating_add(stats.deletions());
-
-    // Count total lines in the files at HEAD
-    let mut total_lines: usize = 0;
-    for path in &atom.files_changed {
-        let path_str = path.to_string_lossy();
-        match new_tree.get_path(std::path::Path::new(path_str.as_ref())) {
-            Ok(entry) => {
-                if let Ok(blob) = repo.find_blob(entry.id()) {
-                    if !blob.is_binary() {
-                        #[allow(clippy::naive_bytecount)]
-                        let newlines = blob.content().iter().filter(|&&b| b == b'\n').count();
-                        total_lines += newlines;
-                        // Count last line if not newline-terminated
-                        if !blob.content().is_empty() && blob.content().last() != Some(&b'\n') {
-                            total_lines += 1;
-                        }
-                    }
-                }
-            }
-            Err(_) => {
-                // File was deleted — treat as full drift for this file.
-                // Use changed_lines as a proxy (all lines were "removed").
-                total_lines += changed_lines;
-            }
-        }
-    }
+    let total_lines = count_lines_in_tree(repo, new_tree, &atom.files_changed, changed_lines);
 
     if total_lines == 0 {
         return 0.0;

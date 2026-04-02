@@ -192,16 +192,16 @@ pub fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
         let _ = writeln!(out, "  {}: {short}", rel.kind.compact_tag());
     }
 
-    let mut meta = Vec::new();
-    if let Some(ref c) = atom.confidence {
-        meta.push(format!("confidence={c}"));
-    }
-    if let Some(ref s) = atom.scope_risk {
-        meta.push(format!("scope-risk={s}"));
-    }
-    if let Some(ref r) = atom.reversibility {
-        meta.push(format!("reversibility={r}"));
-    }
+    let meta: Vec<_> = [
+        atom.confidence.as_ref().map(|c| format!("confidence={c}")),
+        atom.scope_risk.as_ref().map(|s| format!("scope-risk={s}")),
+        atom.reversibility
+            .as_ref()
+            .map(|r| format!("reversibility={r}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     if !meta.is_empty() {
         let _ = writeln!(out, "  {}", meta.join(" "));
     }
@@ -320,6 +320,57 @@ pub fn format_review_compact(report: &crate::review::ReviewReport) -> String {
     }
 
     out.trim_end().to_string()
+}
+
+// ── Stale / coverage compact formatters ──────────────────────────────
+
+use crate::query::engine::CoverageReport;
+use crate::stale::{StaleFinding, StaleReason};
+
+/// Format stale findings in compact form.
+pub fn format_stale_compact(findings: &[StaleFinding]) -> String {
+    let mut out = String::new();
+    for f in findings {
+        let hash = short_hash(&f.atom.commit_hash, 7);
+        let date = f.atom.timestamp.format("%Y-%m-%d");
+
+        let label = match &f.reason {
+            StaleReason::Contradicted { .. } => "CONTRADICTED",
+            StaleReason::TimeBased { .. } | StaleReason::CodeDrift { .. } => "STALE",
+        };
+
+        let _ = writeln!(
+            out,
+            "{label} ({:.2}) {hash} {date}: {}",
+            f.score,
+            sanitize(&f.atom.intent)
+        );
+        let _ = writeln!(out, "  {}", sanitize(&f.explanation));
+    }
+    out
+}
+
+/// Format a coverage report in compact form.
+pub fn format_coverage_compact(report: &CoverageReport) -> String {
+    let mut out = String::new();
+    let covered_count = report.covered.len();
+    let _ = writeln!(
+        out,
+        "coverage: {covered_count} files with lory context"
+    );
+    for fc in &report.covered {
+        let date = fc.latest_atom.format("%Y-%m-%d");
+        let _ = writeln!(
+            out,
+            "  {} {} atoms (latest: {date})",
+            sanitize(&fc.path),
+            fc.atom_count
+        );
+    }
+    if !report.uncovered.is_empty() {
+        let _ = writeln!(out, "uncovered: {}", report.uncovered.len());
+    }
+    out
 }
 
 #[cfg(test)]

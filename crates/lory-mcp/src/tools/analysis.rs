@@ -6,14 +6,12 @@
 //! coverage logic (which has its own unit tests). Functional coverage is provided
 //! by the integration tests in `crates/lory-mcp/tests/mcp_tests.rs`.
 
-use std::fmt::Write;
 use std::path::Path;
 
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
-use lory_core::output::{sanitize, short_hash};
-use lory_core::stale::{StaleFinding, StaleReason};
+use lory_core::output::{format_coverage_compact, format_stale_compact, sanitize};
 
 /// Find stale constraints from pre-loaded atoms and config.
 ///
@@ -65,47 +63,3 @@ pub fn format_coverage_result(
     )]))
 }
 
-// ── Compact formatters ──────────────────────────────────────────────
-
-fn format_stale_compact(findings: &[StaleFinding]) -> String {
-    let mut out = String::new();
-    for f in findings {
-        let short_hash = short_hash(&f.atom.commit_hash, 7);
-        let date = f.atom.timestamp.format("%Y-%m-%d");
-
-        let label = match &f.reason {
-            StaleReason::Contradicted { .. } => "CONTRADICTED",
-            StaleReason::TimeBased { .. } | StaleReason::CodeDrift { .. } => "STALE",
-        };
-
-        let _ = writeln!(
-            out,
-            "{label} ({:.2}) {short_hash} {date}: {}",
-            f.score,
-            sanitize(&f.atom.intent)
-        );
-        let _ = writeln!(out, "  {}", sanitize(&f.explanation));
-    }
-    out
-}
-
-fn format_coverage_compact(report: &lory_core::query::engine::CoverageReport) -> String {
-    let mut out = String::new();
-    let covered_count = report.covered.len();
-    // Engine-level coverage only knows about indexed files, so we report
-    // the count rather than a misleading percentage.
-    let _ = writeln!(out, "coverage: {covered_count} files with lory context");
-    for fc in &report.covered {
-        let date = fc.latest_atom.format("%Y-%m-%d");
-        let _ = writeln!(
-            out,
-            "  {} {} atoms (latest: {date})",
-            sanitize(&fc.path),
-            fc.atom_count
-        );
-    }
-    if !report.uncovered.is_empty() {
-        let _ = writeln!(out, "uncovered: {}", report.uncovered.len());
-    }
-    out
-}
