@@ -1122,60 +1122,54 @@ AI coding agent how to use lory in that specific repository.
 
 ```markdown
 <!-- lory:begin -->
-## Lory — Decision Context
+## Using Lory
 
-This project uses **lory** for decision tracking in commits. Run `lory init` to get started.
+This repository uses [Lory](https://github.com/jankowskim/lory) for structured decision records.
 
 ### Quick Reference
 
 ```bash
-lory context <path>       # Decision history for a file/directory
-lory constraints <path>   # Active constraints — respect these
-lory rejected <path>      # Dead ends — don't re-explore these
-lory directives <path>    # Warnings from previous authors
-lory stale                # Find outdated assumptions
-lory commit --from-json   # Create a lory-enriched commit
-lory validate --count 1   # Check your last commit's format
+lory context <path>        # Full decision context for a file/directory
+lory constraints <path>    # Active constraints affecting this code
+lory rejected <path>       # Previously rejected alternatives
+lory directives <path>     # Forward-looking warnings from past authors
+lory stale                 # Detect outdated assumptions
+lory review --base main    # Check changes against decision context
+lory validate --count 5    # Check recent commits for proper format
+lory export [paths]        # Export decision context as JSONL or text
+lory preflight             # Combined pre-PR check (validate+stale+coverage+review)
 ```
 
 ### Before Modifying Code
 
-**ALWAYS** check the decision context before changing a file:
+1. Run `lory context <path>` to understand why the code is shaped this way.
+2. Run `lory rejected <path>` to avoid re-exploring dead ends.
 
-```bash
-lory context <path>
-lory rejected <path>
-```
+### Commit Format
 
-This tells you WHY the code looks the way it does, what constraints apply, and
-what alternatives were already tried and failed.
-
-### Committing Changes
-
-Every commit message must explain **WHY**, not what. Use `lory commit --from-json`
-or format trailers manually:
+Every commit must explain WHY, not WHAT. Use Lory trailers:
 
 ```
-Prevent silent session drops during long-running operations
+Prevent silent session drops during long-running LLM calls
 
-The auth service returns inconsistent status codes on token expiry.
+The backfill engine was silently dropping connections after 30s,
+causing partial annotations. Increased timeout and added retry logic.
 
-Constraint: Auth service does not support token introspection
-Rejected: Extend token TTL to 24h | security policy violation
+Constraint: Must not exceed API rate limits during retry
+Rejected: Global timeout increase | would mask other timeout bugs
 Confidence: high
 Scope-risk: narrow
-Directive: Error handling is intentionally broad — verify upstream before narrowing
-Tested: Single expired token refresh (unit)
-Not-tested: Auth service cold-start > 500ms behavior
+Reversibility: clean
+Directive: If adding new HTTP calls, inherit the retry config from backfill::engine
+Tested: Unit tests with mock timeout, manual 60s backfill run
+Not-tested: Behavior under concurrent backfill sessions
 ```
 
-All trailers are optional. Include only what is relevant to the change.
+### Critical Rules
 
-**CRITICAL RULES:**
-- NEVER write commit messages that just describe the diff ("fix bug", "update utils")
-- ALWAYS explain the reasoning, constraints, and trade-offs behind the change
-- ALWAYS run `lory rejected <path>` before proposing an alternative approach
-- ALWAYS run `lory validate --count 1` after committing to verify format
+- **NEVER** commit without trailers. Run `lory validate --count 1` to check.
+- **ALWAYS** check `lory context` before modifying unfamiliar code.
+- The first line of the commit message must explain WHY the change was made.
 <!-- lory:end -->
 ```
 
