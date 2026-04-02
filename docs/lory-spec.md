@@ -242,8 +242,8 @@ pub struct LoryAtom {
     /// What was NOT verified and why
     pub not_tested: Vec<String>,
 
-    /// Related commit hashes
-    pub related: Vec<String>,
+    /// Related commits with relationship kind
+    pub related: Vec<Relationship>,  // { commit_hash, kind: RelatesTo|Supersedes|Contradicts|Duplicates }
 
     /// Custom/extension trailers (key-value pairs)
     pub extensions: Vec<(String, String)>,

@@ -192,3 +192,54 @@ For more details, see README.md and docs/QUICKSTART.md.
 - If push fails, resolve and retry until it succeeds
 
 <!-- END BEADS INTEGRATION -->
+
+<!-- lory:begin -->
+## Using Lory
+
+This repository uses [Lory](https://github.com/jankowskim/lory) for structured decision records.
+
+### Quick Reference
+
+```bash
+lory context <path>        # Full decision context for a file/directory
+lory constraints <path>    # Active constraints affecting this code
+lory rejected <path>       # Previously rejected alternatives
+lory directives <path>     # Forward-looking warnings from past authors
+lory stale                 # Detect outdated assumptions
+lory review --base main    # Check changes against decision context
+lory validate --count 5    # Check recent commits for proper format
+lory export [paths]        # Export decision context as JSONL or text
+lory preflight             # Combined pre-PR check (validate+stale+coverage+review)
+```
+
+### Before Modifying Code
+
+1. Run `lory context <path>` to understand why the code is shaped this way.
+2. Run `lory rejected <path>` to avoid re-exploring dead ends.
+
+### Commit Format
+
+Every commit must explain WHY, not WHAT. Use Lory trailers:
+
+```
+Prevent silent session drops during long-running LLM calls
+
+The backfill engine was silently dropping connections after 30s,
+causing partial annotations. Increased timeout and added retry logic.
+
+Constraint: Must not exceed API rate limits during retry
+Rejected: Global timeout increase | would mask other timeout bugs
+Confidence: high
+Scope-risk: narrow
+Reversibility: clean
+Directive: If adding new HTTP calls, inherit the retry config from backfill::engine
+Tested: Unit tests with mock timeout, manual 60s backfill run
+Not-tested: Behavior under concurrent backfill sessions
+```
+
+### Critical Rules
+
+- **NEVER** commit without trailers. Run `lory validate --count 1` to check.
+- **ALWAYS** check `lory context` before modifying unfamiliar code.
+- The first line of the commit message must explain WHY the change was made.
+<!-- lory:end -->

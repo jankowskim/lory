@@ -41,6 +41,18 @@ pub fn trailer_vocabulary() -> BTreeMap<String, String> {
     m.insert("Tested".into(), "What was verified".into());
     m.insert("Not-tested".into(), "What was not verified".into());
     m.insert("Related".into(), "Related commit hash".into());
+    m.insert(
+        "Supersedes".into(),
+        "Commit hash this decision replaces".into(),
+    );
+    m.insert(
+        "Contradicts".into(),
+        "Commit hash this decision intentionally contradicts".into(),
+    );
+    m.insert(
+        "Duplicates".into(),
+        "Commit hash this decision duplicates".into(),
+    );
     m
 }
 
@@ -82,6 +94,16 @@ pub fn command_descriptions() -> BTreeMap<String, String> {
     m.insert(
         "validate".into(),
         "lory validate [--count <n>] — check recent commits".into(),
+    );
+    m.insert(
+        "export".into(),
+        "lory export [paths] [--since <date>] [--trailer-type <type>] — export decision context"
+            .into(),
+    );
+    m.insert(
+        "preflight".into(),
+        "lory preflight [--strict] — combined pre-PR check (validate+stale+coverage+review)"
+            .into(),
     );
     m
 }

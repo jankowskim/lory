@@ -82,7 +82,7 @@ Aim for coverage of core logic paths in `lory-core`. Focus on:
 - **Formatting**: Standard `rustfmt` defaults. Run `cargo fmt` before committing.
 - **Linting**: All clippy warnings are errors in CI. Run `cargo clippy -- -D warnings`.
 - **Comments**: Each module file has a doc comment explaining its purpose and linking to the relevant spec section. Maintain this convention.
-- **Error handling**: Use `thiserror` for error types in `lory-core`. Binary crates can use `anyhow` or propagate core errors.
+- **Error handling**: Use `thiserror` for error types in `lory-core`. Binary crates propagate `LoryError` from core.
 - **Testing**: Unit tests go in the same file (`#[cfg(test)]` module). Integration tests go in `tests/`.
 
 ### PR Guidelines
