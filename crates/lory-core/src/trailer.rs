@@ -148,13 +148,21 @@ pub fn parse_trailers(message: &str) -> Vec<Trailer> {
         .rposition(|l| !l.trim().is_empty())
         .map_or(0, |i| i + 1);
 
-    // Walk backwards collecting contiguous trailer lines
+    // Walk backwards collecting trailer lines.
+    //
+    // Blank lines between trailer groups are tolerated so that
+    // `Co-Authored-By` or `Signed-off-by` trailers separated from Lory
+    // trailers by a blank line don't break the scan.  We stop only when
+    // we hit a non-blank, non-trailer line (body text).
     let mut trailers = Vec::new();
     for line in lines[..scan_end].iter().rev() {
         if let Some(trailer) = parse_trailer_line(line) {
             trailers.push(trailer);
+        } else if line.trim().is_empty() {
+            // Skip blank lines between trailer groups
+            continue;
         } else {
-            // Stop at first non-trailer line (blank or body text)
+            // Non-trailer, non-blank line — end of trailer block
             break;
         }
     }
@@ -326,21 +334,28 @@ pub fn message_to_atom(
 
     // Parse trailers from the end
     let trailers = parse_trailers(message);
-    let trailer_count = trailers.len();
 
     // Determine which lines are body (between intent and trailer block).
     // Body starts after the first line (intent) and ends before the trailer block.
-    // We must account for trailing blank lines that parse_trailers skips,
-    // so compute the end of non-blank content the same way parse_trailers does.
-    let total_lines = lines.len();
-    let body_end = if trailer_count > 0 {
+    // The trailer block may contain blank lines between groups (e.g., Lory
+    // trailers separated from Co-Authored-By by a blank line), so we find
+    // its start by scanning backwards past trailers and interleaved blanks.
+    let body_end = if trailers.is_empty() {
+        lines.len()
+    } else {
         let scan_end = lines
             .iter()
             .rposition(|l| !l.trim().is_empty())
             .map_or(0, |i| i + 1);
-        scan_end - trailer_count
-    } else {
-        total_lines
+        let mut idx = scan_end;
+        for line in lines[..scan_end].iter().rev() {
+            if parse_trailer_line(line).is_some() || line.trim().is_empty() {
+                idx -= 1;
+            } else {
+                break;
+            }
+        }
+        idx
     };
 
     // Body is lines[1..body_end], trimmed of leading/trailing blank lines
