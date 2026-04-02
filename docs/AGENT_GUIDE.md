@@ -150,7 +150,7 @@ lory export src/ lib/ --since yesterday  # Multiple paths, filtered by date
 Flags:
 - `--since <date>` — Only include atoms after this date (ISO date or relative like `yesterday`, `2 weeks ago`)
 - `--trailer-type <type>` — Filter by trailer type: `constraint`, `rejection`, or `directive`
-- `--format <fmt>` — Output format: `json` (default, JSONL) or `human` (readable text)
+- `--format <fmt>` — Output format: `json` (default, JSONL), `human` (readable text), or `compact`
 
 Each JSONL line is a complete atom object. Human format shows a summary line
 per atom with indented trailers (C: constraint, R: rejection, D: directive).

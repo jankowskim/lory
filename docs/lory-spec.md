@@ -99,7 +99,8 @@ lory/
 │   │       │   ├── mod.rs
 │   │       │   ├── engine.rs   # Path-scoped queries
 │   │       │   ├── scoring.rs  # Relevance scoring algorithm
-│   │       │   └── budget.rs   # Token budget management
+│   │       │   ├── budget.rs   # Token budget management
+│   │       │   └── compact.rs  # Query compaction (summary generation)
 │   │       ├── author/
 │   │       │   ├── mod.rs
 │   │       │   ├── builder.rs  # Commit message builder
@@ -116,7 +117,12 @@ lory/
 │   │       │   ├── engine.rs   # Orchestration
 │   │       │   ├── llm.rs      # LLM API abstraction
 │   │       │   └── prompt.rs   # Prompt templates
-│   │       └── config.rs       # Configuration loading
+│   │       ├── config.rs       # Configuration loading
+│   │       ├── date.rs         # Date parsing utilities
+│   │       ├── init.rs         # Initialization logic, manifest/vocabulary
+│   │       ├── output.rs       # Output formatting and sanitization
+│   │       ├── preflight.rs    # Pre-PR check orchestration
+│   │       └── text.rs         # Text utilities (keyword extraction)
 │   │
 │   ├── lory-cli/           # CLI binary
 │   │   ├── Cargo.toml
@@ -136,7 +142,9 @@ lory/
 │   │           ├── backfill.rs
 │   │           ├── doctor.rs
 │   │           ├── completions.rs
-│   │           ├── format.rs
+│   │           ├── export.rs
+│   │           ├── preflight.rs
+│   │           ├── format/      # Output formatters (atoms, constraints, etc.)
 │   │           └── init.rs
 │   │
 │   └── lory-mcp/           # MCP server binary
@@ -644,6 +652,8 @@ COMMANDS:
     commit        Create a lory-enriched commit
     validate      Check recent commits for lory format
     backfill      Annotate historical commits with LLM
+    export        Export decision context as JSONL or text
+    preflight     Combined pre-PR check (validate+stale+coverage+review)
     doctor        Check health of the lory installation
     completions   Generate shell completions (bash, zsh, fish)
     help          Show help
