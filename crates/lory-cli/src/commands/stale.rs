@@ -127,9 +127,19 @@ fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding) {
         | lory_core::stale::StaleReason::CodeDrift { .. } => "STALE",
     };
 
+    let record_kind = if !f.atom.constraints.is_empty() {
+        "Constraint"
+    } else if !f.atom.rejected.is_empty() {
+        "Rejection"
+    } else if !f.atom.directives.is_empty() {
+        "Directive"
+    } else {
+        "Decision"
+    };
+
     let _ = writeln!(
         out,
-        "\u{26a0} {label} ({:.2}): Constraint from {short_hash} ({date})",
+        "\u{26a0} {label} ({:.2}): {record_kind} from {short_hash} ({date})",
         f.score
     );
     let _ = writeln!(out, "  \"{}\"", sanitize(&f.atom.intent));
@@ -141,7 +151,7 @@ fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding) {
         }
         lory_core::stale::StaleReason::TimeBased { .. }
         | lory_core::stale::StaleReason::CodeDrift { .. } => {
-            "Verify if this constraint still applies"
+            "Verify if this decision still applies"
         }
     };
     let _ = writeln!(out, "  Recommendation: {recommendation}");

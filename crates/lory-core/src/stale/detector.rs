@@ -59,6 +59,11 @@ pub fn detect_stale(
         .and_then(|c| c.tree().ok());
 
     for (i, &atom) in sorted_atoms.iter().enumerate() {
+        // Skip atoms with no decision content — there's nothing to go stale.
+        if atom.constraints.is_empty() && atom.rejected.is_empty() && atom.directives.is_empty() {
+            continue;
+        }
+
         // Collect (score, reason, explanation) from each heuristic.
         let mut best_score: f64 = 0.0;
         let mut best_reason = None;
