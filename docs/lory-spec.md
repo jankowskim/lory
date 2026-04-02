@@ -680,10 +680,10 @@ Adds .lory/index.db to .gitignore automatically.
 --cursorrules       Generate a .cursorrules snippet for Cursor integration.
 ```
 
-#### `lory context <path>`
+#### `lory context <paths...>`
 
 ```
-lory context <path> [--max-tokens <N>] [--since <date>] [--format <F>]
+lory context <paths...> [--max-tokens <N>] [--since <date>] [--format <F>]
 
 Aggregates all lory atoms touching the given path.
 Atoms are scored by relevance and trimmed to token budget.
@@ -717,6 +717,9 @@ The JSON input format:
 
 ```
 lory stale [<paths...>] [--older-than <days>] [--threshold <0.0-1.0>] [--format <F>]
+
+Default --threshold: 0.5. Only atoms with constraints, rejections, or
+directives are evaluated (atoms without decision content are skipped).
 
 Heuristics applied (see §10 for details):
 1. Time-based: constraints older than threshold
@@ -903,6 +906,10 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
 
 ### 10.1 Heuristics
 
+Atoms without decision content (no constraints, rejections, or directives) are skipped
+entirely — there is nothing to go stale. This prevents false positives from pre-trailer
+commits that would otherwise score high on code drift.
+
 Each heuristic produces a staleness score between 0.0 and 1.0. The final staleness score
 is the maximum of all individual scores.
 
@@ -1077,8 +1084,10 @@ file, never logged, and never included in error messages.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `model` | string | `"claude-sonnet-4-6"` | LLM model for backfill. Model name is independent of provider selection — any model string is passed through to the chosen provider's API. |
-| `batch_size` | integer | `10` | Number of commits to process per `lory backfill` run. Use `--limit` on the CLI to override. |
+| `model` | string | `"claude-sonnet-4-6"` | LLM model for backfill. Model name is independent of provider selection — any model string is passed through to the chosen provider's API. Validated: 1-256 chars, no control characters. |
+| `batch_size` | integer | `10` | Number of commits to process per `lory backfill` run. Use `--limit` on the CLI to override. Must be 1-500. |
+| `api_version` | string | `null` | Anthropic API version header override (e.g., `"2023-06-01"`). Only alphanumeric, hyphens, and dots allowed. |
+| `base_url` | string | `null` | Base URL override for LLM API requests. Must start with `https://` or be `http://localhost` (SSRF protection). |
 
 **Note:** The LLM provider is set via the `--provider` CLI flag only (not configurable in the config file).
 
