@@ -323,7 +323,10 @@ will read `AGENTS.md` rather than parsing `manifest.json`.
     "Directive": "Instructions for future modifiers",
     "Tested": "What was verified",
     "Not-tested": "What was not verified",
-    "Related": "Related commit hash"
+    "Related": "Related commit hash",
+    "Supersedes": "Commit hash this decision replaces",
+    "Contradicts": "Commit hash this decision intentionally contradicts",
+    "Duplicates": "Commit hash this decision duplicates"
   },
   "custom_trailers": {}
 }

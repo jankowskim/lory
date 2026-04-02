@@ -330,6 +330,9 @@ and the reason is empty.
 | `Tested:` | Free text | What was verified and how |
 | `Not-tested:` | Free text | What was NOT verified and why |
 | `Related:` | Commit hash (short or full) | Reference to related commits |
+| `Supersedes:` | Commit hash (short or full) | This commit replaces the referenced commit's decisions |
+| `Contradicts:` | Commit hash (short or full) | This commit intentionally contradicts the referenced commit |
+| `Duplicates:` | Commit hash (short or full) | This commit duplicates work in the referenced commit |
 
 ### 4.2 Commit Message Format
 
@@ -348,6 +351,7 @@ Directive: <instruction for future modifiers>
 Tested: <what was verified>
 Not-tested: <what was not verified>
 Related: <commit hash>
+Supersedes: <commit hash>
 ```
 
 ### 4.3 Parsing Rules
@@ -1003,7 +1007,6 @@ auto_sync = true          # Sync index before each query
 
 [query]
 default_max_tokens = 4000
-default_format = "human"  # human | json | compact
 
 [scoring]
 recency_weight = 0.30
@@ -1034,8 +1037,7 @@ batch_size = 10
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `default_max_tokens` | integer | `4000` | Maximum output tokens for query results. Overridden by `--max-tokens` on the command line. Controls how much decision context is returned. |
-| `default_format` | string | `"human"` | Output format: `human` (readable with Unicode symbols), `json` (structured), `compact` (minimal text for agents). Overridden by `--format`. |
+| `default_max_tokens` | integer | `4000` | Maximum output tokens for query results. Overridden by `--max-tokens` on the command line. Controls how much decision context is returned. Must be > 0 and <= 128,000. |
 
 #### `[scoring]` — Relevance scoring weights
 

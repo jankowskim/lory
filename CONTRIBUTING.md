@@ -55,7 +55,19 @@ fn query_context_no_atoms_returns_empty() { ... }
 
 ### Fixtures
 
-Use `FixtureRepo` from `tests/common/` for tests that need a git repository. This creates an isolated temp repo with predictable state.
+Two test fixture helpers exist:
+
+- **`TestRepo`** from `lory-core/src/test_fixtures.rs` — lightweight helper
+  for unit tests in `lory-core`. Provides `commit()`, `add_note()`,
+  `merge_commit()`, `write_file()`, and `seed_commit()` for building test
+  repos with predictable state.
+- **`FixtureRepo`** from `lory-cli/tests/common/` — richer helper for
+  CLI integration tests. Offers `minimal()` (2 commits, fast), `new()`
+  (50 commits, 60% lory density), and `large()` (1000+ commits, for
+  performance tests).
+
+Use `TestAtomBuilder` from `test_fixtures.rs` when you need a `LoryAtom`
+without a real git repo.
 
 ### Coverage
 
@@ -63,6 +75,7 @@ Aim for coverage of core logic paths in `lory-core`. Focus on:
 - Parser edge cases (malformed trailers, empty bodies, unusual encodings)
 - Query engine filtering and relevance scoring
 - Index round-trip correctness (write then read back)
+- Stale detection heuristics (time-based, contradiction, code drift)
 
 ## Code Style
 

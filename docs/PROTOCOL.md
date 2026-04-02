@@ -19,11 +19,15 @@ Lory defines a fixed set of trailer keys with specified value formats:
 | `Tested:`        | Free text                           | What was verified and how                                 |
 | `Not-tested:`    | Free text                           | What was NOT verified and why                             |
 | `Related:`       | Commit hash (short or full)         | Reference to related commits                              |
+| `Supersedes:`    | Commit hash (short or full)         | This commit replaces the referenced commit's decisions    |
+| `Contradicts:`   | Commit hash (short or full)         | This commit intentionally contradicts the referenced commit |
+| `Duplicates:`    | Commit hash (short or full)         | This commit duplicates work in the referenced commit      |
 
 ### Repeatable vs. Singular Trailers
 
 - **Repeatable** (multiple values per commit): `Constraint`, `Rejected`,
-  `Directive`, `Tested`, `Not-tested`, `Related`
+  `Directive`, `Tested`, `Not-tested`, `Related`, `Supersedes`, `Contradicts`,
+  `Duplicates`
 - **Singular** (one value per commit): `Confidence`, `Scope-risk`,
   `Reversibility`
 
@@ -121,14 +125,26 @@ Three trailers accept only specific values:
 
 Values are case-insensitive during parsing but stored in lowercase.
 
-### Related Commits
+### Relationship Trailers
 
-The `Related:` trailer accepts either short or full commit hashes:
+Four trailers express relationships between commits. Each accepts either short
+or full commit hashes:
 
 ```
 Related: a1b2c3d
-Related: a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0
+Supersedes: a1b2c3d
+Contradicts: a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0
+Duplicates: b2c3d4e
 ```
+
+| Trailer | Meaning |
+|---------|---------|
+| `Related` | General reference to a related commit |
+| `Supersedes` | This commit replaces the referenced commit's decisions |
+| `Contradicts` | This commit intentionally contradicts the referenced commit |
+| `Duplicates` | This commit duplicates work in the referenced commit |
+
+In compact output, these are abbreviated: `REL`, `SUP`, `CON`, `DUP`.
 
 ## Extension Mechanism
 

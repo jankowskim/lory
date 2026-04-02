@@ -593,7 +593,6 @@ auto_sync = true              # Sync index before each query
 
 [query]
 default_max_tokens = 4000     # Token budget for query output
-default_format = "human"      # human | json | compact
 
 [scoring]                     # Relevance scoring weights (should sum to ~1.0)
 recency_weight = 0.30         # Newer atoms rank higher
@@ -637,12 +636,11 @@ model = "claude-haiku-4-5-20251001"
 batch_size = 5
 ```
 
-**Agent-optimized output** — Default to compact format with a smaller token budget:
+**Agent-optimized output** — Use a smaller token budget:
 
 ```toml
 [query]
 default_max_tokens = 2000
-default_format = "compact"
 ```
 
 ### Environment variables

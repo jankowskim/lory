@@ -87,7 +87,7 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 | `lory rejected <path>` | Show previously rejected alternatives |
 | `lory directives <path>` | Show forward-looking warnings |
 | `lory coverage [path]` | Report knowledge coverage statistics |
-| `lory export [paths] [--since <date>] [--trailer-type <type>] [--format json\|human]` | Export decision context as JSONL or text |
+| `lory export [paths] [--since <date>] [--trailer-type <type>] [--format json\|human\|compact]` | Export decision context as JSONL or text |
 | `lory preflight` | Combined pre-PR check (validate + stale + coverage + review) |
 | `lory stale [paths] [--older-than <days>] [--threshold <0.0-1.0>]` | Detect outdated assumptions |
 | `lory review [--base <ref>\|--staged]` | Check changes against decision context and report violations |
