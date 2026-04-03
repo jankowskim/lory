@@ -34,13 +34,10 @@ pub use lory_core::output::apply_token_budget;
 use super::Format;
 
 /// Format the "no results" message for a given path.
+///
+/// When `query_type` is `None`, uses the generic "lory context" label.
 pub fn format_no_results(paths: &str, format: Format) -> String {
-    match format {
-        Format::Json => "[]".to_string(),
-        Format::Human | Format::Compact => {
-            format!("No lory context found for {paths}")
-        }
-    }
+    format_no_results_named("lory context", paths, format)
 }
 
 /// Format the "no results" message for a named query type.

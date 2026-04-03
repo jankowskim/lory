@@ -199,6 +199,9 @@ impl LoryServer {
         Parameters(params): Parameters<ContextParams>,
     ) -> Result<CallToolResult, McpError> {
         let since_dt = query::parse_since(params.since.as_deref())?;
+        if let Some(0) = params.max_tokens {
+            return Err(McpError::invalid_params("max_tokens must be >= 1", None));
+        }
         // Cap max_tokens to prevent unbounded output (lory-3ua8).
         let max_tokens = params.max_tokens.map(|t| t.min(32_000));
         let opts = lory_core::query::engine::QueryOpts {
@@ -270,13 +273,13 @@ impl LoryServer {
             if let Some(days) = params.older_than_days {
                 if days == 0 {
                     return Err(McpError::invalid_params(
-                        "older_than_days must be >= 1",
+                        format!("older_than_days must be >= 1, got {days}"),
                         None,
                     ));
                 }
                 if days > 3650 {
                     return Err(McpError::invalid_params(
-                        "older_than_days must be <= 3650",
+                        format!("older_than_days must be <= 3650, got {days}"),
                         None,
                     ));
                 }

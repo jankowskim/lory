@@ -315,6 +315,12 @@ impl LlmProvider for OpenAIClient {
 /// it could contain credentials or internal details.
 fn sanitize_error_body(body: &str) -> String {
     const MAX_ERROR_LEN: usize = 200;
+
+    // Redact common credential patterns that may be echoed back in error responses.
+    if body.contains("sk-") || body.contains("Bearer ") || body.contains("api_key") {
+        return "[error details redacted — may contain credentials]".to_string();
+    }
+
     if body.len() <= MAX_ERROR_LEN {
         body.to_string()
     } else {
@@ -440,6 +446,25 @@ mod tests {
         let prefix = result.strip_suffix("... [truncated]").unwrap();
         // Boundary should back up to 199 (before the multibyte char)
         assert_eq!(prefix.len(), 199);
+    }
+
+    #[test]
+    fn sanitize_error_body_redacts_credentials() {
+        let with_sk = "Invalid key: sk-ant-12345 is expired";
+        assert_eq!(
+            sanitize_error_body(with_sk),
+            "[error details redacted — may contain credentials]"
+        );
+        let with_bearer = "Unauthorized: Bearer eyJhbGci... is invalid";
+        assert_eq!(
+            sanitize_error_body(with_bearer),
+            "[error details redacted — may contain credentials]"
+        );
+        let with_api_key = "Error: api_key is required";
+        assert_eq!(
+            sanitize_error_body(with_api_key),
+            "[error details redacted — may contain credentials]"
+        );
     }
 
     #[test]

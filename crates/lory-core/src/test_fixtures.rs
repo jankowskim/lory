@@ -178,6 +178,7 @@ impl TestAtomBuilder {
         self
     }
 
+    #[allow(dead_code)]
     pub fn source(mut self, source: AtomSource) -> Self {
         self.source = source;
         self
@@ -239,6 +240,7 @@ impl TestRepo {
     }
 
     /// Return the `.lory` subdirectory path (for backfill/index state).
+    #[allow(dead_code)]
     pub fn lory_dir(&self) -> PathBuf {
         self.path().join(".lory")
     }

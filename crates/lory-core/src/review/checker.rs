@@ -10,7 +10,7 @@ use std::fmt::Write;
 
 use crate::git::DiffContent;
 use crate::index::IndexError;
-use crate::output::short_hash;
+use crate::output::{extract_date, short_hash};
 use crate::query::engine::QueryEngine;
 use crate::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
 use crate::text::extract_keywords;
@@ -138,7 +138,7 @@ pub fn run_review(
                 );
                 if cr.is_stale {
                     if let Ok(ts) = chrono::NaiveDate::parse_from_str(
-                        cr.record.timestamp.get(..10).unwrap_or(&cr.record.timestamp),
+                        extract_date(&cr.record.timestamp),
                         "%Y-%m-%d",
                     ) {
                         let days = (today - ts).num_days();
