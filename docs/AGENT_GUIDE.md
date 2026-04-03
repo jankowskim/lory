@@ -88,7 +88,9 @@ this workflow:
 
 Use `lory commit --from-json` to create a Lory-enriched commit with structured
 decision context. For human developers, use `lory commit --interactive` to be
-prompted for each trailer field.
+prompted for each trailer field. See the
+[Usage Guide](lory-usage-guide.md#1-usage-scenarios) for a full interactive
+example with sample prompts and responses.
 
 ```bash
 lory commit --from-json '{

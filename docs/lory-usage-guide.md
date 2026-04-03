@@ -95,6 +95,54 @@ Move to next task
 Over weeks and months, the repository builds an append-only log of decisions.
 Each new commit enriches the context available for future changes.
 
+**Manual commit workflow (for human developers):**
+
+AI agents use `lory commit --from-json`, but for humans the interactive mode
+is easier. Here's the full workflow:
+
+```bash
+# 1. Make your change and stage it
+git add src/auth/mod.rs
+
+# 2. Commit with lory interactive mode
+lory commit --interactive
+```
+
+The interactive flow prompts you for each field:
+
+```
+Intent (WHY this change): Fix token refresh race condition under concurrent requests
+Body (optional, empty to skip): Two requests could both trigger a refresh simultaneously,
+  causing one to fail with an expired token.
+Constraint (empty to stop): Auth service does not support token introspection
+Constraint (empty to stop):
+Rejected alternative (empty to stop): Global mutex on refresh | adds 200ms latency to all requests
+Rejected alternative (empty to stop):
+Confidence (low/medium/high): high
+Scope-risk (narrow/moderate/wide): narrow
+Reversibility (clean/migration-needed/irreversible): clean
+Directive (empty to stop): If adding new token operations, reuse the refresh lock from auth::client
+Directive (empty to stop):
+Tested (empty to stop): Concurrent refresh simulation (unit test)
+Tested (empty to stop):
+Not-tested (empty to stop): Behavior when auth service is down during refresh
+Not-tested (empty to stop):
+```
+
+This produces a commit with full trailers visible in `git log` and indexed by lory.
+For quick, low-risk commits, you only need one trailer — even `Confidence: high`
+alone passes `lory validate`.
+
+**If you forget trailers on a manual commit**, use `lory backfill` to add them
+after the fact via git notes:
+
+```bash
+lory backfill --range <commit>~1..<commit> --limit 1
+```
+
+The original commit message stays untouched — backfill stores trailers as git notes
+that lory merges transparently during queries.
+
 ---
 
 ### 1.2 Existing Project — Introducing Lory to a Legacy Codebase
