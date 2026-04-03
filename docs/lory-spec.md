@@ -570,7 +570,7 @@ When a Lory-enabled repo is entered, agents can discover the tool through:
     "rejected": "lory rejected <path> — previously rejected alternatives",
     "directives": "lory directives <path> — forward-looking warnings",
     "coverage": "lory coverage [path] — knowledge coverage map",
-    "stale": "lory stale [--older-than <days>] — flag outdated assumptions",
+    "stale": "lory stale [--older-than-days <days>] — flag outdated assumptions",
     "commit": "lory commit --from-json <json> — create lory-enriched commit",
     "validate": "lory validate [--count <n>] — check recent commits",
     "review": "lory review [--base <ref>|--staged] — check changes against decision context"
@@ -674,10 +674,13 @@ lory init [--rebuild] [--custom-trailer "Key: description"] [--cursorrules]
 Creates .lory/ directory, builds index from git history, writes manifest.json.
 If --rebuild is passed, drops existing index and rebuilds from scratch.
 Adds .lory/index.db to .gitignore automatically.
+Generates CLAUDE.md (a pointer to AGENTS.md for Claude Code integration).
 
 --custom-trailer    Add a custom trailer to manifest.json (format: "Key: description").
                     May be specified multiple times.
 --cursorrules       Generate a .cursorrules snippet for Cursor integration.
+                    The snippet is wrapped in `# lory:begin` / `# lory:end`
+                    markers for idempotent updates.
 ```
 
 #### `lory context <paths...>`
@@ -716,7 +719,7 @@ The JSON input format:
 #### `lory stale`
 
 ```
-lory stale [<paths...>] [--older-than <days>] [--threshold <0.0-1.0>] [--format <F>]
+lory stale [<paths...>] [--older-than-days <days>] [--threshold <0.0-1.0>] [--format <F>]
 
 Default --threshold: 0.5. Only atoms with constraints, rejections, or
 directives are evaluated (atoms without decision content are skipped).
@@ -746,6 +749,7 @@ Check a diff against the decision context index and report findings:
 Exit codes:
   0 — no violations (warnings may be present unless --strict)
   1 — violations found (or warnings with --strict)
+  2 — unexpected error (e.g., index corruption, I/O failure)
 
 Matching algorithm:
   Uses keyword extraction and overlap scoring (same approach as stale
@@ -1104,8 +1108,10 @@ would be processed before incurring any cost.
 ## 13. AGENTS.md Integration
 
 When `lory init` is run in a repository, it appends a clearly delimited section to
-the existing `AGENTS.md` (or creates one if none exists). This section teaches any
-AI coding agent how to use lory in that specific repository.
+the existing `AGENTS.md` (or creates one if none exists). It also generates a
+`CLAUDE.md` file that points to `AGENTS.md`, so Claude Code reads the lory
+instructions on session start. This section teaches any AI coding agent how to
+use lory in that specific repository.
 
 ### 13.1 Design Principles
 

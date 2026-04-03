@@ -17,10 +17,11 @@ That's it. AI coding agents like Claude Code, Cursor, and Codex will automatical
 
 ## How It Works
 
-`lory init` does two things:
+`lory init` does three things:
 
 1. Creates a `.lory/` directory with a SQLite index and `manifest.json`
 2. Appends a lory section to your `AGENTS.md` (creating it if needed)
+3. Generates a `CLAUDE.md` pointer file for Claude Code (references `AGENTS.md`)
 
 The `AGENTS.md` section teaches agents the commit format, which lory commands to run before modifying code, and how to create lory-enriched commits. Since every major AI coding agent reads `AGENTS.md` (Claude Code, Cursor, Codex, Windsurf), this works out of the box.
 
@@ -81,7 +82,7 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 
 | Command | Description |
 |---------|-------------|
-| `lory init` | Initialize lory in a repository (creates `.lory/`, appends to `AGENTS.md`) |
+| `lory init` | Initialize lory in a repository (creates `.lory/`, appends to `AGENTS.md`, generates `CLAUDE.md`) |
 | `lory context <path>` | Query full decision context for a code region |
 | `lory constraints <path>` | List active constraints |
 | `lory rejected <path>` | Show previously rejected alternatives |
@@ -89,7 +90,7 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 | `lory coverage [path]` | Report knowledge coverage statistics |
 | `lory export [paths] [--since <date>] [--trailer-type <type>] [--format json\|human\|compact]` | Export decision context as JSONL or text |
 | `lory preflight` | Combined pre-PR check (validate + stale + coverage + review) |
-| `lory stale [paths] [--older-than <days>] [--threshold <0.0-1.0>]` | Detect outdated assumptions |
+| `lory stale [paths] [--older-than-days <days>] [--threshold <0.0-1.0>]` | Detect outdated assumptions |
 | `lory review [--base <ref>\|--staged]` | Check changes against decision context and report violations |
 | `lory commit --from-json <json>` | Create a lory-enriched commit |
 | `lory validate [--count <n>]` | Check recent commits against the protocol |

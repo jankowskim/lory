@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- `lory init` generates `CLAUDE.md` pointer file for Claude Code (references `AGENTS.md`)
+- `lory init --cursorrules` uses `# lory:begin`/`# lory:end` markers for idempotent re-init
+- `max_tokens=0` validation in MCP `lory_context` tool
+- Credential redaction in LLM error sanitization (`sk-`, `Bearer`, `api_key` patterns)
+- Composite index on `atom_files` for faster queries
 - Structured decision records from git commit trailers
 - CLI commands: context, constraints, rejected, directives, coverage, stale, review, commit, validate, backfill, doctor, export, preflight, completions
 - MCP server (lory-mcp) with 9 tools for AI agent integration
@@ -19,6 +24,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Export command for JSONL/human-readable decision context output
 
 ### Changed
+- CLI exit codes standardized: 0=success, 1=validation/review found issues, 2=unexpected error
+- `--older-than` renamed to `--older-than-days` (backward-compatible alias retained)
+- Batch atom loading (8 queries total instead of 8N) for improved performance
+- `StaleFinding` uses borrowed references instead of cloning atoms
+- Single-path query methods (`constraints`, `rejected`, `directives`) now delegate to batch variants
+- Backfill skips commits with unavailable diffs instead of substituting empty string
+- `message_to_atom` refactored into helper functions
 - Stale detection skips atoms without decision content (constraints, rejections, or directives) to eliminate false positives from pre-trailer commits
 - Stale CLI output now labels findings by record kind (Constraint/Rejection/Directive/Decision) instead of always saying "Constraint"
 - Trailer parser tolerates blank lines between trailer groups, fixing parsing of commits where Lory trailers are separated from `Co-Authored-By` by a blank line

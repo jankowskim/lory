@@ -27,9 +27,10 @@ git init
 lory init
 ```
 
-This creates the `.lory/` directory, builds an (empty) index, and appends a
-lory section to your `AGENTS.md`. From this point, every AI agent that enters
-the repository knows how to use lory.
+This creates the `.lory/` directory, builds an (empty) index, appends a
+lory section to your `AGENTS.md`, and generates a `CLAUDE.md` that points to
+`AGENTS.md` for Claude Code integration. From this point, every AI agent that
+enters the repository knows how to use lory.
 
 **First commit:**
 
@@ -110,7 +111,8 @@ lory init
 ```
 
 This creates `.lory/`, indexes the existing commit history (for timestamps, paths,
-and any conventional commit metadata), and appends the lory section to `AGENTS.md`.
+and any conventional commit metadata), appends the lory section to `AGENTS.md`,
+and generates `CLAUDE.md` (a pointer to `AGENTS.md` for Claude Code).
 
 **Step 2: Backfill critical paths**
 

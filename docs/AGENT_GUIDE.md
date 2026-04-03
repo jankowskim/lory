@@ -12,7 +12,9 @@ lory init
 
 This creates a `.lory/` directory (SQLite index + manifest) and appends a lory
 section to `AGENTS.md` wrapped in `<!-- lory:begin -->` / `<!-- lory:end -->`
-markers. Running `lory init` again updates the section in place (idempotent).
+markers. It also generates a `CLAUDE.md` file that points to `AGENTS.md`, so
+Claude Code reads the lory instructions on session start. Running `lory init`
+again updates the section in place (idempotent).
 
 ## What the AGENTS.md Section Looks Like
 
@@ -122,10 +124,11 @@ lory review --base main --strict     # Fail on warnings too (directives)
 lory review --base main --format json  # Structured output for CI parsing
 ```
 
-`lory review` reports three types of findings:
-- **Constraint violations** (exit code 1): your diff contradicts a known constraint
-- **Rejection re-implementations** (exit code 1): your diff re-implements a previously rejected approach
-- **Directive warnings** (exit code 0, or 1 with `--strict`): directives that apply to files you modified
+`lory review` exits with code 0 on success, 1 when violations or issues are
+found, or 2 on unexpected errors. It reports three types of findings:
+- **Constraint violations** (exit 1): your diff contradicts a known constraint
+- **Rejection re-implementations** (exit 1): your diff re-implements a previously rejected approach
+- **Directive warnings** (exit 0, or exit 1 with `--strict`): directives that apply to files you modified
 
 When `--base` is omitted, lory auto-detects the merge base with `main` or `master`.
 
@@ -285,8 +288,9 @@ lory init --cursorrules
 ```
 
 This generates a `.cursorrules` snippet that instructs Cursor to query lory
-before modifying files. Cursor also reads `AGENTS.md`, so `lory init` alone
-is sufficient for basic integration.
+before modifying files. The snippet is wrapped in `# lory:begin` / `# lory:end`
+markers, so running the command again updates it in place (idempotent). Cursor
+also reads `AGENTS.md`, so `lory init` alone is sufficient for basic integration.
 
 ## manifest.json Reference
 
@@ -307,7 +311,7 @@ will read `AGENTS.md` rather than parsing `manifest.json`.
     "rejected": "lory rejected <path> — previously rejected alternatives",
     "directives": "lory directives <path> — forward-looking warnings",
     "coverage": "lory coverage [path] — knowledge coverage map",
-    "stale": "lory stale [--older-than <days>] — flag outdated assumptions",
+    "stale": "lory stale [--older-than-days <days>] — flag outdated assumptions",
     "review": "lory review [--base <ref>|--staged] — check changes against decision context",
     "commit": "lory commit --from-json <json> — create lory-enriched commit",
     "validate": "lory validate [--count <n>] — check recent commits",

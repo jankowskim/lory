@@ -85,6 +85,13 @@ Aim for coverage of core logic paths in `lory-core`. Focus on:
 - **Error handling**: Use `thiserror` for error types in `lory-core`. Binary crates propagate `LoryError` from core.
 - **Testing**: Unit tests go in the same file (`#[cfg(test)]` module). Integration tests go in `tests/`.
 
+### Commit Messages
+
+All commits to this repository must use lory trailers. See the commit format
+section in `AGENTS.md` for the full template, including required trailers like
+`Constraint`, `Confidence`, `Scope-risk`, and `Reversibility`. Run
+`lory validate --count 1` after committing to verify format quality.
+
 ### PR Guidelines
 
 - One logical change per PR
