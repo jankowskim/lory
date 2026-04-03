@@ -152,6 +152,50 @@ git log --notes=refs/notes/lory
 git config notes.displayRef refs/notes/lory
 ```
 
+**Git hook for trailer templates in your editor:**
+
+If you prefer plain `git commit` over `lory commit --interactive`, you can set up
+a `prepare-commit-msg` hook that pre-fills a trailer template every time your
+editor opens. Create `.git/hooks/prepare-commit-msg`:
+
+```bash
+#!/bin/sh
+# Skip merges, amends, and commits with a message already provided (-m)
+case "$2" in
+  merge|squash) exit 0 ;;
+  message) exit 0 ;;
+esac
+
+# Only add template if the file doesn't already contain lory trailers
+if grep -q "^Constraint:\|^Rejected:\|^Confidence:" "$1" 2>/dev/null; then
+  exit 0
+fi
+
+cat >> "$1" << 'TRAILERS'
+
+# ── Lory trailers (fill in or delete unused lines) ──
+# Constraint: 
+# Rejected: <alternative> | <reason>
+# Confidence: high
+# Scope-risk: narrow
+# Reversibility: clean
+# Directive: 
+# Tested: 
+# Not-tested: 
+TRAILERS
+```
+
+Then make it executable:
+
+```bash
+chmod +x .git/hooks/prepare-commit-msg
+```
+
+Now every `git commit` opens your editor with the trailer template at the bottom.
+Fill in the relevant fields and delete the rest — lines starting with `#` are
+ignored by git. To share the hook across the team, put it in a tracked directory
+(e.g. `.githooks/`) and run `git config core.hooksPath .githooks`.
+
 ---
 
 ### 1.2 Existing Project — Introducing Lory to a Legacy Codebase
