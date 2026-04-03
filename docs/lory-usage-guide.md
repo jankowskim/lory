@@ -141,7 +141,16 @@ lory backfill --range <commit>~1..<commit> --limit 1
 ```
 
 The original commit message stays untouched — backfill stores trailers as git notes
-that lory merges transparently during queries.
+that lory merges transparently during queries. Note that `git log` does not show
+notes by default. To see backfilled trailers in `git log`:
+
+```bash
+# One-off
+git log --notes=refs/notes/lory
+
+# Or set permanently for this repo
+git config notes.displayRef refs/notes/lory
+```
 
 ---
 
@@ -204,7 +213,9 @@ lory backfill --range HEAD~50..HEAD --limit 50 --model gpt-4
 
 The backfill engine sends each commit's diff and message to the configured LLM,
 which extracts constraints, rejections, and directives. These are stored as git
-notes — the original commits remain untouched.
+notes — the original commits remain untouched. Lory queries merge notes and
+commit trailers transparently. To also see backfilled trailers in `git log`,
+run `git config notes.displayRef refs/notes/lory`.
 
 **Step 3: Start writing lory on new commits**
 
