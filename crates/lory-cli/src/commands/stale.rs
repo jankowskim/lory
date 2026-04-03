@@ -16,8 +16,8 @@ pub struct Args {
     pub paths: Vec<String>,
 
     /// Only flag constraints older than this many days
-    #[arg(long)]
-    pub older_than: Option<u32>,
+    #[arg(long, alias = "older-than")]
+    pub older_than_days: Option<u32>,
 
     /// Staleness threshold (0.0 to 1.0)
     #[arg(long, default_value = "0.5")]
@@ -45,7 +45,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     };
 
     // Apply --older-than filter
-    let atoms = if let Some(days) = args.older_than {
+    let atoms = if let Some(days) = args.older_than_days {
         let cutoff = chrono::Utc::now() - chrono::Duration::days(i64::from(days));
         atoms.into_iter().filter(|a| a.timestamp < cutoff).collect()
     } else {
@@ -117,7 +117,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     Ok(())
 }
 
-fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding) {
+fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding<'_>) {
     let short_hash = short_hash(&f.atom.commit_hash, 7);
     let date = f.atom.timestamp.format("%Y-%m-%d");
 

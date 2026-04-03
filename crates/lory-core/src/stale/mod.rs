@@ -78,9 +78,9 @@ pub mod detector;
 ///
 /// [`LoryAtom`]: crate::atom::LoryAtom
 #[derive(Debug)]
-pub struct StaleFinding {
-    /// The atom containing the stale information
-    pub atom: crate::atom::LoryAtom,
+pub struct StaleFinding<'a> {
+    /// Reference to the atom containing the stale information
+    pub atom: &'a crate::atom::LoryAtom,
     /// Staleness score in [0.0, 1.0] — the maximum across all heuristics
     pub score: f64,
     /// Which heuristic produced the highest score

@@ -115,12 +115,15 @@ impl BackfillEngine {
             let skip_reason = Self::check_skip_reason(atom);
 
             // Cache the truncated diff so run() can reuse it (lory-n7y).
-            let raw_diff = parser
-                .diff_text_for_commit(&atom.commit_hash)
-                .unwrap_or_else(|e| {
-                    warn!(commit = %atom.commit_hash, error = %e, "failed to get diff, using empty");
-                    String::new()
-                });
+            // Skip commits whose diff is unavailable — analysing without a diff
+            // produces low-quality LLM output (lory-06ac).
+            let raw_diff = match parser.diff_text_for_commit(&atom.commit_hash) {
+                Ok(d) => d,
+                Err(e) => {
+                    warn!(commit = %atom.commit_hash, error = %e, "failed to get diff, skipping commit");
+                    continue;
+                }
+            };
             let truncated = prompt::truncate_diff(&raw_diff, self.config.max_diff_lines);
             let diff_lines = truncated.lines().count();
 

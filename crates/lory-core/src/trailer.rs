@@ -298,6 +298,62 @@ pub(crate) fn apply_trailers(atom: &mut LoryAtom, trailers: &[Trailer]) {
     }
 }
 
+/// Find where the trailer block begins by scanning backwards from the end.
+///
+/// Scans backwards past trailing blank lines, then continues backwards past
+/// lines that are either valid trailers or blank (blank lines between trailer
+/// groups are tolerated). Returns the line index where the body ends and the
+/// trailer block begins.
+///
+/// If `trailers` is empty, returns `lines.len()` (no trailer block).
+fn find_trailer_block_start(lines: &[&str], trailers: &[Trailer]) -> usize {
+    if trailers.is_empty() {
+        return lines.len();
+    }
+
+    let scan_end = lines
+        .iter()
+        .rposition(|l| !l.trim().is_empty())
+        .map_or(0, |i| i + 1);
+
+    let mut idx = scan_end;
+    for line in lines[..scan_end].iter().rev() {
+        if parse_trailer_line(line).is_some() || line.trim().is_empty() {
+            idx -= 1;
+        } else {
+            break;
+        }
+    }
+    idx
+}
+
+/// Extract the body text from `lines[1..body_end]`, trimming leading and
+/// trailing blank lines.
+///
+/// Returns `None` when there is no body content (e.g., the message is
+/// subject-only or the body region contains only blank lines).
+fn extract_body(lines: &[&str], body_end: usize) -> Option<String> {
+    if body_end <= 1 {
+        return None;
+    }
+
+    let body_lines = &lines[1..body_end];
+    let start = body_lines
+        .iter()
+        .position(|l| !l.is_empty())
+        .unwrap_or(body_lines.len());
+    let end = body_lines
+        .iter()
+        .rposition(|l| !l.is_empty())
+        .map_or(0, |p| p + 1);
+
+    if start < end {
+        Some(body_lines[start..end].join("\n"))
+    } else {
+        None
+    }
+}
+
 /// Convert a full commit message (with trailers) into a LoryAtom.
 ///
 /// This is the main entry point for Layer A parsing. It:
@@ -335,48 +391,11 @@ pub fn message_to_atom(
     // Parse trailers from the end
     let trailers = parse_trailers(message);
 
-    // Determine which lines are body (between intent and trailer block).
-    // Body starts after the first line (intent) and ends before the trailer block.
-    // The trailer block may contain blank lines between groups (e.g., Lory
-    // trailers separated from Co-Authored-By by a blank line), so we find
-    // its start by scanning backwards past trailers and interleaved blanks.
-    let body_end = if trailers.is_empty() {
-        lines.len()
-    } else {
-        let scan_end = lines
-            .iter()
-            .rposition(|l| !l.trim().is_empty())
-            .map_or(0, |i| i + 1);
-        let mut idx = scan_end;
-        for line in lines[..scan_end].iter().rev() {
-            if parse_trailer_line(line).is_some() || line.trim().is_empty() {
-                idx -= 1;
-            } else {
-                break;
-            }
-        }
-        idx
-    };
+    // Determine where the body ends and the trailer block begins
+    let body_end = find_trailer_block_start(&lines, &trailers);
 
-    // Body is lines[1..body_end], trimmed of leading/trailing blank lines
-    let body = if body_end > 1 {
-        let body_lines = &lines[1..body_end];
-        let start = body_lines
-            .iter()
-            .position(|l| !l.is_empty())
-            .unwrap_or(body_lines.len());
-        let end = body_lines
-            .iter()
-            .rposition(|l| !l.is_empty())
-            .map_or(0, |p| p + 1);
-        if start < end {
-            Some(body_lines[start..end].join("\n"))
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    // Extract body text between intent and trailer block
+    let body = extract_body(&lines, body_end);
 
     let mut atom = LoryAtom {
         commit_hash: commit_hash.to_string(),

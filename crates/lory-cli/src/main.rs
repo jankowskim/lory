@@ -66,7 +66,14 @@ fn main() {
 
     if let Err(e) = run(&cli) {
         eprintln!("error: {e}");
-        std::process::exit(1);
+        // Exit 1 for expected validation/review failures (scripts can distinguish
+        // "issues found" from "lory crashed"). Exit 2 for unexpected errors.
+        let code = if matches!(e, lory_core::LoryError::ReviewViolation(_)) {
+            1
+        } else {
+            2
+        };
+        std::process::exit(code);
     }
 }
 

@@ -57,7 +57,9 @@ const DEFAULT_CONFIG_TOML: &str = "\
 ";
 
 /// The .cursorrules snippet for Cursor integration.
+/// Wrapped in `# lory:begin` / `# lory:end` markers for idempotent re-init.
 const CURSORRULES_SNIPPET: &str = "\
+# lory:begin
 # ── Lory Integration ──────────────────────────────────────────────
 #
 # This repository uses Lory for structured decision context.
@@ -73,6 +75,7 @@ const CURSORRULES_SNIPPET: &str = "\
 #
 # Check `lory stale` periodically to flag outdated assumptions.
 # ──────────────────────────────────────────────────────────────────
+# lory:end
 ";
 
 pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
@@ -150,17 +153,31 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
                 )));
             }
         };
-        if existing.contains("Lory Integration") {
+        let write_err = |e: std::io::Error| {
+            lory_core::index::IndexError::Io(format!(
+                "cannot write {}: {e}",
+                cursorrules_path.display()
+            ))
+        };
+        if existing.contains("# lory:begin") {
+            // Replace existing marker-delimited section in place (idempotent).
+            let before = existing
+                .find("# lory:begin")
+                .map(|i| &existing[..i])
+                .unwrap_or("");
+            let after = existing
+                .find("# lory:end")
+                .and_then(|i| existing[i..].find('\n').map(|nl| &existing[i + nl + 1..]))
+                .unwrap_or("");
+            let mut content = before.to_string();
+            content.push_str(CURSORRULES_SNIPPET);
+            content.push_str(after);
+            std::fs::write(&cursorrules_path, content).map_err(write_err)?;
             if !quiet {
-                println!("Lory section already present in .cursorrules, skipping.");
+                println!("Updated Lory section in .cursorrules.");
             }
         } else if existing.is_empty() {
-            std::fs::write(&cursorrules_path, CURSORRULES_SNIPPET).map_err(|e| {
-                lory_core::index::IndexError::Io(format!(
-                    "cannot write {}: {e}",
-                    cursorrules_path.display()
-                ))
-            })?;
+            std::fs::write(&cursorrules_path, CURSORRULES_SNIPPET).map_err(write_err)?;
             if !quiet {
                 println!("Created .cursorrules with Lory integration snippet.");
             }
@@ -171,12 +188,7 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
             }
             content.push('\n');
             content.push_str(CURSORRULES_SNIPPET);
-            std::fs::write(&cursorrules_path, content).map_err(|e| {
-                lory_core::index::IndexError::Io(format!(
-                    "cannot write {}: {e}",
-                    cursorrules_path.display()
-                ))
-            })?;
+            std::fs::write(&cursorrules_path, content).map_err(write_err)?;
             if !quiet {
                 println!("Appended Lory section to .cursorrules.");
             }

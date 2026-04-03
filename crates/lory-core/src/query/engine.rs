@@ -236,20 +236,7 @@ impl QueryEngine {
         path: &str,
         include_stale: bool,
     ) -> Result<Vec<ConstraintResult>, IndexError> {
-        let records = self.store.query_constraints(path)?;
-        let threshold_days = self.config.stale.staleness_threshold_days;
-        let now = chrono::Utc::now();
-
-        let results = records
-            .into_iter()
-            .map(|record| {
-                let is_stale = is_timestamp_stale(&record.timestamp, now, threshold_days);
-                ConstraintResult { record, is_stale }
-            })
-            .filter(|cr| include_stale || !cr.is_stale)
-            .collect();
-
-        Ok(results)
+        self.constraints_batch(&[path], include_stale)
     }
 
     /// Query rejected alternatives only.
@@ -262,23 +249,7 @@ impl QueryEngine {
         path: &str,
         keyword: Option<&str>,
     ) -> Result<Vec<RejectionResult>, IndexError> {
-        let records = self.store.query_rejections(path)?;
-
-        let kw_lower = keyword.map(|kw| kw.to_lowercase());
-        let results: Vec<RejectionResult> = records
-            .into_iter()
-            .filter(|r| {
-                if let Some(ref kw) = kw_lower {
-                    r.alternative.to_lowercase().contains(kw)
-                        || r.reason.to_lowercase().contains(kw)
-                } else {
-                    true
-                }
-            })
-            .map(|record| RejectionResult { record })
-            .collect();
-
-        Ok(results)
+        self.rejected_batch(&[path], keyword)
     }
 
     /// Query directives only.
@@ -286,11 +257,7 @@ impl QueryEngine {
     /// Returns forward-looking instructions for future modifiers of files
     /// matching `path`.
     pub fn directives(&self, path: &str) -> Result<Vec<DirectiveResult>, IndexError> {
-        let records = self.store.query_directives(path)?;
-        Ok(records
-            .into_iter()
-            .map(|record| DirectiveResult { record })
-            .collect())
+        self.directives_batch(&[path])
     }
 
     /// Batch variant of [`constraints`] — queries all paths in a single SQL call.

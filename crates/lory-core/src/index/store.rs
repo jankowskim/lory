@@ -27,6 +27,7 @@
 //! ```
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -110,7 +111,7 @@ CREATE TABLE IF NOT EXISTS atom_files (
     file_path   TEXT NOT NULL,
     PRIMARY KEY (atom_id, file_path)
 );
-CREATE INDEX IF NOT EXISTS idx_atom_files_path ON atom_files(file_path);
+CREATE INDEX IF NOT EXISTS idx_atom_files_path ON atom_files(file_path, atom_id);
 
 CREATE TABLE IF NOT EXISTS constraints (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -437,11 +438,7 @@ impl IndexStore {
     /// Results are ordered by `timestamp DESC` (newest first).
     pub fn query_by_path(&self, path: &str) -> Result<Vec<LoryAtom>, super::IndexError> {
         let atom_rows = self.query_atom_rows_by_path(path)?;
-        let mut atoms = Vec::with_capacity(atom_rows.len());
-        for row in &atom_rows {
-            atoms.push(self.load_full_atom(row)?);
-        }
-        Ok(atoms)
+        self.load_full_atoms_batch(&atom_rows)
     }
 
     /// Build a WHERE clause and bind it for a path query.
@@ -506,11 +503,7 @@ impl IndexStore {
             stmt.query_map([], Self::map_atom_row)?
                 .collect::<Result<Vec<_>, _>>()?
         };
-        let mut atoms = Vec::with_capacity(rows.len());
-        for row in &rows {
-            atoms.push(self.load_full_atom(row)?);
-        }
-        Ok(atoms)
+        self.load_full_atoms_batch(&rows)
     }
 
     /// Run a path-scoped query against a child table (constraints, rejections, directives).
@@ -848,24 +841,19 @@ impl IndexStore {
         Ok(())
     }
 
-    /// Load a full `LoryAtom` from an `AtomRow` by querying all child tables.
-    ///
-    /// TODO(lory-742): This method executes 8 queries per atom (files, constraints,
-    /// rejections, directives, tested, not_tested, related_commits, extensions).
-    /// When called in a loop (e.g. `query_atoms`, `list_atoms`) this creates an
-    /// 8N query pattern that is a performance bottleneck for large result sets.
-    /// Recommend adding a `load_full_atoms_batch` variant that fetches each child
-    /// table with a single `WHERE atom_id IN (...)` query, reducing 8N queries to 8.
-    fn load_full_atom(&self, row: &AtomRow) -> Result<LoryAtom, super::IndexError> {
-        let files = self.load_files(row.id)?;
-        let constraints = self.load_strings(row.id, "constraints", "content")?;
-        let rejections = self.load_rejections(row.id)?;
-        let directives = self.load_strings(row.id, "directives", "content")?;
-        let tested = self.load_test_records(row.id, true)?;
-        let not_tested = self.load_test_records(row.id, false)?;
-        let related = self.load_related(row.id)?;
-        let extensions = self.load_extensions(row.id)?;
-
+    /// Assemble a `LoryAtom` from an `AtomRow` and its pre-loaded child data.
+    #[allow(clippy::too_many_arguments)]
+    fn atom_row_to_atom(
+        row: &AtomRow,
+        files: Vec<PathBuf>,
+        constraints: Vec<String>,
+        rejections: Vec<Rejection>,
+        directives: Vec<String>,
+        tested: Vec<String>,
+        not_tested: Vec<String>,
+        related: Vec<crate::atom::Relationship>,
+        extensions: Vec<(String, String)>,
+    ) -> LoryAtom {
         let timestamp = match chrono::DateTime::parse_from_rfc3339(&row.timestamp) {
             Ok(dt) => dt.with_timezone(&chrono::Utc),
             Err(e) => {
@@ -905,7 +893,7 @@ impl IndexStore {
             _ => AtomSource::Trailer,
         };
 
-        Ok(LoryAtom {
+        LoryAtom {
             commit_hash: row.commit_hash.clone(),
             timestamp,
             author: Author {
@@ -926,101 +914,231 @@ impl IndexStore {
             related,
             extensions,
             source,
-        })
+        }
     }
 
-    fn load_files(&self, atom_id: i64) -> Result<Vec<PathBuf>, super::IndexError> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT file_path FROM atom_files WHERE atom_id = ?1")?;
-        let rows = stmt
-            .query_map([atom_id], |row| {
-                let p: String = row.get(0)?;
-                Ok(PathBuf::from(p))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+    /// Load full `LoryAtom`s for a batch of `AtomRow`s using only 8 queries total.
+    ///
+    /// This avoids the N+1 query pattern where `load_full_atom` issues 8 queries
+    /// per atom. Instead, each child table is queried once with
+    /// `WHERE atom_id IN (...)`. Results are returned in the same order as the
+    /// input rows. When the batch contains more than 500 IDs, queries are chunked
+    /// to stay within SQLite's parameter limit.
+    fn load_full_atoms_batch(&self, rows: &[AtomRow]) -> Result<Vec<LoryAtom>, super::IndexError> {
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let atom_ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+
+        let mut files_map = self.load_files_batch(&atom_ids)?;
+        let mut constraints_map = self.load_strings_batch(&atom_ids, "constraints", "content")?;
+        let mut rejections_map = self.load_rejections_batch(&atom_ids)?;
+        let mut directives_map = self.load_strings_batch(&atom_ids, "directives", "content")?;
+        let mut tested_map = self.load_test_records_batch(&atom_ids, true)?;
+        let mut not_tested_map = self.load_test_records_batch(&atom_ids, false)?;
+        let mut related_map = self.load_related_batch(&atom_ids)?;
+        let mut extensions_map = self.load_extensions_batch(&atom_ids)?;
+
+        let atoms = rows
+            .iter()
+            .map(|row| {
+                Self::atom_row_to_atom(
+                    row,
+                    files_map.remove(&row.id).unwrap_or_default(),
+                    constraints_map.remove(&row.id).unwrap_or_default(),
+                    rejections_map.remove(&row.id).unwrap_or_default(),
+                    directives_map.remove(&row.id).unwrap_or_default(),
+                    tested_map.remove(&row.id).unwrap_or_default(),
+                    not_tested_map.remove(&row.id).unwrap_or_default(),
+                    related_map.remove(&row.id).unwrap_or_default(),
+                    extensions_map.remove(&row.id).unwrap_or_default(),
+                )
+            })
+            .collect();
+
+        Ok(atoms)
     }
 
-    fn load_strings(
+    // ── Batch helpers (used by load_full_atoms_batch) ──────────────────────
+
+    /// Maximum number of IDs per `IN (...)` clause to stay within SQLite limits.
+    const BATCH_CHUNK_SIZE: usize = 500;
+
+    fn load_files_batch(
         &self,
-        atom_id: i64,
+        atom_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<PathBuf>>, super::IndexError> {
+        let mut map: HashMap<i64, Vec<PathBuf>> = HashMap::new();
+        for chunk in atom_ids.chunks(Self::BATCH_CHUNK_SIZE) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT atom_id, file_path FROM atom_files WHERE atom_id IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk), |row| {
+                    let id: i64 = row.get(0)?;
+                    let p: String = row.get(1)?;
+                    Ok((id, PathBuf::from(p)))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, path) in rows {
+                map.entry(id).or_default().push(path);
+            }
+        }
+        Ok(map)
+    }
+
+    fn load_strings_batch(
+        &self,
+        atom_ids: &[i64],
         table: &str,
         column: &str,
-    ) -> Result<Vec<String>, super::IndexError> {
+    ) -> Result<HashMap<i64, Vec<String>>, super::IndexError> {
         // table and column are compile-time constants, not user input.
-        let sql = format!("SELECT {column} FROM {table} WHERE atom_id = ?1");
-        let mut stmt = self.conn.prepare_cached(&sql)?;
-        let rows = stmt
-            .query_map([atom_id], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?;
-        Ok(rows)
+        let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+        for chunk in atom_ids.chunks(Self::BATCH_CHUNK_SIZE) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT atom_id, {column} FROM {table} WHERE atom_id IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk), |row| {
+                    let id: i64 = row.get(0)?;
+                    let val: String = row.get(1)?;
+                    Ok((id, val))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, val) in rows {
+                map.entry(id).or_default().push(val);
+            }
+        }
+        Ok(map)
     }
 
-    fn load_rejections(&self, atom_id: i64) -> Result<Vec<Rejection>, super::IndexError> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT alternative, reason FROM rejections WHERE atom_id = ?1")?;
-        let rows = stmt
-            .query_map([atom_id], |row| {
-                Ok(Rejection {
-                    alternative: row.get(0)?,
-                    reason: row.get(1)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
-    }
-
-    fn load_test_records(
+    fn load_rejections_batch(
         &self,
-        atom_id: i64,
+        atom_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<Rejection>>, super::IndexError> {
+        let mut map: HashMap<i64, Vec<Rejection>> = HashMap::new();
+        for chunk in atom_ids.chunks(Self::BATCH_CHUNK_SIZE) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT atom_id, alternative, reason FROM rejections \
+                 WHERE atom_id IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk), |row| {
+                    let id: i64 = row.get(0)?;
+                    Ok((
+                        id,
+                        Rejection {
+                            alternative: row.get(1)?,
+                            reason: row.get(2)?,
+                        },
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, rej) in rows {
+                map.entry(id).or_default().push(rej);
+            }
+        }
+        Ok(map)
+    }
+
+    fn load_test_records_batch(
+        &self,
+        atom_ids: &[i64],
         is_tested: bool,
-    ) -> Result<Vec<String>, super::IndexError> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT content FROM test_records WHERE atom_id = ?1 AND is_tested = ?2",
-        )?;
-        let rows = stmt
-            .query_map([atom_id, i64::from(is_tested)], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?;
-        Ok(rows)
+    ) -> Result<HashMap<i64, Vec<String>>, super::IndexError> {
+        let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+        let tested_val = i64::from(is_tested);
+        for chunk in atom_ids.chunks(Self::BATCH_CHUNK_SIZE) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT atom_id, content FROM test_records \
+                 WHERE atom_id IN ({placeholders}) AND is_tested = ?",
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let params: Vec<rusqlite::types::Value> = chunk
+                .iter()
+                .map(|&id| rusqlite::types::Value::Integer(id))
+                .chain(std::iter::once(rusqlite::types::Value::Integer(tested_val)))
+                .collect();
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(&params), |row| {
+                    let id: i64 = row.get(0)?;
+                    let content: String = row.get(1)?;
+                    Ok((id, content))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, content) in rows {
+                map.entry(id).or_default().push(content);
+            }
+        }
+        Ok(map)
     }
 
-    fn load_related(
+    fn load_related_batch(
         &self,
-        atom_id: i64,
-    ) -> Result<Vec<crate::atom::Relationship>, super::IndexError> {
+        atom_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<crate::atom::Relationship>>, super::IndexError> {
         use crate::atom::{Relationship, RelationshipKind};
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT related_hash, kind FROM related_commits WHERE atom_id = ?1")?;
-        let rows = stmt
-            .query_map([atom_id], |row| {
-                let hash: String = row.get(0)?;
-                let kind_str: String = row.get(1)?;
-                let kind = kind_str
-                    .parse::<RelationshipKind>()
-                    .unwrap_or_else(|_| {
-                        tracing::warn!(kind = %kind_str, "unknown RelationshipKind, defaulting to RelatesTo");
-                        RelationshipKind::RelatesTo
-                    });
-                Ok(Relationship {
-                    commit_hash: hash,
-                    kind,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        let mut map: HashMap<i64, Vec<Relationship>> = HashMap::new();
+        for chunk in atom_ids.chunks(Self::BATCH_CHUNK_SIZE) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT atom_id, related_hash, kind FROM related_commits \
+                 WHERE atom_id IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk), |row| {
+                    let id: i64 = row.get(0)?;
+                    let hash: String = row.get(1)?;
+                    let kind_str: String = row.get(2)?;
+                    let kind = kind_str
+                        .parse::<RelationshipKind>()
+                        .unwrap_or_else(|_| {
+                            tracing::warn!(kind = %kind_str, "unknown RelationshipKind, defaulting to RelatesTo");
+                            RelationshipKind::RelatesTo
+                        });
+                    Ok((id, Relationship { commit_hash: hash, kind }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, rel) in rows {
+                map.entry(id).or_default().push(rel);
+            }
+        }
+        Ok(map)
     }
 
-    fn load_extensions(&self, atom_id: i64) -> Result<Vec<(String, String)>, super::IndexError> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT key, value FROM extensions WHERE atom_id = ?1")?;
-        let rows = stmt
-            .query_map([atom_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<Vec<(String, String)>, _>>()?;
-        Ok(rows)
+    fn load_extensions_batch(
+        &self,
+        atom_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<(String, String)>>, super::IndexError> {
+        let mut map: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+        for chunk in atom_ids.chunks(Self::BATCH_CHUNK_SIZE) {
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT atom_id, key, value FROM extensions \
+                 WHERE atom_id IN ({placeholders})"
+            );
+            let mut stmt = self.conn.prepare_cached(&sql)?;
+            let rows = stmt
+                .query_map(rusqlite::params_from_iter(chunk), |row| {
+                    let id: i64 = row.get(0)?;
+                    Ok((id, (row.get(1)?, row.get(2)?)))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, ext) in rows {
+                map.entry(id).or_default().push(ext);
+            }
+        }
+        Ok(map)
     }
 }
 

@@ -37,11 +37,11 @@ use crate::text::extract_keywords;
 /// Returns findings sorted by staleness score descending. Only atoms with a
 /// non-zero staleness score are included.
 #[must_use]
-pub fn detect_stale(
+pub fn detect_stale<'a>(
     parser: &GitParser,
-    atoms: &[LoryAtom],
+    atoms: &'a [LoryAtom],
     config: &StaleConfig,
-) -> Vec<StaleFinding> {
+) -> Vec<StaleFinding<'a>> {
     let repo = parser.repo();
     let mut findings = Vec::new();
     let now = Utc::now();
@@ -121,7 +121,7 @@ pub fn detect_stale(
         if best_score > 0.0 {
             if let Some(reason) = best_reason {
                 findings.push(StaleFinding {
-                    atom: atom.clone(),
+                    atom,
                     score: best_score,
                     reason,
                     explanation: best_explanation,
@@ -751,7 +751,8 @@ mod tests {
             drift_threshold: 0.7,
         };
 
-        let findings = detect_stale(&parser, &[atom], &config);
+        let atoms = [atom];
+        let findings = detect_stale(&parser, &atoms, &config);
         assert_eq!(findings.len(), 1);
         let score = findings[0].score;
         assert!(score > 0.4 && score < 0.6, "score was {score}");
@@ -783,7 +784,8 @@ mod tests {
             drift_threshold: 0.7,
         };
 
-        let findings = detect_stale(&parser, &[atom], &config);
+        let atoms = [atom];
+        let findings = detect_stale(&parser, &atoms, &config);
         assert!(findings.is_empty());
     }
 
@@ -813,7 +815,8 @@ mod tests {
         let atom_mid = make_atom(90, "2222222222222222222222222222222222222222");
         let atom_new = make_atom(10, "3333333333333333333333333333333333333333");
 
-        let findings = detect_stale(&parser, &[atom_old, atom_mid, atom_new], &config);
+        let atoms = [atom_old, atom_mid, atom_new];
+        let findings = detect_stale(&parser, &atoms, &config);
         assert!(findings.len() >= 2);
         for w in findings.windows(2) {
             assert!(

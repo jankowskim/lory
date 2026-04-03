@@ -328,7 +328,7 @@ use crate::query::engine::CoverageReport;
 use crate::stale::{StaleFinding, StaleReason};
 
 /// Format stale findings in compact form.
-pub fn format_stale_compact(findings: &[StaleFinding]) -> String {
+pub fn format_stale_compact(findings: &[StaleFinding<'_>]) -> String {
     let mut out = String::new();
     for f in findings {
         let hash = short_hash(&f.atom.commit_hash, 7);
