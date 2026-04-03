@@ -198,6 +198,9 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
     // Generate or update AGENTS.md (spec Section 13.4)
     generate_agents_md(&repo_root, quiet)?;
 
+    // Generate or update CLAUDE.md so Claude Code reads AGENTS.md on session start
+    generate_claude_md(&repo_root, quiet)?;
+
     if !quiet {
         // Print MCP configuration for Claude Code
         println!();
@@ -274,6 +277,63 @@ Not-tested: Behavior under concurrent backfill sessions
 - The first line of the commit message must explain WHY the change was made.
 <!-- lory:end -->
 ";
+
+/// The CLAUDE.md snippet that directs Claude Code to read AGENTS.md.
+///
+/// Claude Code reads CLAUDE.md automatically at session start but does not
+/// read AGENTS.md. This one-liner ensures the lory workflow is loaded.
+const CLAUDE_MD_LORY_SECTION: &str = "\
+<!-- lory:begin -->
+Read AGENTS.md before starting any work.
+<!-- lory:end -->
+";
+
+/// Generate or update the lory section in CLAUDE.md.
+///
+/// Uses the same `<!-- lory:begin -->` / `<!-- lory:end -->` markers as
+/// AGENTS.md for idempotent replacement on re-init.
+fn generate_claude_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::LoryError> {
+    let claude_path = repo_root.join("CLAUDE.md");
+    let existing = match std::fs::read_to_string(&claude_path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            return Err(lory_core::LoryError::Other(format!(
+                "cannot read {}: {e}",
+                claude_path.display()
+            )));
+        }
+    };
+
+    let had_markers = existing.contains(LORY_BEGIN_MARKER) && existing.contains(LORY_END_MARKER);
+    let was_empty = existing.is_empty();
+
+    let content = if was_empty {
+        CLAUDE_MD_LORY_SECTION.to_string()
+    } else {
+        lory_core::init::replace_markdown_section(
+            &existing,
+            LORY_BEGIN_MARKER,
+            LORY_END_MARKER,
+            CLAUDE_MD_LORY_SECTION,
+        )
+    };
+
+    std::fs::write(&claude_path, &content).map_err(|e| {
+        lory_core::index::IndexError::Io(format!("cannot write {}: {e}", claude_path.display()))
+    })?;
+
+    if !quiet {
+        if was_empty {
+            println!("Created CLAUDE.md with pointer to AGENTS.md.");
+        } else if had_markers {
+            println!("Updated lory section in CLAUDE.md.");
+        } else {
+            println!("Appended lory section to CLAUDE.md.");
+        }
+    }
+    Ok(())
+}
 
 /// Generate or update the lory section in AGENTS.md (spec Section 13.4).
 ///
