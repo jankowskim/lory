@@ -28,48 +28,6 @@ Put logic in `lory-core`, not in the binary crates.
 - **Visibility**: Default `pub(crate)`. Only `pub` for lory-core's public API.
 - **SQL**: Parameterized queries only. Never interpolate user input.
 
-## Agent Integration
-
-Lory's primary agent integration is via AGENTS.md — see `lory init`. The MCP
-server (`lory-mcp`) provides advanced programmatic access but is not required.
-
-## Commit Conventions
-
-This project dogfoods lory. Every commit uses the trailer format:
-
-```
-<WHY this change — not WHAT changed>
-
-Constraint: <rule that shaped this decision>
-Rejected: <alternative> | <reason>
-Confidence: <low|medium|high>
-Scope-risk: <narrow|moderate|wide>
-Reversibility: <clean|migration-needed|irreversible>
-Directive: <instruction for future modifiers>
-Tested: <what was verified>
-```
-
-## Issue Tracking
-
-This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
-
-```bash
-bd ready              # Find available work
-bd show <id>          # View issue details
-bd update <id> --claim  # Claim work
-bd close <id>         # Complete work
-bd sync               # Sync with git
-```
-
-## Session Completion
-
-Work is NOT complete until `git push` succeeds.
-
-```bash
-git pull --rebase && bd sync && git push
-git status  # MUST show "up to date with origin"
-```
-
 <!-- BEGIN BEADS INTEGRATION v:1 profile:full hash:f65d5d33 -->
 ## Issue Tracking with bd (beads)
 
