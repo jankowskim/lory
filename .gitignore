@@ -28,3 +28,8 @@ beads-issues*.md
 
 # Beads / Dolt files (added by bd init)
 .beads-credential-key
+
+# Local project files (not part of lory)
+cody-projects/
+promo/
+findings.jsonl
