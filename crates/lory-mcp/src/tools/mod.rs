@@ -32,14 +32,15 @@ use lory_core::query::engine::QueryEngine;
 /// Shared state for the MCP server.
 ///
 /// Holds the query engine, git repo path, and tool router.
-/// Uses `Mutex<QueryEngine>` because `rusqlite::Connection` is not `Sync`.
+/// Uses `Mutex<QueryEngine>` because `rusqlite::Connection` is `Send` but
+/// not `Sync` — `RwLock<T>` requires `T: Send + Sync`, so a direct swap
+/// to `RwLock` won't compile.
 ///
-/// TODO(lory-ajs): Consider upgrading to `RwLock<QueryEngine>` so that
-/// read-only tool calls (context, constraints, rejected, directives, stale,
-/// coverage) can run concurrently. Alternatively, switch to `r2d2_sqlite`
-/// connection pooling to avoid lock contention entirely. The current `Mutex`
-/// serialises all tool calls, which is fine for single-client usage but may
-/// become a bottleneck under concurrent MCP requests.
+/// All current tool calls are read-only, so the serialisation is purely a
+/// Rust type-system constraint, not a logical one. If concurrency becomes
+/// a bottleneck, the upgrade path is `r2d2_sqlite` connection pooling: each
+/// reader gets its own `Connection`, and SQLite WAL mode already supports
+/// concurrent reads at the database level.
 #[derive(Clone)]
 pub struct LoryServer {
     engine: Arc<Mutex<QueryEngine>>,
