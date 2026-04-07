@@ -43,7 +43,7 @@ pub enum Format {
 ///
 /// Otherwise creates/opens `.lory/index.db`, runs incremental sync, and returns
 /// an engine backed by the persistent index.
-pub fn ensure_lory_ready(no_index: bool) -> Result<(QueryEngine, PathBuf), lory_core::LoryError> {
+pub(crate) fn ensure_lory_ready(no_index: bool) -> Result<(QueryEngine, PathBuf), lory_core::LoryError> {
     let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
     QueryEngine::from_repo(&cwd, no_index)
 }
@@ -52,7 +52,7 @@ pub fn ensure_lory_ready(no_index: bool) -> Result<(QueryEngine, PathBuf), lory_
 ///
 /// Delegates to `lory_core::date::parse_since` for unified date parsing
 /// (supports ISO 8601 and natural language like "yesterday", "2 weeks ago").
-pub fn parse_since(
+pub(crate) fn parse_since(
     since: &Option<String>,
 ) -> Result<Option<chrono::DateTime<chrono::Utc>>, lory_core::LoryError> {
     lory_core::date::parse_since(since.as_deref()).map_err(lory_core::LoryError::Other)
@@ -61,7 +61,7 @@ pub fn parse_since(
 /// Sort and deduplicate a Vec by a key function.
 ///
 /// Sorts by the key, then removes adjacent duplicates with the same key.
-pub fn sort_dedup_by_key<T, K: Ord>(items: &mut Vec<T>, key_fn: impl Fn(&T) -> K) {
+pub(crate) fn sort_dedup_by_key<T, K: Ord>(items: &mut Vec<T>, key_fn: impl Fn(&T) -> K) {
     items.sort_by_key(|item| key_fn(item));
     items.dedup_by(|a, b| key_fn(a) == key_fn(b));
 }
@@ -69,7 +69,7 @@ pub fn sort_dedup_by_key<T, K: Ord>(items: &mut Vec<T>, key_fn: impl Fn(&T) -> K
 /// Normalize user-supplied paths to be relative to the repo root.
 ///
 /// Resolves `.` and `..` without filesystem access, then strips the repo root prefix.
-pub fn normalize_query_paths(paths: &[String], repo_root: &Path) -> Vec<String> {
+pub(crate) fn normalize_query_paths(paths: &[String], repo_root: &Path) -> Vec<String> {
     let cwd = std::env::current_dir().unwrap_or_default();
     paths
         .iter()
