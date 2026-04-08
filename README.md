@@ -12,11 +12,33 @@ A recent paper by Ivan Stetsenko (["Lore: Repurposing Git Commit Messages as a S
 
 ## Quick Start
 
-```bash
-# Build from source (requires Rust 1.85+, 2024 edition)
-cargo build --workspace
+### Pre-built binaries
 
-# Initialize lory in your repository
+Download the latest release for your platform from
+[GitHub Releases](https://github.com/jankowskim/lory/releases/latest),
+then extract and move to your PATH:
+
+```bash
+# Example: Linux x86_64
+curl -LO https://github.com/jankowskim/lory/releases/latest/download/lory-linux-amd64.tar.gz
+tar xzf lory-linux-amd64.tar.gz
+sudo mv lory lory-mcp /usr/local/bin/
+```
+
+Available platforms: Linux (amd64, arm64), macOS (Intel, Apple Silicon), Windows (amd64, arm64), Android/Termux, FreeBSD. See [INSTALL](INSTALL) for all options.
+
+### Build from source
+
+```bash
+# Requires Rust 1.85+
+git clone https://github.com/jankowskim/lory.git
+cd lory && cargo build --release --workspace
+sudo cp target/release/lory target/release/lory-mcp /usr/local/bin/
+```
+
+### Initialize
+
+```bash
 cd your-project
 lory init
 ```
