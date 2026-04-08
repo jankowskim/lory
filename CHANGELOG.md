@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.0.1] — 2026-04-08
+
 ### Added
 - `lory init` generates `CLAUDE.md` pointer file for Claude Code (references `AGENTS.md`)
 - `lory init --cursorrules` uses `# lory:begin`/`# lory:end` markers for idempotent re-init

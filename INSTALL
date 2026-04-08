@@ -1,0 +1,60 @@
+# Installing Lory
+
+## Pre-built binaries (recommended)
+
+Download the latest release from:
+https://github.com/jankowskim/lory/releases/latest
+
+| Platform              | Archive                        |
+|-----------------------|--------------------------------|
+| Linux x86_64          | lory-linux-amd64.tar.gz        |
+| Linux ARM64           | lory-linux-arm64.tar.gz        |
+| macOS Intel           | lory-macos-amd64.tar.gz        |
+| macOS Apple Silicon   | lory-macos-arm64.tar.gz        |
+| Windows x86_64        | lory-windows-amd64.zip         |
+| Windows ARM64         | lory-windows-arm64.zip         |
+| Android/Termux ARM64  | lory-android-arm64.tar.gz      |
+| FreeBSD x86_64        | lory-freebsd-amd64.tar.gz      |
+
+### Linux / macOS / FreeBSD
+
+    curl -LO https://github.com/jankowskim/lory/releases/latest/download/lory-linux-amd64.tar.gz
+    tar xzf lory-linux-amd64.tar.gz
+    sudo mv lory lory-mcp /usr/local/bin/
+
+Verify the download:
+
+    curl -LO https://github.com/jankowskim/lory/releases/latest/download/lory-linux-amd64.tar.gz.sha256
+    sha256sum -c lory-linux-amd64.tar.gz.sha256
+
+Replace "linux-amd64" with your platform (e.g. macos-arm64, freebsd-amd64).
+
+### Windows
+
+    Invoke-WebRequest -Uri https://github.com/jankowskim/lory/releases/latest/download/lory-windows-amd64.zip -OutFile lory.zip
+    Expand-Archive lory.zip -DestinationPath C:\lory
+    # Add C:\lory to your PATH
+
+### Android (Termux)
+
+    curl -LO https://github.com/jankowskim/lory/releases/latest/download/lory-android-arm64.tar.gz
+    tar xzf lory-android-arm64.tar.gz
+    mv lory lory-mcp $PREFIX/bin/
+
+## Build from source
+
+Requires Rust 1.85+ and a C compiler (for libgit2 and SQLite).
+
+    git clone https://github.com/jankowskim/lory.git
+    cd lory
+    cargo build --release --workspace
+    sudo cp target/release/lory target/release/lory-mcp /usr/local/bin/
+
+## Verify installation
+
+    lory --version
+
+## What gets installed
+
+- lory     — CLI for querying and authoring decision records
+- lory-mcp — MCP server for AI agent integration
