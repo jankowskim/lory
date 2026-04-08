@@ -78,9 +78,10 @@ fn cli_unknown_subcommand_fails() {
 #[test]
 fn context_with_path_exits_successfully() {
     // We run inside the repo root so git discovery works.
+    // Use --no-index to avoid SQLite lock contention with parallel tests.
     Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", "src/"])
+        .args(["--no-index", "context", "src/"])
         .assert()
         .success();
 }
@@ -89,9 +90,10 @@ fn context_with_path_exits_successfully() {
 fn context_nonexistent_path_returns_empty_not_error() {
     // Querying a path that doesn't exist should NOT be a hard error —
     // it simply has no lory atoms to return.
+    // Use --no-index to avoid SQLite lock contention with parallel tests.
     Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", "nonexistent/path"])
+        .args(["--no-index", "context", "nonexistent/path"])
         .assert()
         .success()
         .stdout(predicate::str::contains("No lory context found"));
@@ -132,23 +134,23 @@ fn context_format_compact_returns_compact_output() {
 }
 
 // Note: tests flag parsing acceptance only (exit code), not output content.
-// Running against "." is acceptable here since we only verify the flag is recognized.
+// Use --no-index to avoid SQLite lock contention with parallel tests.
 #[test]
 fn context_accepts_max_tokens_flag() {
     Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", ".", "--max-tokens", "2000"])
+        .args(["--no-index", "context", ".", "--max-tokens", "2000"])
         .assert()
         .success();
 }
 
 // Note: tests flag parsing acceptance only (exit code), not output content.
-// Running against "." is acceptable here since we only verify the flag is recognized.
+// Use --no-index to avoid SQLite lock contention with parallel tests.
 #[test]
 fn context_accepts_since_flag() {
     Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", ".", "--since", "2024-01-01"])
+        .args(["--no-index", "context", ".", "--since", "2024-01-01"])
         .assert()
         .success();
 }
@@ -199,9 +201,10 @@ fn outside_git_repo_shows_helpful_error() {
 
 #[test]
 fn context_nonexistent_path_json_returns_empty_array() {
+    // Use --no-index to avoid SQLite lock contention with parallel tests.
     let output = Command::cargo_bin("lory")
         .unwrap()
-        .args(["context", "nonexistent/path", "--format", "json"])
+        .args(["--no-index", "context", "nonexistent/path", "--format", "json"])
         .assert()
         .success();
 
