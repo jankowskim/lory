@@ -354,10 +354,7 @@ pub fn format_stale_compact(findings: &[StaleFinding<'_>]) -> String {
 pub fn format_coverage_compact(report: &CoverageReport) -> String {
     let mut out = String::new();
     let covered_count = report.covered.len();
-    let _ = writeln!(
-        out,
-        "coverage: {covered_count} files with lory context"
-    );
+    let _ = writeln!(out, "coverage: {covered_count} files with lory context");
     for fc in &report.covered {
         let date = fc.latest_atom.format("%Y-%m-%d");
         let _ = writeln!(

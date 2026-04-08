@@ -102,8 +102,7 @@ pub fn command_descriptions() -> BTreeMap<String, String> {
     );
     m.insert(
         "preflight".into(),
-        "lory preflight [--strict] — combined pre-PR check (validate+stale+coverage+review)"
-            .into(),
+        "lory preflight [--strict] — combined pre-PR check (validate+stale+coverage+review)".into(),
     );
     m
 }

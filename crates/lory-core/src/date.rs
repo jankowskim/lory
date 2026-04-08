@@ -44,9 +44,7 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
         if parts.len() == 2 {
             if let Ok(n) = parts[0].parse::<i64>() {
                 if n <= 0 {
-                    return Err(format!(
-                        "invalid date {s:?}: number must be positive"
-                    ));
+                    return Err(format!("invalid date {s:?}: number must be positive"));
                 }
                 let days = match parts[1].trim_end_matches('s') {
                     "day" => Some(n),
@@ -130,7 +128,10 @@ mod tests {
     #[test]
     fn parse_since_valid() {
         let dt = parse_since(Some("2024-01-01")).unwrap().unwrap();
-        assert_eq!(dt.date_naive(), NaiveDate::from_ymd_opt(2024, 1, 1).unwrap());
+        assert_eq!(
+            dt.date_naive(),
+            NaiveDate::from_ymd_opt(2024, 1, 1).unwrap()
+        );
     }
 
     #[test]

@@ -43,7 +43,9 @@ pub enum Format {
 ///
 /// Otherwise creates/opens `.lory/index.db`, runs incremental sync, and returns
 /// an engine backed by the persistent index.
-pub(crate) fn ensure_lory_ready(no_index: bool) -> Result<(QueryEngine, PathBuf), lory_core::LoryError> {
+pub(crate) fn ensure_lory_ready(
+    no_index: bool,
+) -> Result<(QueryEngine, PathBuf), lory_core::LoryError> {
     let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
     QueryEngine::from_repo(&cwd, no_index)
 }
@@ -143,7 +145,9 @@ mod tests {
 
     #[test]
     fn parse_since_iso8601() {
-        let result = parse_since(&Some("2024-03-15".to_string())).unwrap().unwrap();
+        let result = parse_since(&Some("2024-03-15".to_string()))
+            .unwrap()
+            .unwrap();
         assert_eq!(
             result.date_naive(),
             chrono::NaiveDate::from_ymd_opt(2024, 3, 15).unwrap()
@@ -152,7 +156,9 @@ mod tests {
 
     #[test]
     fn parse_since_yesterday() {
-        let result = parse_since(&Some("yesterday".to_string())).unwrap().unwrap();
+        let result = parse_since(&Some("yesterday".to_string()))
+            .unwrap()
+            .unwrap();
         let today = chrono::Utc::now().date_naive();
         assert_eq!(result.date_naive(), today - chrono::Duration::days(1));
     }

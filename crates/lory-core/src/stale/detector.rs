@@ -178,7 +178,10 @@ pub(crate) fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTi
 /// See spec Section 10.1 — Contradiction Detection.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
-pub(crate) fn contradiction_score(atom: &LoryAtom, newer_atoms: &[&LoryAtom]) -> Option<(String, String)> {
+pub(crate) fn contradiction_score(
+    atom: &LoryAtom,
+    newer_atoms: &[&LoryAtom],
+) -> Option<(String, String)> {
     // Pre-compute lowercase text for all newer atoms once, sorted by
     // timestamp descending so the first match is the most recent (lory-47d).
     let mut newer_with_text: Vec<(&LoryAtom, String)> = newer_atoms
@@ -239,7 +242,10 @@ fn code_drift_score(parser: &GitParser, atom: &LoryAtom, threshold: f64) -> f64 
 ///
 /// Returns `None` (with a warning) if the OID is invalid, the commit is
 /// missing, or the tree cannot be read.
-fn resolve_commit_tree<'a>(repo: &'a git2::Repository, commit_hash: &str) -> Option<git2::Tree<'a>> {
+fn resolve_commit_tree<'a>(
+    repo: &'a git2::Repository,
+    commit_hash: &str,
+) -> Option<git2::Tree<'a>> {
     let oid = git2::Oid::from_str(commit_hash)
         .map_err(|_| warn!(commit = %commit_hash, "resolve_commit_tree: invalid OID"))
         .ok()?;

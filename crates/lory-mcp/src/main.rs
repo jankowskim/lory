@@ -47,7 +47,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             service.waiting().await?;
         }
         other => {
-            return Err(format!("unsupported transport: {other} (currently only 'stdio' is supported)").into());
+            return Err(format!(
+                "unsupported transport: {other} (currently only 'stdio' is supported)"
+            )
+            .into());
         }
     }
 

@@ -221,7 +221,10 @@ fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut V
     let gitignore_path = repo_root.join(".gitignore");
     if gitignore_path.is_file() {
         let content = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
-        if content.lines().any(|l| lory_core::init::covers_lory_index_db(l.trim())) {
+        if content
+            .lines()
+            .any(|l| lory_core::init::covers_lory_index_db(l.trim()))
+        {
             checks.push(Check {
                 name: ".gitignore",
                 status: CheckStatus::Ok,

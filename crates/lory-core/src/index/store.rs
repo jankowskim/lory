@@ -26,8 +26,8 @@
 //! println!("Index contains {count} atoms");
 //! ```
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -1000,9 +1000,8 @@ impl IndexStore {
         let mut map: HashMap<i64, Vec<String>> = HashMap::new();
         for chunk in atom_ids.chunks(Self::BATCH_CHUNK_SIZE) {
             let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
-            let sql = format!(
-                "SELECT atom_id, {column} FROM {table} WHERE atom_id IN ({placeholders})"
-            );
+            let sql =
+                format!("SELECT atom_id, {column} FROM {table} WHERE atom_id IN ({placeholders})");
             let mut stmt = self.conn.prepare_cached(&sql)?;
             let rows = stmt
                 .query_map(rusqlite::params_from_iter(chunk), |row| {

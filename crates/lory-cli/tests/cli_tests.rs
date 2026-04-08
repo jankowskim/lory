@@ -204,7 +204,13 @@ fn context_nonexistent_path_json_returns_empty_array() {
     // Use --no-index to avoid SQLite lock contention with parallel tests.
     let output = Command::cargo_bin("lory")
         .unwrap()
-        .args(["--no-index", "context", "nonexistent/path", "--format", "json"])
+        .args([
+            "--no-index",
+            "context",
+            "nonexistent/path",
+            "--format",
+            "json",
+        ])
         .assert()
         .success();
 

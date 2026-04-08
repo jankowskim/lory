@@ -70,10 +70,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                 };
                 println!("  [{tag}] {}: {}", c.name, c.detail);
             }
-            println!(
-                "\n  Overall: {overall} ({} issue(s))",
-                report.total_issues
-            );
+            println!("\n  Overall: {overall} ({} issue(s))", report.total_issues);
         }
     }
 

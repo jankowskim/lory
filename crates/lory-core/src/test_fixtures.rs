@@ -274,8 +274,7 @@ impl TestRepo {
 
         let sig = self.repo.signature().expect("failed to get signature");
         let parent_commit = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-        let parents: Vec<&git2::Commit<'_>> =
-            parent_commit.as_ref().map_or(vec![], |c| vec![c]);
+        let parents: Vec<&git2::Commit<'_>> = parent_commit.as_ref().map_or(vec![], |c| vec![c]);
 
         let oid = self
             .repo
@@ -320,8 +319,7 @@ impl TestRepo {
 
         let sig = self.repo.signature().expect("failed to get signature");
         let parent_commit = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-        let parents: Vec<&git2::Commit<'_>> =
-            parent_commit.as_ref().map_or(vec![], |c| vec![c]);
+        let parents: Vec<&git2::Commit<'_>> = parent_commit.as_ref().map_or(vec![], |c| vec![c]);
 
         let oid = self
             .repo

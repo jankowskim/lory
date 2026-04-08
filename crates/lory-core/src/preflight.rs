@@ -41,10 +41,7 @@ impl PreflightReport {
 }
 
 /// Run all preflight checks and return structured results.
-pub fn run_preflight(
-    engine: &QueryEngine,
-    parser: &GitParser,
-) -> PreflightReport {
+pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightReport {
     let mut checks = Vec::new();
     let mut total_issues = 0u32;
 
@@ -143,9 +140,9 @@ pub fn run_preflight(
 
     // 4. Review — check staged changes first, fall back to branch diff
     let review_result = match parser.diff_staged() {
-        Ok(staged) if !staged.file_diffs.is_empty() => Some(
-            crate::review::checker::run_review(engine, &staged, "HEAD", "staged"),
-        ),
+        Ok(staged) if !staged.file_diffs.is_empty() => Some(crate::review::checker::run_review(
+            engine, &staged, "HEAD", "staged",
+        )),
         Ok(_) => parser
             .auto_merge_base()
             .ok()
@@ -178,7 +175,10 @@ pub fn run_preflight(
             checks.push(CheckResult {
                 name: "review",
                 status,
-                detail: format!("{} findings ({violations} violations)", report.findings.len()),
+                detail: format!(
+                    "{} findings ({violations} violations)",
+                    report.findings.len()
+                ),
                 issue_count: violations,
             });
             total_issues += violations;

@@ -62,4 +62,3 @@ pub fn format_coverage_result(
         text.trim_end(),
     )]))
 }
-
