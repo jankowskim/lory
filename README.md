@@ -1,5 +1,13 @@
 # Lory
 
+Every commit your AI agent produces is a missed opportunity. It generates a diff, writes a message like "refactor: update auth handler," and moves on. The reasoning — the constraints it discovered, the alternatives it considered and rejected, the warnings it wanted to leave for the next developer — all of it vanishes.
+
+This is the **Decision Shadow**: the unrecorded reasoning behind why code looks the way it does. And it's getting worse. Research from GitClear analyzing 153 million changed lines found that AI tools are producing code faster than ever, but the ratio of recorded knowledge to code volume is *decreasing*.
+
+## The Insight
+
+A recent paper by Ivan Stetsenko (["Lore: Repurposing Git Commit Messages as a Structured Knowledge Protocol for AI Coding Agents"](https://arxiv.org/abs/2603.15566)) argues that the solution already exists in every project: the git commit message. The problem isn't that we lack infrastructure — it's that we're using the commit message as a label on a diff instead of as a decision record.
+
 **Lory** is a Rust CLI tool that turns git commit messages into structured decision records for AI coding agents. It reads, indexes, and serves the reasoning behind code changes — the constraints, rejected alternatives, and forward-looking directives that are normally lost after a commit — so that AI agents (and humans) can make better-informed modifications to the codebase.
 
 ## Quick Start
