@@ -51,7 +51,7 @@ That's it. AI coding agents like Claude Code, Cursor, and Codex will automatical
 
 1. Creates a `.lory/` directory with a SQLite index and `manifest.json`
 2. Appends a lory section to your `AGENTS.md` (creating it if needed)
-3. Generates a `CLAUDE.md` pointer file for Claude Code (references `AGENTS.md`)
+3. Generates a `CLAUDE.md` file with self-contained lory instructions for Claude Code
 
 The `AGENTS.md` section teaches agents the commit format, which lory commands to run before modifying code, and how to create lory-enriched commits. Since every major AI coding agent reads `AGENTS.md` (Claude Code, Cursor, Codex, Windsurf), this works out of the box.
 
@@ -112,7 +112,7 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 
 | Command | Description |
 |---------|-------------|
-| `lory init` | Initialize lory in a repository (creates `.lory/`, appends to `AGENTS.md`, generates `CLAUDE.md`) |
+| `lory init` | Initialize lory in a repository (creates `.lory/`, appends to `AGENTS.md`, generates `CLAUDE.md` with self-contained instructions) |
 | `lory context <path>` | Query full decision context for a code region |
 | `lory constraints <path>` | List active constraints |
 | `lory rejected <path>` | Show previously rejected alternatives |

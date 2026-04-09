@@ -37,6 +37,7 @@ lory directives <path>     # Forward-looking warnings from past authors
 lory stale                 # Detect outdated assumptions
 lory review --base main    # Check changes against decision context
 lory validate --count 5    # Check recent commits for proper format
+lory export [paths]        # Export decision context as JSONL or text
 lory preflight             # Combined pre-PR check (validate+stale+coverage+review)
 ```
 <!-- lory:end -->

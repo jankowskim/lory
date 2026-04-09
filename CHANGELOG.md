@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [v0.0.1] — 2026-04-08
 
 ### Added
-- `lory init` generates `CLAUDE.md` pointer file for Claude Code (references `AGENTS.md`)
+- `lory init` generates `CLAUDE.md` with self-contained lory instructions for Claude Code
 - `lory init --cursorrules` uses `# lory:begin`/`# lory:end` markers for idempotent re-init
 - `max_tokens=0` validation in MCP `lory_context` tool
 - Credential redaction in LLM error sanitization (`sk-`, `Bearer`, `api_key` patterns)
