@@ -1,13 +1,34 @@
 # Contributing to Lory
 
+Thanks for your interest in contributing! This guide covers everything you need to get started.
+
+## How to Contribute
+
+1. **Fork** the repository on GitHub
+2. **Clone** your fork locally
+3. **Create a branch** for your change
+4. **Make your changes** and verify they pass all checks
+5. **Push** to your fork and open a **Pull Request**
+
+If you're new to this workflow, GitHub has a good guide:
+https://docs.github.com/en/get-started/quickstart/contributing-to-projects
+
 ## Development Setup
 
 1. Install Rust via [rustup](https://rustup.rs/) (1.85+ required, 2024 edition)
-2. Clone the repository and build:
+2. Fork the repository
+3. Create a feature branch (`git checkout -b feature/my-feature`)
+4. Make your changes
+5. Add tests for new functionality
+6. Run tests and linter locally
+7. Commit your changes with clear messages
+8. Push to your fork
+9. Open a pull request
 
 ```bash
 git clone https://github.com/jankowskim/lory.git
 cd lory
+git checkout -b feature/my-feature
 cargo build --workspace
 ```
 
@@ -15,7 +36,7 @@ cargo build --workspace
 
 ```bash
 cargo test --workspace
-cargo clippy -- -D warnings
+cargo clippy --workspace -- -D warnings
 cargo fmt --check
 ```
 
@@ -97,3 +118,25 @@ section in `AGENTS.md` for the full template, including required trailers like
 - One logical change per PR
 - All CI checks must pass (fmt, clippy, tests)
 - Reference the spec section in PR descriptions when implementing new features
+- Link the related issue if there is one (e.g., "Fixes #42")
+- Be open to feedback during review
+
+## Reporting Bugs
+
+Open an issue using the **Bug Report** template. Include:
+- What you did (steps to reproduce)
+- What you expected to happen
+- What actually happened
+- Your platform and Rust version (`rustc --version`)
+
+## Suggesting Features
+
+Open an issue using the **Feature Request** template. Describe the problem you're trying to solve before jumping to a solution.
+
+## Questions
+
+For questions that aren't bugs or feature requests, open a GitHub Discussion.
+
+## License
+
+By contributing, you agree that your contributions will be licensed under the [MIT License](LICENSE).
