@@ -278,13 +278,57 @@ Not-tested: Behavior under concurrent backfill sessions
 <!-- lory:end -->
 ";
 
-/// The CLAUDE.md snippet that directs Claude Code to read AGENTS.md.
+/// Self-contained lory instructions for CLAUDE.md.
 ///
-/// Claude Code reads CLAUDE.md automatically at session start but does not
-/// read AGENTS.md. This one-liner ensures the lory workflow is loaded.
+/// Claude Code loads CLAUDE.md automatically at session start but does NOT
+/// read AGENTS.md. A cross-file "Read AGENTS.md" pointer is unreliable
+/// because the agent may skip it. Instead, we inline the full instructions
+/// so Claude Code always has them in context.
+///
+/// Placement matters: the lory section is written first (or prepended) so
+/// it appears at the top of CLAUDE.md where it gets the most attention.
 const CLAUDE_MD_LORY_SECTION: &str = "\
 <!-- lory:begin -->
-Read AGENTS.md before starting any work.
+## Lory — Structured Decision Records
+
+This repository uses [Lory](https://github.com/jankowskim/lory) for structured decision records.
+
+### Before Modifying Code
+
+1. Run `lory context <path>` to understand why the code is shaped this way.
+2. Run `lory rejected <path>` to avoid re-exploring dead ends.
+
+### Commit Format
+
+Every commit must explain WHY, not WHAT. Use Lory trailers:
+
+```
+Short description of WHY this change was made
+
+Constraint: Any rules this change must follow
+Rejected: Alternative approach | why it was rejected
+Confidence: high
+Scope-risk: narrow
+Reversibility: clean
+Directive: Warning for future maintainers
+Tested: What was tested
+Not-tested: What was not tested
+```
+
+Run `lory validate --count 1` after committing to verify format.
+
+### Commands
+
+```bash
+lory context <path>        # Full decision context for a file/directory
+lory constraints <path>    # Active constraints affecting this code
+lory rejected <path>       # Previously rejected alternatives
+lory directives <path>     # Forward-looking warnings from past authors
+lory stale                 # Detect outdated assumptions
+lory review --base main    # Check changes against decision context
+lory validate --count 5    # Check recent commits for proper format
+lory preflight             # Combined pre-PR check (validate+stale+coverage+review)
+```
 <!-- lory:end -->
 ";
 
@@ -292,6 +336,10 @@ Read AGENTS.md before starting any work.
 ///
 /// Uses the same `<!-- lory:begin -->` / `<!-- lory:end -->` markers as
 /// AGENTS.md for idempotent replacement on re-init.
+///
+/// When adding to an existing CLAUDE.md without markers, the lory section
+/// is **prepended** so it appears at the top where it gets the most
+/// attention from Claude Code.
 fn generate_claude_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::LoryError> {
     let claude_path = repo_root.join("CLAUDE.md");
     let existing = match std::fs::read_to_string(&claude_path) {
@@ -310,13 +358,23 @@ fn generate_claude_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
 
     let content = if was_empty {
         CLAUDE_MD_LORY_SECTION.to_string()
-    } else {
+    } else if had_markers {
+        // Replace existing section in place (idempotent).
         lory_core::init::replace_markdown_section(
             &existing,
             LORY_BEGIN_MARKER,
             LORY_END_MARKER,
             CLAUDE_MD_LORY_SECTION,
         )
+    } else {
+        // Prepend to top so the lory section gets maximum attention.
+        let mut content = CLAUDE_MD_LORY_SECTION.to_string();
+        if !content.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push('\n');
+        content.push_str(&existing);
+        content
     };
 
     std::fs::write(&claude_path, &content).map_err(|e| {
@@ -325,11 +383,11 @@ fn generate_claude_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
 
     if !quiet {
         if was_empty {
-            println!("Created CLAUDE.md with pointer to AGENTS.md.");
+            println!("Created CLAUDE.md with lory instructions.");
         } else if had_markers {
             println!("Updated lory section in CLAUDE.md.");
         } else {
-            println!("Appended lory section to CLAUDE.md.");
+            println!("Prepended lory section to CLAUDE.md.");
         }
     }
     Ok(())
