@@ -199,7 +199,7 @@ pub(crate) fn contradiction_score(
 
     for rejection in &atom.rejected {
         let keywords = extract_keywords(&rejection.alternative);
-        if keywords.len() < 8 {
+        if keywords.len() < 3 {
             continue; // Not enough keywords for reliable matching
         }
 

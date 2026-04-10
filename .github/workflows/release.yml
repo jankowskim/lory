@@ -12,8 +12,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  ci:
+    name: Quality Gates
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: Build ${{ matrix.target }}
+    needs: ci
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -77,7 +82,7 @@ jobs:
 
       - name: Install cross
         if: matrix.use_cross
-        run: cargo install cross --git https://github.com/cross-rs/cross
+        run: cargo install cross --git https://github.com/cross-rs/cross --tag v0.2.5
 
       # cmake is needed by aws-lc-sys on some targets
       - name: Install cmake (Ubuntu)

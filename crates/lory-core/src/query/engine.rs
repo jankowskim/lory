@@ -173,10 +173,11 @@ impl QueryEngine {
             .collect();
         if !superseded.is_empty() {
             for sa in &mut scored {
-                sa.score = super::scoring::apply_supersession_penalty(
-                    sa.score,
-                    superseded.contains(&sa.atom.commit_hash),
-                );
+                let is_superseded = superseded.iter().any(|sup_hash| {
+                    sa.atom.commit_hash.starts_with(sup_hash)
+                        || sup_hash.starts_with(&sa.atom.commit_hash)
+                });
+                sa.score = super::scoring::apply_supersession_penalty(sa.score, is_superseded);
             }
         }
 
@@ -1346,5 +1347,60 @@ mod tests {
         let (engine, _dir) = test_engine_with_store();
         let results = engine.directives_batch(&[]).unwrap();
         assert!(results.is_empty());
+    }
+
+    // ── supersession (short-hash prefix matching) ───────────────────
+
+    #[test]
+    fn supersession_penalty_applies_with_short_hash_prefix() {
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let full_hash = "aaa1111bbb2222ccc3333ddd4444eee5555fff666";
+        let short_hash = &full_hash[..7]; // "aaa1111"
+
+        // Atom A: the older commit that will be superseded.
+        let atom_a = TestAtomBuilder::new()
+            .commit_hash(full_hash)
+            .author("Alice", "alice@example.com")
+            .files(&["src/auth/mod.rs"])
+            .days_ago(5)
+            .intent("Original approach")
+            .build();
+
+        // Atom B: the newer commit that supersedes A via a short hash.
+        let atom_b = TestAtomBuilder::new()
+            .commit_hash("bbb9999bbb9999bbb9999bbb9999bbb9999bbb99")
+            .author("Alice", "alice@example.com")
+            .files(&["src/auth/mod.rs"])
+            .days_ago(1)
+            .intent("Better approach that supersedes original")
+            .related(short_hash, RelationshipKind::Supersedes)
+            .build();
+
+        engine.store.insert_atom(&atom_a).unwrap();
+        engine.store.insert_atom(&atom_b).unwrap();
+
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        assert_eq!(result.total_matched, 2);
+
+        let scored_a = result
+            .atoms
+            .iter()
+            .find(|sa| sa.atom.commit_hash == full_hash)
+            .expect("atom A should be in results");
+        let scored_b = result
+            .atoms
+            .iter()
+            .find(|sa| sa.atom.commit_hash.starts_with("bbb9999"))
+            .expect("atom B should be in results");
+
+        // Atom A should have been penalised (lower score than B) because
+        // the short-hash prefix in B's Supersedes trailer matches A's full hash.
+        assert!(
+            scored_a.score < scored_b.score,
+            "superseded atom A ({}) should have a lower score than atom B ({})",
+            scored_a.score,
+            scored_b.score,
+        );
     }
 }

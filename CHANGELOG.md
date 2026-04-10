@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.1.0] — 2026-04-10
+
+### Fixed
+- Supersession detection now uses prefix matching for short commit hashes
+- `PreflightReport::passed()` no longer returns true when all checks error
+- Preflight stale check uses user config instead of defaults
+- `is_gitignore_covered` now recognizes all patterns from `covers_lory_index_db`
+- `drop_and_rebuild` recreates `content_hash` indices that were missing from schema
+- Contradiction detection threshold lowered from 8 to 3 keywords
+
+### Changed
+- Release workflow now runs CI quality gates before building
+- CI now tests against declared MSRV 1.85
+- `cross` installation pinned to v0.2.5 in release workflow
+- AGENTS.md corrected: CLI uses LoryError, not anyhow
+- SECURITY.md updated: email contact references GitHub profile
+- AGENT_GUIDE.md updated: CLAUDE.md uses self-contained instructions
+
 ## [v0.0.1] — 2026-04-08
 
 ### Added

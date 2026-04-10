@@ -238,7 +238,7 @@ pub fn covers_lory_index_db(pattern: &str) -> bool {
 pub fn is_gitignore_covered(existing_content: &str, entry: &str) -> bool {
     existing_content.lines().any(|line| {
         let trimmed = line.trim();
-        trimmed == entry || matches!(trimmed, ".lory/" | ".lory" | ".lory/*")
+        trimmed == entry || covers_lory_index_db(trimmed)
     })
 }
 

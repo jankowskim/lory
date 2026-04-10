@@ -11,7 +11,7 @@
 If you discover a security vulnerability, please report it responsibly:
 
 1. **GitHub Security Advisory** (preferred): Open a [private security advisory](../../security/advisories/new) on this repository.
-2. **Email**: Contact the maintainer directly via the email listed in `Cargo.toml`.
+2. **Email**: Contact the maintainer via the email on their [GitHub profile](https://github.com/jankowskim).
 
 Please do **not** open a public issue for security vulnerabilities.
 

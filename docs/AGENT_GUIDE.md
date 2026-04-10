@@ -12,8 +12,8 @@ lory init
 
 This creates a `.lory/` directory (SQLite index + manifest) and appends a lory
 section to `AGENTS.md` wrapped in `<!-- lory:begin -->` / `<!-- lory:end -->`
-markers. It also generates a `CLAUDE.md` file that points to `AGENTS.md`, so
-Claude Code reads the lory instructions on session start. Running `lory init`
+markers. It also generates a `CLAUDE.md` file with self-contained lory instructions, so
+Claude Code reads them on session start. Running `lory init`
 again updates the section in place (idempotent).
 
 ## What the AGENTS.md Section Looks Like

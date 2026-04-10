@@ -171,6 +171,9 @@ CREATE INDEX IF NOT EXISTS idx_directives_atom_id ON directives(atom_id);
 CREATE INDEX IF NOT EXISTS idx_test_records_atom_id ON test_records(atom_id);
 CREATE INDEX IF NOT EXISTS idx_extensions_atom_id ON extensions(atom_id);
 CREATE INDEX IF NOT EXISTS idx_atoms_timestamp ON atoms(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_constraints_content_hash ON constraints(content_hash);
+CREATE INDEX IF NOT EXISTS idx_rejections_content_hash ON rejections(content_hash);
+CREATE INDEX IF NOT EXISTS idx_directives_content_hash ON directives(content_hash);
 ";
 
 /// All table names for DROP operations.

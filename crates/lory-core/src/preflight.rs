@@ -3,7 +3,6 @@
 //! Runs all checks and returns structured results so CLI and MCP can format
 //! them independently.
 
-use crate::config::StaleConfig;
 use crate::git::parser::GitParser;
 use crate::query::engine::{QueryEngine, QueryOpts};
 use crate::review::ReviewSeverity;
@@ -37,6 +36,10 @@ pub struct PreflightReport {
 impl PreflightReport {
     pub fn passed(&self) -> bool {
         self.total_issues == 0
+            && !self
+                .checks
+                .iter()
+                .any(|c| matches!(c.status, CheckStatus::Err(_)))
     }
 }
 
@@ -83,8 +86,8 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
     match engine.context(".", &QueryOpts::default()) {
         Ok(result) => {
             let atoms: Vec<_> = result.atoms.iter().map(|sa| sa.atom.clone()).collect();
-            let config = StaleConfig::default();
-            let findings = crate::stale::detector::detect_stale(parser, &atoms, &config);
+            let findings =
+                crate::stale::detector::detect_stale(parser, &atoms, &engine.config().stale);
             let count = findings.len() as u32;
             let status = if count == 0 {
                 CheckStatus::Pass

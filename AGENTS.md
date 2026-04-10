@@ -24,7 +24,7 @@ Put logic in `lory-core`, not in the binary crates.
 ## Rust Conventions
 
 - **Edition**: 2024. **MSRV**: 1.85+.
-- **Errors**: `thiserror` in lory-core, `anyhow` in CLI. No `.unwrap()` in library code.
+- **Errors**: `thiserror` in lory-core. Binary crates propagate `LoryError` from core. No `.unwrap()` in library code.
 - **Visibility**: Default `pub(crate)`. Only `pub` for lory-core's public API.
 - **SQL**: Parameterized queries only. Never interpolate user input.
 
