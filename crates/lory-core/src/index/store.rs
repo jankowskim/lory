@@ -27,8 +27,6 @@
 //! ```
 
 use std::collections::HashMap;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -1161,21 +1159,34 @@ struct AtomRow {
     source: String,
 }
 
-/// Compute a content hash for deduplication of constraints, rejections, and directives.
+/// Compute a stable content hash for deduplication of constraints, rejections, and directives.
 ///
-/// The hash is computed over the concatenation of `trailer_type` and the
-/// normalized text (lowercase, trimmed). Uses `DefaultHasher` for speed;
-/// collision resistance is acceptable for dedup purposes since false
+/// Uses FNV-1a (64-bit) which has a fixed public specification, ensuring
+/// hash stability across Rust versions. This is important because hashes
+/// are persisted in the SQLite `content_hash` column.
+///
+/// Collision resistance is acceptable for dedup purposes since false
 /// positives only suppress a duplicate display, not data loss.
-///
-/// NOTE: `DefaultHasher` is not guaranteed stable across Rust versions.
-/// If cross-version hash stability becomes important, replace with SHA-256
-/// (add the `sha2` crate).
 pub(crate) fn compute_content_hash(trailer_type: &str, text: &str) -> String {
-    let mut hasher = DefaultHasher::new();
-    trailer_type.hash(&mut hasher);
-    text.trim().to_lowercase().hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    let normalized = text.trim().to_lowercase();
+    let hash = fnv1a_64(trailer_type.as_bytes(), normalized.as_bytes());
+    format!("{hash:016x}")
+}
+
+/// FNV-1a 64-bit hash over two byte slices.
+///
+/// Implements the well-specified FNV-1a algorithm (see <http://www.isthe.com/chongo/tech/comp/fnv/>).
+/// The output is deterministic and stable across all platforms and compiler versions.
+fn fnv1a_64(a: &[u8], b: &[u8]) -> u64 {
+    const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
+    const FNV_PRIME: u64 = 0x00000100000001B3;
+
+    let mut hash = FNV_OFFSET_BASIS;
+    for &byte in a.iter().chain(b.iter()) {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    hash
 }
 
 /// Escape LIKE wildcards (`%`, `_`, `\`) in user input.
