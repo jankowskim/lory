@@ -30,6 +30,8 @@ use crate::output::short_hash;
 use crate::stale::{StaleFinding, StaleReason};
 
 use crate::git::parser::GitParser;
+use std::collections::HashSet;
+
 use crate::text::extract_keywords;
 
 /// Run all stale detection heuristics against a set of atoms.
@@ -204,9 +206,13 @@ pub(crate) fn contradiction_score(
         }
 
         for (newer, text) in &newer_with_text {
+            let text_words: HashSet<&str> = text
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() > 2)
+                .collect();
             let matched = keywords
                 .iter()
-                .filter(|kw| text.contains(kw.as_str()))
+                .filter(|kw| text_words.contains(kw.as_str()))
                 .count();
             let ratio = matched as f64 / keywords.len() as f64;
 
@@ -490,7 +496,7 @@ mod tests {
     #[test]
     fn contradiction_common_short_words_not_over_matching() {
         // Rejected alternative with common short words should not trigger
-        // contradiction when fewer than 8 keywords are extracted.
+        // contradiction when fewer than 3 keywords are extracted.
         let mut atom = make_atom(200, "aaa1111aaa1111");
         atom.rejected = vec![Rejection {
             alternative: "Use the add method".to_string(),
@@ -499,13 +505,13 @@ mod tests {
 
         // "method" is the only keyword (>= 4 chars, not a stop word).
         // "Use"=3, "the"=stop, "add"=3 → only "method" remains.
-        // With min-8-keyword guard, this is skipped as unreliable.
+        // With min-3-keyword guard, this is skipped as unreliable.
         let mut newer = make_atom(50, "bbb2222bbb2222");
         newer.intent = "Refactor method dispatch".to_string();
 
         let newer_refs = vec![&newer];
         let result = contradiction_score(&atom, &newer_refs);
-        // Only 1 keyword extracted — below the minimum of 8, so no contradiction.
+        // Only 1 keyword extracted — below the minimum of 3, so no contradiction.
         assert!(result.is_none());
     }
 

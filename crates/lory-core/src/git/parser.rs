@@ -783,12 +783,13 @@ fn files_touch_path(files: &[PathBuf], dir_path: &Path) -> bool {
 
 /// Convert a [`git2::Time`] to a [`chrono::DateTime<Utc>`].
 fn git_time_to_chrono(time: &git2::Time) -> chrono::DateTime<chrono::Utc> {
-    // Intentionally fall back to now() for out-of-range timestamps
-    // (e.g., corrupted or far-future commit times).
     chrono::Utc
         .timestamp_opt(time.seconds(), 0)
         .single()
-        .unwrap_or_else(chrono::Utc::now)
+        .unwrap_or_else(|| {
+            tracing::warn!("out-of-range git timestamp {}; using epoch", time.seconds());
+            chrono::DateTime::UNIX_EPOCH
+        })
 }
 
 // ═══════════════════════════════════════════════════════════════════════

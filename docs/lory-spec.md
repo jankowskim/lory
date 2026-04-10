@@ -674,7 +674,7 @@ lory init [--rebuild] [--custom-trailer "Key: description"] [--cursorrules]
 Creates .lory/ directory, builds index from git history, writes manifest.json.
 If --rebuild is passed, drops existing index and rebuilds from scratch.
 Adds .lory/index.db to .gitignore automatically.
-Generates CLAUDE.md (a pointer to AGENTS.md for Claude Code integration).
+Generates CLAUDE.md with self-contained lory instructions for Claude Code integration.
 
 --custom-trailer    Add a custom trailer to manifest.json (format: "Key: description").
                     May be specified multiple times.
@@ -1109,8 +1109,8 @@ would be processed before incurring any cost.
 
 When `lory init` is run in a repository, it appends a clearly delimited section to
 the existing `AGENTS.md` (or creates one if none exists). It also generates a
-`CLAUDE.md` file that points to `AGENTS.md`, so Claude Code reads the lory
-instructions on session start. This section teaches any AI coding agent how to
+`CLAUDE.md` file with self-contained lory instructions, so Claude Code reads them
+on session start. This section teaches any AI coding agent how to
 use lory in that specific repository.
 
 ### 13.1 Design Principles

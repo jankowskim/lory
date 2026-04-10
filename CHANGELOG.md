@@ -69,3 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - TLS 1.2 minimum enforced on LLM API clients
 - Path traversal and absolute path rejection in commit operations
 - Git ref validation against injection patterns (`@{`, `:/`)
+
+[Unreleased]: https://github.com/jankowskim/lory/compare/v0.1.0...HEAD
+[v0.1.0]: https://github.com/jankowskim/lory/compare/v0.0.1...v0.1.0
+[v0.0.1]: https://github.com/jankowskim/lory/releases/tag/v0.0.1

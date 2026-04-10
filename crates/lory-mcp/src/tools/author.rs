@@ -126,10 +126,12 @@ pub fn lory_validate(
     count: usize,
     strict: bool,
 ) -> Result<CallToolResult, McpError> {
-    if count == 0 {
-        return Err(McpError::invalid_params("count must be at least 1", None));
+    if count == 0 || count > MAX_VALIDATE_COUNT {
+        return Err(McpError::invalid_params(
+            format!("count must be between 1 and {MAX_VALIDATE_COUNT}"),
+            None,
+        ));
     }
-    let count = count.min(MAX_VALIDATE_COUNT);
 
     let parser = GitParser::open(repo_root)
         .map_err(|e| McpError::internal_error(format!("failed to open git repo: {e}"), None))?;

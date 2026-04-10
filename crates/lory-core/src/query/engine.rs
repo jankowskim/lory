@@ -477,7 +477,7 @@ fn is_timestamp_stale(
     threshold_days: u64,
 ) -> bool {
     let Ok(ts) = chrono::DateTime::parse_from_rfc3339(timestamp) else {
-        return false;
+        return true; // unparseable = treat as stale (fail-safe)
     };
     let age = now.signed_duration_since(ts.with_timezone(&chrono::Utc));
     age.num_days() > i64::try_from(threshold_days).unwrap_or(i64::MAX)

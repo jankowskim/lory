@@ -6,7 +6,7 @@
 
 [advisories]
 version = 2
-unmaintained = "deny"
+unmaintained = "all"
 
 [licenses]
 allow = [

@@ -3,10 +3,12 @@
 //! The `LoryServer` struct holds shared state and implements `ServerHandler`
 //! via the `#[tool_router]` and `#[tool_handler]` macros from rmcp.
 //!
-//! Each sub-module groups related MCP tools:
+//! 11 tools across 4 sub-modules plus inline definitions:
 //! - `query` — `lory_context`, `lory_constraints`, `lory_rejected`, `lory_directives`
 //! - `analysis` — `lory_stale`, `lory_coverage`
 //! - `author` — `lory_commit`, `lory_validate`
+//! - `review` — `lory_review`
+//! - inline — `lory_preflight`, `lory_export`
 //!
 //! See spec Section 9 (MCP Server Interface).
 
@@ -88,7 +90,7 @@ pub struct ContextParams {
     pub path: String,
     /// Maximum output tokens (default: 4000)
     pub max_tokens: Option<u32>,
-    /// Only include atoms after this ISO date (e.g. 2024-01-15)
+    /// Only include atoms after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
 }
 
@@ -99,7 +101,7 @@ pub struct ConstraintsParams {
     pub path: String,
     /// Include stale constraints (default: false)
     pub include_stale: Option<bool>,
-    /// Only include records after this ISO date (e.g. 2024-01-15)
+    /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
 }
 
@@ -110,7 +112,7 @@ pub struct RejectedParams {
     pub path: String,
     /// Filter rejections by keyword
     pub keyword: Option<String>,
-    /// Only include records after this ISO date (e.g. 2024-01-15)
+    /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
 }
 
@@ -119,7 +121,7 @@ pub struct RejectedParams {
 pub struct DirectivesParams {
     /// File or directory path relative to repo root
     pub path: String,
-    /// Only include records after this ISO date (e.g. 2024-01-15)
+    /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
 }
 
@@ -178,7 +180,7 @@ pub struct CommitParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidateParams {
-    /// Number of recent commits to validate (default: 5)
+    /// Number of recent commits to validate (default: 5, max: 100)
     pub count: Option<usize>,
     /// Enable strict mode with quality checks (default: false)
     pub strict: Option<bool>,
@@ -205,7 +207,7 @@ pub struct PreflightParams {
 pub struct ExportParams {
     /// File or directory path relative to repo root (default: entire repo)
     pub path: Option<String>,
-    /// Only include atoms after this ISO date (e.g. 2024-01-15)
+    /// Only include atoms after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
     /// Output format: "json" for JSONL (default), "human" for readable text
     pub format: Option<String>,
@@ -448,12 +450,15 @@ impl LoryServer {
             lory_core::preflight::run_preflight(&engine, &parser)
         }; // lock drops here
 
-        // In strict mode, if preflight did not pass, return an error.
+        // In strict mode, if preflight did not pass, return a tool-level error
+        // (is_error: true) rather than an MCP protocol error, so the client
+        // still receives the structured report.
         if params.strict.unwrap_or(false) && !report.passed() {
-            return Err(McpError::internal_error(
-                format!("preflight failed: {} issue(s) found", report.total_issues),
-                None,
-            ));
+            let json = serde_json::to_string_pretty(&report)
+                .map_err(|e| McpError::internal_error(format!("serialization error: {e}"), None))?;
+            return Ok(CallToolResult::error(vec![rmcp::model::Content::text(
+                json,
+            )]));
         }
 
         let json = serde_json::to_string_pretty(&report)
@@ -474,6 +479,12 @@ impl LoryServer {
         let query_path = params.path.as_deref().unwrap_or(".");
         let since_dt = query::parse_since(params.since.as_deref())?;
         let format = params.format.as_deref().unwrap_or("json");
+        if !matches!(format, "json" | "human") {
+            return Err(McpError::invalid_params(
+                format!("invalid format '{format}': expected 'json' or 'human'"),
+                None,
+            ));
+        }
 
         let opts = lory_core::query::engine::QueryOpts {
             max_tokens: Some(u32::MAX), // no budget limit for export
@@ -487,8 +498,16 @@ impl LoryServer {
             )]));
         }
 
+        const MAX_EXPORT_ATOMS: usize = 5000;
+        let truncated = result.atoms.len() > MAX_EXPORT_ATOMS;
+        let atoms = if truncated {
+            &result.atoms[..MAX_EXPORT_ATOMS]
+        } else {
+            &result.atoms
+        };
+
         let mut output = String::new();
-        for sa in &result.atoms {
+        for sa in atoms {
             let atom = &sa.atom;
             match format {
                 "json" => {
@@ -525,9 +544,14 @@ impl LoryServer {
             }
         }
 
-        Ok(CallToolResult::success(vec![rmcp::model::Content::text(
-            output.trim_end().to_string(),
-        )]))
+        let mut content = vec![rmcp::model::Content::text(output.trim_end().to_string())];
+        if truncated {
+            content.push(rmcp::model::Content::text(format!(
+                "\n[Note: Results truncated to first {MAX_EXPORT_ATOMS} atoms. \
+                 Specify a path or since filter to narrow the scope.]"
+            )));
+        }
+        Ok(CallToolResult::success(content))
     }
 }
 

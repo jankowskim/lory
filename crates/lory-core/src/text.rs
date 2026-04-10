@@ -22,6 +22,7 @@ fn stop_words() -> &'static HashSet<&'static str> {
 /// Filters out words < 4 chars and stop words. Normalizes hyphens to
 /// underscores for consistent comparison.
 pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
     text.split_whitespace()
         .filter_map(|word| {
             let lower = word.to_lowercase();
@@ -31,6 +32,9 @@ pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
             }
             let normalized = trimmed.replace('-', "_");
             if stop_words().contains(normalized.as_str()) {
+                return None;
+            }
+            if !seen.insert(normalized.clone()) {
                 return None;
             }
             Some(normalized)
