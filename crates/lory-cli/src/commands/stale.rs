@@ -40,9 +40,16 @@ fn parse_threshold(s: &str) -> Result<f64, String> {
 pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
 
-    // Get atoms — either filtered by path or all
-    let atoms = if args.paths.is_empty() {
-        engine.store().all_atoms(None)?
+    // Load atoms via shared core function.
+    // CLI supports multiple paths — merge them, dedup, then run through the
+    // core loader for each path (or all atoms when no paths given).
+    let stale_set = if args.paths.is_empty() {
+        lory_core::stale::load_atoms_for_stale(
+            engine.store(),
+            None,
+            args.older_than_days.map(u64::from),
+            usize::MAX, // CLI does not cap atoms by default
+        )?
     } else {
         let query_paths = super::normalize_query_paths(&args.paths, &repo_root)?;
         let mut all = Vec::new();
@@ -50,22 +57,26 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             all.extend(engine.store().query_by_path(path)?);
         }
         super::sort_dedup_by_key(&mut all, |a| a.commit_hash.clone());
-        all
-    };
-
-    // Apply --older-than filter
-    let atoms = if let Some(days) = args.older_than_days {
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(i64::from(days));
-        atoms.into_iter().filter(|a| a.timestamp < cutoff).collect()
-    } else {
-        atoms
+        // Apply older-than filter and truncation through the same pipeline.
+        // We already loaded atoms, so build the StaleAtomSet manually here
+        // since we pre-merged multiple paths.
+        let atoms = if let Some(days) = args.older_than_days {
+            let cutoff = chrono::Utc::now() - chrono::Duration::days(i64::from(days));
+            all.into_iter().filter(|a| a.timestamp < cutoff).collect()
+        } else {
+            all
+        };
+        lory_core::stale::StaleAtomSet {
+            atoms,
+            truncated: false,
+        }
     };
 
     // Open the git repo for code drift analysis (reuse repo_root from ensure_lory_ready).
     let parser = lory_core::git::parser::GitParser::open(&repo_root)?;
 
     let findings =
-        lory_core::stale::detector::detect_stale(&parser, &atoms, &engine.config().stale);
+        lory_core::stale::detector::detect_stale(&parser, &stale_set.atoms, &engine.config().stale);
 
     // Apply score threshold filter
     let findings: Vec<_> = findings

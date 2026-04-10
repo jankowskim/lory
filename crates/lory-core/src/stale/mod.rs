@@ -66,6 +66,68 @@
 
 pub mod detector;
 
+use crate::LoryAtom;
+use crate::index::IndexError;
+use crate::index::store::IndexStore;
+
+/// Default cap on atoms loaded for whole-repository stale scans.
+///
+/// Prevents unbounded memory/CPU usage when no path filter is specified.
+pub const DEFAULT_MAX_STALE_ATOMS: usize = 1000;
+
+/// Result of loading and filtering atoms for stale detection.
+pub struct StaleAtomSet {
+    /// The atoms that passed all filters (older-than, truncation).
+    pub atoms: Vec<LoryAtom>,
+    /// Whether the result was truncated to `max_atoms`.
+    pub truncated: bool,
+}
+
+/// Load and filter atoms for stale detection.
+///
+/// Performs the shared orchestration that both CLI and MCP need:
+/// 1. Load atoms by path (or all atoms if `path` is `None`)
+/// 2. Apply `older_than_days` pre-filter (keep only atoms older than cutoff)
+/// 3. Truncate to `max_atoms` and set the truncation flag
+///
+/// # Arguments
+///
+/// * `store` — The index store to load atoms from
+/// * `path` — Optional path filter; `None` loads all atoms (capped)
+/// * `older_than_days` — If `Some(d)`, keep only atoms older than `d` days
+/// * `max_atoms` — Maximum number of atoms to return
+pub fn load_atoms_for_stale(
+    store: &IndexStore,
+    path: Option<&str>,
+    older_than_days: Option<u64>,
+    max_atoms: usize,
+) -> Result<StaleAtomSet, IndexError> {
+    // Load atoms by path or all (with SQL-level limit for the all-atoms case)
+    let atoms = match path {
+        Some(p) => store.query_by_path(p)?,
+        None => store.all_atoms(Some(max_atoms))?,
+    };
+
+    // Apply older-than-days pre-filter
+    let atoms = if let Some(days) = older_than_days {
+        #[allow(clippy::cast_possible_wrap)] // days validated by callers
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
+        atoms.into_iter().filter(|a| a.timestamp < cutoff).collect()
+    } else {
+        atoms
+    };
+
+    // Truncate to max_atoms
+    let truncated = atoms.len() > max_atoms;
+    let atoms = if truncated {
+        atoms[..max_atoms].to_vec()
+    } else {
+        atoms
+    };
+
+    Ok(StaleAtomSet { atoms, truncated })
+}
+
 /// A stale detection finding. See spec Section 10.2 for output format.
 ///
 /// Each finding ties a single [`LoryAtom`] to the heuristic that flagged it,

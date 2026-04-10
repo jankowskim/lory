@@ -150,6 +150,30 @@ use std::fmt::Write;
 use crate::LoryAtom;
 use crate::query::engine::{ConstraintResult, DirectiveResult, RejectionResult};
 
+/// Write a single atom in human-readable export format to `out`.
+///
+/// Includes date, short hash, intent, constraints (C:), rejections (R:),
+/// and directives (D:). Used by the export command's "human" format.
+pub fn format_human_atom(out: &mut String, atom: &LoryAtom) {
+    let hash = short_hash(&atom.commit_hash, 7);
+    let date = atom.timestamp.format("%Y-%m-%d");
+    let _ = writeln!(out, "[{date} {hash}] {}", sanitize(&atom.intent));
+    for c in &atom.constraints {
+        let _ = writeln!(out, "  C: {}", sanitize(c));
+    }
+    for r in &atom.rejected {
+        let _ = writeln!(
+            out,
+            "  R: {} \u{2192} {}",
+            sanitize(&r.alternative),
+            sanitize(&r.reason)
+        );
+    }
+    for d in &atom.directives {
+        let _ = writeln!(out, "  D: {}", sanitize(d));
+    }
+}
+
 /// Write a single atom in compact format to `out`.
 ///
 /// When `compacted` is true, a `[compacted]` marker is appended to the header.
