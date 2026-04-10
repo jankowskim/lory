@@ -17,11 +17,15 @@ use lory_core::output::{format_coverage_compact, format_stale_compact, sanitize}
 ///
 /// This variant allows callers to release the engine lock before the
 /// CPU-intensive stale detection runs, reducing mutex contention.
+///
+/// The `threshold` parameter filters findings to only those with a
+/// staleness score >= the given value (matching CLI `--threshold`).
 pub fn lory_stale_from_atoms(
     atoms: &[lory_core::LoryAtom],
     stale_config: &lory_core::config::StaleConfig,
     repo_root: &Path,
     path: Option<&str>,
+    threshold: f64,
 ) -> Result<CallToolResult, McpError> {
     if atoms.is_empty() {
         let msg = match path {
@@ -36,6 +40,12 @@ pub fn lory_stale_from_atoms(
         .map_err(|e| McpError::internal_error(format!("failed to open git repo: {e}"), None))?;
 
     let findings = lory_core::stale::detector::detect_stale(&parser, atoms, stale_config);
+
+    // Apply score threshold filter (matching CLI --threshold behavior)
+    let findings: Vec<_> = findings
+        .into_iter()
+        .filter(|f| f.score >= threshold)
+        .collect();
 
     if findings.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(

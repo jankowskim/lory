@@ -169,3 +169,52 @@ pub enum StaleReason {
     /// Score: `min(1.0, drift_ratio / drift_threshold)`.
     CodeDrift { drift_ratio: f64 },
 }
+
+/// Serializable representation of a stale finding for JSON output.
+///
+/// `StaleFinding` borrows atoms, so it cannot derive `Serialize` directly.
+/// This owned struct provides a clean JSON schema for CLI and MCP output.
+#[derive(Debug, serde::Serialize)]
+pub struct StaleFindingOutput {
+    pub commit_hash: String,
+    pub timestamp: String,
+    pub intent: String,
+    pub score: f64,
+    pub reason: StaleReasonOutput,
+    pub explanation: String,
+}
+
+/// Serializable representation of a stale reason for JSON output.
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "type")]
+pub enum StaleReasonOutput {
+    #[serde(rename = "time_based")]
+    TimeBased { days_old: u64 },
+    #[serde(rename = "contradicted")]
+    Contradicted { by_commit: String },
+    #[serde(rename = "code_drift")]
+    CodeDrift { drift_ratio: f64 },
+}
+
+impl<'a> From<&StaleFinding<'a>> for StaleFindingOutput {
+    fn from(f: &StaleFinding<'a>) -> Self {
+        StaleFindingOutput {
+            commit_hash: f.atom.commit_hash.clone(),
+            timestamp: f.atom.timestamp.to_rfc3339(),
+            intent: f.atom.intent.clone(),
+            score: f.score,
+            reason: match &f.reason {
+                StaleReason::TimeBased { days_old } => StaleReasonOutput::TimeBased {
+                    days_old: *days_old,
+                },
+                StaleReason::Contradicted { by_commit } => StaleReasonOutput::Contradicted {
+                    by_commit: by_commit.clone(),
+                },
+                StaleReason::CodeDrift { drift_ratio } => StaleReasonOutput::CodeDrift {
+                    drift_ratio: *drift_ratio,
+                },
+            },
+            explanation: f.explanation.clone(),
+        }
+    }
+}

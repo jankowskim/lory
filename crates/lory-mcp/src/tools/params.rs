@@ -27,6 +27,8 @@ pub struct ConstraintsParams {
     pub include_stale: Option<bool>,
     /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
+    /// Maximum output tokens
+    pub max_tokens: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -38,6 +40,8 @@ pub struct RejectedParams {
     pub keyword: Option<String>,
     /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
+    /// Maximum output tokens
+    pub max_tokens: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -47,6 +51,8 @@ pub struct DirectivesParams {
     pub path: String,
     /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
+    /// Maximum output tokens
+    pub max_tokens: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -56,6 +62,8 @@ pub struct StaleParams {
     pub path: Option<String>,
     /// Only report items older than this many days (default: 180)
     pub older_than_days: Option<u64>,
+    /// Staleness score threshold (0.0 to 1.0, default: 0.5). Only report findings above this score.
+    pub threshold: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -117,6 +125,8 @@ pub struct ReviewParams {
     pub base: Option<String>,
     /// Review staged changes only (default: false)
     pub staged: Option<bool>,
+    /// Enable strict mode — treat warnings as failures (default: false)
+    pub strict: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -135,4 +145,6 @@ pub struct ExportParams {
     pub since: Option<String>,
     /// Output format: "json" for JSONL (default), "human" for readable text
     pub format: Option<String>,
+    /// Filter by trailer type: "constraint", "rejection", "directive" (default: all)
+    pub trailer_type: Option<String>,
 }

@@ -60,6 +60,18 @@ fn validate_path(path: &str) -> Result<(), McpError> {
     Ok(())
 }
 
+/// Apply a token budget to a `CallToolResult` by truncating its text content.
+fn apply_max_tokens(mut result: CallToolResult, max_tokens: u32) -> CallToolResult {
+    for c in &mut result.content {
+        if let Some(text_content) = c.raw.as_text() {
+            let original = text_content.text.clone();
+            let truncated = lory_core::output::apply_token_budget(original, max_tokens);
+            c.raw = rmcp::model::RawContent::text(truncated);
+        }
+    }
+    result
+}
+
 /// Shared state for the MCP server.
 ///
 /// Holds the query engine, git repo path, and tool router.
@@ -167,7 +179,11 @@ impl LoryServer {
                 since_dt,
             )
         })?;
-        query::format_constraints_result(results, &params.path)
+        let mut result = query::format_constraints_result(results, &params.path)?;
+        if let Some(max_tokens) = params.max_tokens {
+            result = apply_max_tokens(result, max_tokens);
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -194,7 +210,12 @@ impl LoryServer {
         let since_dt = query::parse_since(params.since.as_deref())?;
         let results =
             self.with_engine(|e| e.rejected(&params.path, params.keyword.as_deref(), since_dt))?;
-        query::format_rejected_result(results, &params.path, params.keyword.as_deref())
+        let mut result =
+            query::format_rejected_result(results, &params.path, params.keyword.as_deref())?;
+        if let Some(max_tokens) = params.max_tokens {
+            result = apply_max_tokens(result, max_tokens);
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -211,7 +232,11 @@ impl LoryServer {
         }
         let since_dt = query::parse_since(params.since.as_deref())?;
         let results = self.with_engine(|e| e.directives(&params.path, since_dt))?;
-        query::format_directives_result(results, &params.path)
+        let mut result = query::format_directives_result(results, &params.path)?;
+        if let Some(max_tokens) = params.max_tokens {
+            result = apply_max_tokens(result, max_tokens);
+        }
+        Ok(result)
     }
 
     #[tool(
@@ -240,6 +265,13 @@ impl LoryServer {
                 ));
             }
         }
+        let threshold = params.threshold.unwrap_or(0.5);
+        if !(0.0..=1.0).contains(&threshold) {
+            return Err(McpError::invalid_params(
+                format!("threshold must be between 0.0 and 1.0, got {threshold}"),
+                None,
+            ));
+        }
 
         let max_atoms = lory_core::stale::DEFAULT_MAX_STALE_ATOMS;
 
@@ -262,6 +294,7 @@ impl LoryServer {
             &stale_config,
             &self.repo_root,
             params.path.as_deref(),
+            threshold,
         )?;
 
         if stale_set.truncated {
@@ -388,15 +421,15 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ReviewParams>,
     ) -> Result<CallToolResult, McpError> {
-        {
-            let engine = self.lock_engine()?;
-            review::lory_review(
-                &engine,
-                &self.repo_root,
-                params.base.as_deref(),
-                params.staged.unwrap_or(false),
-            )
-        } // lock drops here
+        let strict = params.strict.unwrap_or(false);
+        let engine = self.lock_engine()?;
+        review::lory_review(
+            &engine,
+            &self.repo_root,
+            params.base.as_deref(),
+            params.staged.unwrap_or(false),
+            strict,
+        )
     }
 
     #[tool(
@@ -453,6 +486,16 @@ impl LoryServer {
                 None,
             ));
         }
+        if let Some(ref tt) = params.trailer_type
+            && !matches!(tt.as_str(), "constraint" | "rejection" | "directive")
+        {
+            return Err(McpError::invalid_params(
+                format!(
+                    "invalid trailer_type '{tt}': expected 'constraint', 'rejection', or 'directive'"
+                ),
+                None,
+            ));
+        }
 
         let opts = lory_core::query::engine::QueryOpts {
             max_tokens: Some(128_000), // large but bounded; MAX_EXPORT_ATOMS caps output
@@ -477,6 +520,20 @@ impl LoryServer {
         let mut output = String::new();
         for sa in atoms {
             let atom = &sa.atom;
+
+            // Apply trailer type filter (matching CLI --trailer-type behavior)
+            if let Some(ref tt) = params.trailer_type {
+                let has_matching = match tt.as_str() {
+                    "constraint" => !atom.constraints.is_empty(),
+                    "rejection" => !atom.rejected.is_empty(),
+                    "directive" => !atom.directives.is_empty(),
+                    _ => true, // validated above, unreachable
+                };
+                if !has_matching {
+                    continue;
+                }
+            }
+
             match format {
                 "json" => {
                     let json = serde_json::to_string(atom).map_err(|e| {
