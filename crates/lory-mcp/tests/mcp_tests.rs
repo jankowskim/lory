@@ -69,6 +69,166 @@ fn lory_commit_path_traversal_in_files_returns_error() {
     let _ = child.wait();
 }
 
+// ── Path traversal defense-in-depth tests (lory-eqsf) ────────────────
+
+#[test]
+fn lory_context_path_traversal_returns_empty() {
+    // ../../etc/passwd should return empty results, not crash.
+    // Core handles this via parameterized SQL — this is defense-in-depth.
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_context","arguments":{"path":"../../etc/passwd"}},"id":50}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    // Should succeed with empty results (core handles traversal safely)
+    assert!(
+        response["result"].is_object(),
+        "expected result (not error) for traversal path: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content");
+    assert!(
+        text.contains("No decision context"),
+        "expected empty result for traversal path: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_constraints_absolute_path_returns_empty() {
+    // /etc/passwd should return empty results, not crash.
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_constraints","arguments":{"path":"/etc/passwd"}},"id":51}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    // Should succeed with empty results (core handles this safely)
+    assert!(
+        response["result"].is_object(),
+        "expected result (not error) for absolute path: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content");
+    assert!(
+        !text.contains("C:"),
+        "should not return constraints for absolute path: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+// ── Oversized input tests (lory-eqsf) ───────────────────────────────
+
+#[test]
+fn lory_commit_oversized_intent_returns_error() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // intent with > 5000 chars should return invalid_params error
+    let big_intent = "x".repeat(5001);
+    let call_msg = format!(
+        r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"name":"lory_commit","arguments":{{"intent":"{big_intent}"}}}},"id":52}}"#
+    );
+    let response = send_and_receive(&mut stdin, &mut stdout, &call_msg);
+
+    assert!(
+        response["error"].is_object(),
+        "expected error for oversized intent: {response}"
+    );
+    let err_msg = response["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains("intent") && err_msg.contains("maximum length"),
+        "error should mention intent max length: {err_msg}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_commit_oversized_body_returns_error() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // body with > 50000 chars should return invalid_params error
+    let big_body = "y".repeat(50001);
+    let call_msg = format!(
+        r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"name":"lory_commit","arguments":{{"intent":"Valid intent","body":"{big_body}"}}}},"id":53}}"#
+    );
+    let response = send_and_receive(&mut stdin, &mut stdout, &call_msg);
+
+    assert!(
+        response["error"].is_object(),
+        "expected error for oversized body: {response}"
+    );
+    let err_msg = response["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains("body") && err_msg.contains("maximum length"),
+        "error should mention body max length: {err_msg}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_rejected_oversized_keyword_returns_error() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // keyword with > 256 chars should return invalid_params error
+    let big_keyword = "z".repeat(257);
+    let call_msg = format!(
+        r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"name":"lory_rejected","arguments":{{"path":"src/","keyword":"{big_keyword}"}}}},"id":54}}"#
+    );
+    let response = send_and_receive(&mut stdin, &mut stdout, &call_msg);
+
+    assert!(
+        response["error"].is_object(),
+        "expected error for oversized keyword: {response}"
+    );
+    let err_msg = response["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains("keyword") && err_msg.contains("maximum length"),
+        "error should mention keyword max length: {err_msg}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
 /// Helper: start lory-mcp as a subprocess in a temp git repo with .lory/ initialized.
 fn start_server(repo_dir: &std::path::Path) -> std::process::Child {
     let bin = assert_cmd::cargo::cargo_bin("lory-mcp");
@@ -100,10 +260,10 @@ fn send_and_receive(
 fn send_notification(stdin: &mut impl Write, msg: &str) {
     writeln!(stdin, "{msg}").expect("write failed");
     stdin.flush().expect("flush failed");
-    // Brief pause for server to process the notification. 500ms accommodates
-    // loaded CI systems. A retry loop is not applicable here because there
-    // is nothing to poll.
-    std::thread::sleep(Duration::from_millis(500));
+    // Intentional short sleep: notifications have no response, so we need a brief
+    // pause to let the server process the message before sending the next request.
+    // A retry loop is not applicable here because there is nothing to poll.
+    std::thread::sleep(Duration::from_millis(100));
 }
 
 /// Helper: initialize the MCP session (required before any tool calls).

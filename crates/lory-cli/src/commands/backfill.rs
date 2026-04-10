@@ -186,6 +186,78 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    /// Minimal wrapper to test `Args` parsing via clap.
+    #[derive(Debug, Parser)]
+    struct TestCli {
+        #[command(flatten)]
+        args: super::Args,
+    }
+
+    // ── --limit validation (custom parse_limit validator) ───────────
+
+    #[test]
+    fn limit_accepts_one() {
+        let cli = TestCli::try_parse_from(["test", "--limit", "1"]).unwrap();
+        assert_eq!(cli.args.limit, Some(1));
+    }
+
+    #[test]
+    fn limit_accepts_midrange() {
+        let cli = TestCli::try_parse_from(["test", "--limit", "250"]).unwrap();
+        assert_eq!(cli.args.limit, Some(250));
+    }
+
+    #[test]
+    fn limit_accepts_max() {
+        let cli = TestCli::try_parse_from(["test", "--limit", "500"]).unwrap();
+        assert_eq!(cli.args.limit, Some(500));
+    }
+
+    #[test]
+    fn limit_rejects_zero() {
+        let result = TestCli::try_parse_from(["test", "--limit", "0"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn limit_rejects_above_max() {
+        let result = TestCli::try_parse_from(["test", "--limit", "501"]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn limit_rejects_non_numeric() {
+        let result = TestCli::try_parse_from(["test", "--limit", "abc"]);
+        assert!(result.is_err());
+    }
+
+    // ── provider default ────────────────────────────────────────────
+
+    #[test]
+    fn provider_defaults_to_anthropic() {
+        let cli = TestCli::try_parse_from(["test"]).unwrap();
+        assert!(matches!(cli.args.provider, super::Provider::Anthropic));
+    }
+
+    #[test]
+    fn provider_accepts_openai() {
+        let cli = TestCli::try_parse_from(["test", "--provider", "openai"]).unwrap();
+        assert!(matches!(cli.args.provider, super::Provider::Openai));
+    }
+
+    // ── limit is optional ───────────────────────────────────────────
+
+    #[test]
+    fn limit_is_none_when_omitted() {
+        let cli = TestCli::try_parse_from(["test"]).unwrap();
+        assert!(cli.args.limit.is_none());
+    }
+}
+
 async fn run_with_provider<P: lory_core::backfill::llm::LlmProvider>(
     engine: &BackfillEngine,
     provider: &P,

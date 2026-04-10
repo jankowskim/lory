@@ -172,3 +172,50 @@ fn print_json(validations: &[CommitValidation], summary: &ValidationSummary, str
         serde_json::to_string_pretty(&output).unwrap_or_default()
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── parse_count ─────────────────────────────────────────────────
+
+    #[test]
+    fn parse_count_accepts_one() {
+        assert_eq!(parse_count("1").unwrap(), 1);
+    }
+
+    #[test]
+    fn parse_count_accepts_midrange() {
+        assert_eq!(parse_count("500").unwrap(), 500);
+    }
+
+    #[test]
+    fn parse_count_accepts_max() {
+        assert_eq!(parse_count("1000").unwrap(), 1000);
+    }
+
+    #[test]
+    fn parse_count_rejects_zero() {
+        let err = parse_count("0").unwrap_err();
+        assert!(err.contains("out of range"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_count_rejects_above_max() {
+        let err = parse_count("1001").unwrap_err();
+        assert!(err.contains("out of range"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_count_rejects_non_numeric() {
+        let err = parse_count("abc").unwrap_err();
+        assert!(err.contains("invalid integer"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_count_rejects_negative() {
+        // Negative values can't parse as usize, so this hits the parse error
+        let err = parse_count("-5").unwrap_err();
+        assert!(err.contains("invalid integer"), "got: {err}");
+    }
+}

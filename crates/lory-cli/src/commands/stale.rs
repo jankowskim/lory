@@ -165,3 +165,140 @@ fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding<'_>
     };
     let _ = writeln!(out, "  Recommendation: {recommendation}");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── parse_threshold ─────────────────────────────────────────────
+
+    #[test]
+    fn parse_threshold_accepts_zero() {
+        assert_eq!(parse_threshold("0.0").unwrap(), 0.0);
+    }
+
+    #[test]
+    fn parse_threshold_accepts_midpoint() {
+        assert_eq!(parse_threshold("0.5").unwrap(), 0.5);
+    }
+
+    #[test]
+    fn parse_threshold_accepts_one() {
+        assert_eq!(parse_threshold("1.0").unwrap(), 1.0);
+    }
+
+    #[test]
+    fn parse_threshold_rejects_negative() {
+        let err = parse_threshold("-0.1").unwrap_err();
+        assert!(err.contains("out of range"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_threshold_rejects_above_one() {
+        let err = parse_threshold("1.1").unwrap_err();
+        assert!(err.contains("out of range"), "got: {err}");
+    }
+
+    #[test]
+    fn parse_threshold_rejects_non_numeric() {
+        let err = parse_threshold("abc").unwrap_err();
+        assert!(err.contains("invalid float"), "got: {err}");
+    }
+
+    // ── format_finding_human ────────────────────────────────────────
+
+    #[test]
+    fn format_finding_shows_contradicted_label() {
+        let atom = lory_core::atom::LoryAtom {
+            commit_hash: "aabbccdd11223344".to_string(),
+            timestamp: chrono::DateTime::parse_from_rfc3339("2024-06-15T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            author: lory_core::atom::Author {
+                name: "Test".to_string(),
+                email: "test@test.com".to_string(),
+            },
+            files_changed: vec![],
+            intent: "Use mutex for thread safety".to_string(),
+            body: None,
+            constraints: vec!["Must hold lock".to_string()],
+            rejected: vec![],
+            confidence: None,
+            scope_risk: None,
+            reversibility: None,
+            directives: vec![],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: lory_core::atom::AtomSource::Trailer,
+        };
+
+        let finding = lory_core::stale::StaleFinding {
+            atom: &atom,
+            score: 0.85,
+            reason: lory_core::stale::StaleReason::Contradicted {
+                by_commit: "deadbeef".to_string(),
+            },
+            explanation: "Newer commit removed the mutex".to_string(),
+        };
+
+        let mut out = String::new();
+        format_finding_human(&mut out, &finding);
+
+        assert!(out.contains("CONTRADICTED"), "missing label: {out}");
+        assert!(out.contains("0.85"), "missing score: {out}");
+        assert!(out.contains("Constraint"), "missing record kind: {out}");
+        assert!(out.contains("2024-06-15"), "missing date: {out}");
+        assert!(
+            out.contains("Review whether the original concern was resolved"),
+            "missing recommendation: {out}"
+        );
+    }
+
+    #[test]
+    fn format_finding_shows_stale_label_for_time_based() {
+        let atom = lory_core::atom::LoryAtom {
+            commit_hash: "1234567890abcdef".to_string(),
+            timestamp: chrono::DateTime::parse_from_rfc3339("2023-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            author: lory_core::atom::Author {
+                name: "Test".to_string(),
+                email: "test@test.com".to_string(),
+            },
+            files_changed: vec![],
+            intent: "Pin dependency to v1".to_string(),
+            body: None,
+            constraints: vec![],
+            rejected: vec![],
+            confidence: None,
+            scope_risk: None,
+            reversibility: None,
+            directives: vec![],
+            tested: vec![],
+            not_tested: vec![],
+            related: vec![],
+            extensions: vec![],
+            source: lory_core::atom::AtomSource::Trailer,
+        };
+
+        let finding = lory_core::stale::StaleFinding {
+            atom: &atom,
+            score: 0.60,
+            reason: lory_core::stale::StaleReason::TimeBased { days_old: 400 },
+            explanation: "Decision is over a year old".to_string(),
+        };
+
+        let mut out = String::new();
+        format_finding_human(&mut out, &finding);
+
+        assert!(out.contains("STALE"), "missing label: {out}");
+        // No constraints/rejected/directives => "Decision"
+        assert!(out.contains("Decision"), "missing record kind: {out}");
+        assert!(
+            out.contains("Verify if this decision still applies"),
+            "missing recommendation: {out}"
+        );
+    }
+}

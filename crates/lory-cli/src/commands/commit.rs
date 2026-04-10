@@ -91,3 +91,54 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    /// Minimal wrapper to test `Args` parsing via clap.
+    #[derive(Debug, Parser)]
+    struct TestCli {
+        #[command(flatten)]
+        args: super::Args,
+    }
+
+    #[test]
+    fn from_json_flag_accepted() {
+        let cli = TestCli::try_parse_from(["test", "--from-json", r#"{"intent":"test"}"#]).unwrap();
+        assert_eq!(cli.args.from_json.as_deref(), Some(r#"{"intent":"test"}"#));
+        assert!(!cli.args.interactive);
+    }
+
+    #[test]
+    fn interactive_flag_accepted() {
+        let cli = TestCli::try_parse_from(["test", "--interactive"]).unwrap();
+        assert!(cli.args.interactive);
+        assert!(cli.args.from_json.is_none());
+    }
+
+    #[test]
+    fn stdin_marker_accepted_for_from_json() {
+        let cli = TestCli::try_parse_from(["test", "--from-json", "-"]).unwrap();
+        assert_eq!(cli.args.from_json.as_deref(), Some("-"));
+    }
+
+    #[test]
+    fn no_flags_parses_successfully() {
+        // clap allows no flags — the run() function enforces the requirement.
+        // This test verifies the error is a runtime check, not a clap constraint.
+        let cli = TestCli::try_parse_from(["test"]).unwrap();
+        assert!(cli.args.from_json.is_none());
+        assert!(!cli.args.interactive);
+    }
+
+    #[test]
+    fn both_flags_can_coexist_at_parse_level() {
+        // clap doesn't enforce mutual exclusion; run() handles the precedence.
+        let cli =
+            TestCli::try_parse_from(["test", "--from-json", r#"{"intent":"x"}"#, "--interactive"])
+                .unwrap();
+        assert!(cli.args.from_json.is_some());
+        assert!(cli.args.interactive);
+    }
+}
