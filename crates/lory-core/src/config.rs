@@ -281,7 +281,7 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
         + w.staleness_penalty_weight;
     if (sum - 1.0).abs() > 0.01 {
         return Err(ConfigError::Validation(format!(
-            "scoring weights must sum to 1.0, got {sum:.2}"
+            "scoring weights must sum to 1.0 (±0.01 tolerance), got {sum:.4}"
         )));
     }
 

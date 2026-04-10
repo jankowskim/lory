@@ -14,8 +14,11 @@
 
 pub mod analysis;
 pub mod author;
+pub mod params;
 pub mod query;
 pub mod review;
+
+pub(crate) use params::*;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -26,8 +29,6 @@ use rmcp::model::{
     CallToolResult, Implementation, ServerCapabilities, ServerInfo, ToolsCapability,
 };
 use rmcp::{ErrorData as McpError, ServerHandler, tool, tool_handler, tool_router};
-use schemars::JsonSchema;
-use serde::Deserialize;
 
 use lory_core::query::engine::QueryEngine;
 
@@ -79,138 +80,6 @@ impl LoryServer {
         let engine = self.lock_engine()?;
         f(&engine).map_err(|e| McpError::internal_error(format!("query error: {e}"), None))
     }
-}
-
-// ── Parameter structs for each tool ─────────────────────────────────
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ContextParams {
-    /// File or directory path relative to repo root
-    pub path: String,
-    /// Maximum output tokens (default: 4000)
-    pub max_tokens: Option<u32>,
-    /// Only include atoms after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
-    pub since: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ConstraintsParams {
-    /// File or directory path relative to repo root
-    pub path: String,
-    /// Include stale constraints (default: false)
-    pub include_stale: Option<bool>,
-    /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
-    pub since: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RejectedParams {
-    /// File or directory path relative to repo root
-    pub path: String,
-    /// Filter rejections by keyword
-    pub keyword: Option<String>,
-    /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
-    pub since: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct DirectivesParams {
-    /// File or directory path relative to repo root
-    pub path: String,
-    /// Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
-    pub since: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StaleParams {
-    /// File or directory path relative to repo root (optional, scans all if omitted)
-    pub path: Option<String>,
-    /// Only report items older than this many days (default: 180)
-    pub older_than_days: Option<u64>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CoverageParams {
-    /// File or directory path relative to repo root (optional, scans all if omitted)
-    pub path: Option<String>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RejectedInput {
-    /// The alternative that was considered
-    pub alternative: String,
-    /// Why it was rejected
-    pub reason: String,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CommitParams {
-    /// WHY this change was made (commit subject line)
-    pub intent: String,
-    /// Extended description
-    pub body: Option<String>,
-    /// Active constraints that influenced this decision
-    pub constraints: Option<Vec<String>>,
-    /// Alternatives considered and rejected
-    pub rejected: Option<Vec<RejectedInput>>,
-    /// Confidence level: low, medium, or high
-    pub confidence: Option<String>,
-    /// Scope risk: narrow, moderate, or wide
-    pub scope_risk: Option<String>,
-    /// Reversibility: clean, migration-needed, or irreversible
-    pub reversibility: Option<String>,
-    /// Forward-looking warnings for future maintainers
-    pub directives: Option<Vec<String>>,
-    /// What was tested
-    pub tested: Option<Vec<String>>,
-    /// What was NOT tested
-    pub not_tested: Option<Vec<String>>,
-    /// Specific files to commit (default: all staged files)
-    pub files: Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ValidateParams {
-    /// Number of recent commits to validate (default: 5, max: 100)
-    pub count: Option<usize>,
-    /// Enable strict mode with quality checks (default: false)
-    pub strict: Option<bool>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewParams {
-    /// Base ref to compare against (default: auto-detect merge base)
-    pub base: Option<String>,
-    /// Review staged changes only (default: false)
-    pub staged: Option<bool>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PreflightParams {
-    /// Enable strict mode — treat warnings as failures (default: false)
-    pub strict: Option<bool>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ExportParams {
-    /// File or directory path relative to repo root (default: entire repo)
-    pub path: Option<String>,
-    /// Only include atoms after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
-    pub since: Option<String>,
-    /// Output format: "json" for JSONL (default), "human" for readable text
-    pub format: Option<String>,
 }
 
 // ── Tool implementations ────────────────────────────────────────────

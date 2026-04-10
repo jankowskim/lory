@@ -65,20 +65,20 @@ fn main() {
     let cli = Cli::parse();
 
     if let Err(e) = run(&cli) {
+        // ReviewViolation is an expected validation outcome, not a crash —
+        // print without the generic "error:" prefix.
+        if matches!(e, lory_core::LoryError::ReviewViolation(_)) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+
         eprintln!("error: {e}");
         let mut source = std::error::Error::source(&e);
         while let Some(cause) = source {
             eprintln!("  caused by: {cause}");
             source = cause.source();
         }
-        // Exit 1 for expected validation/review failures (scripts can distinguish
-        // "issues found" from "lory crashed"). Exit 2 for unexpected errors.
-        let code = if matches!(e, lory_core::LoryError::ReviewViolation(_)) {
-            1
-        } else {
-            2
-        };
-        std::process::exit(code);
+        std::process::exit(2);
     }
 }
 

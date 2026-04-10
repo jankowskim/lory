@@ -216,7 +216,7 @@ pub(crate) fn contradiction_score(
                 .count();
             let ratio = matched as f64 / keywords.len() as f64;
 
-            if ratio >= 0.75 {
+            if ratio >= 0.80 {
                 let short_hash = short_hash(&newer.commit_hash, 7);
                 let detail = format!(
                     "Rejected alternative {:?} was contradicted by {} {:?} (keyword-match confidence: moderate)",
@@ -562,7 +562,7 @@ mod tests {
 
         let mut newer2 = make_atom(50, "ccc3333ccc3333");
         newer2.intent =
-            "Refactor background token refresh periodic timer scheduler logic".to_string();
+            "Refactor background token refresh using periodic timer scheduler rotation".to_string();
 
         let newer_refs = vec![&newer1, &newer2];
         let result = contradiction_score(&atom, &newer_refs);

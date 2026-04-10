@@ -23,8 +23,8 @@ pub struct Args {
     #[arg(long)]
     pub range: Option<String>,
 
-    /// Maximum number of commits to process [default: from config llm.batch_size, typically 10]
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=500))]
+    /// Maximum number of commits to process (1-500) [default: from config llm.batch_size]
+    #[arg(long, value_parser = parse_limit)]
     pub limit: Option<u32>,
 
     /// Dry run — show what would be backfilled without writing notes
@@ -38,6 +38,15 @@ pub struct Args {
     /// LLM provider
     #[arg(long, value_enum, default_value_t = Provider::Anthropic)]
     pub provider: Provider,
+}
+
+/// Parse and validate the commit limit (must be in 1..=500).
+fn parse_limit(s: &str) -> Result<u32, String> {
+    let val: u32 = s.parse().map_err(|e| format!("invalid integer: {e}"))?;
+    if !(1..=500).contains(&val) {
+        return Err(format!("limit {val} is out of range 1..=500"));
+    }
+    Ok(val)
 }
 
 pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
@@ -74,7 +83,12 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
             .collect();
 
         if eligible.is_empty() {
-            eprintln!("No commits to backfill.");
+            let range_desc = args.range.as_deref().unwrap_or("all un-annotated commits");
+            eprintln!(
+                "No commits to backfill (searched {range_desc}, {} candidate(s) examined, {} skipped).",
+                candidates.len(),
+                skipped.len()
+            );
             return Ok(());
         }
 
@@ -131,7 +145,19 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
             .count();
 
         if eligible_count == 0 {
-            eprintln!("No commits to backfill.");
+            let range_desc = args
+                .range
+                .as_deref()
+                .unwrap_or("all un-annotated commits");
+            let skipped_count = candidates
+                .iter()
+                .filter(|c| c.skip_reason.is_some())
+                .count();
+            eprintln!(
+                "No commits to backfill (searched {range_desc}, {} candidate(s) examined, {} skipped).",
+                candidates.len(),
+                skipped_count
+            );
             return Ok(());
         }
 

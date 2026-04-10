@@ -3,7 +3,7 @@
 //! Supports ISO 8601 dates (YYYY-MM-DD), ISO datetimes (YYYY-MM-DDTHH:MM:SS),
 //! and natural language expressions ("yesterday", "2 weeks ago", etc.).
 
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 
 /// Parse a date string that may be ISO 8601 or natural language.
 ///
@@ -13,7 +13,7 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc};
 /// - Natural language: `"today"`, `"yesterday"`, `"last week"`,
 ///   `"last month"`, `"last year"`, `"<N> <unit> ago"`
 ///
-/// Month/year approximations use 30/365 days respectively.
+/// Month/year calculations use calendar arithmetic via chrono::Months.
 pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
     // Try ISO 8601 date
     if let Ok(date) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
@@ -33,8 +33,8 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
         "today" => return Ok(today),
         "yesterday" => return Ok(today - chrono::Duration::days(1)),
         "last week" => return Ok(today - chrono::Duration::weeks(1)),
-        "last month" => return Ok(today - chrono::Duration::days(30)),
-        "last year" => return Ok(today - chrono::Duration::days(365)),
+        "last month" => return Ok(today.checked_sub_months(Months::new(1)).unwrap_or(today)),
+        "last year" => return Ok(today.checked_sub_months(Months::new(12)).unwrap_or(today)),
         _ => {}
     }
 
@@ -49,8 +49,16 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
                 let days = match parts[1].trim_end_matches('s') {
                     "day" => Some(n),
                     "week" => Some(n * 7),
-                    "month" => Some(n * 30),
-                    "year" => Some(n * 365),
+                    "month" => {
+                        return today
+                            .checked_sub_months(Months::new(n as u32))
+                            .ok_or_else(|| format!("date overflow: {n} months ago"));
+                    }
+                    "year" => {
+                        return today
+                            .checked_sub_months(Months::new(n as u32 * 12))
+                            .ok_or_else(|| format!("date overflow: {n} years ago"));
+                    }
                     _ => None,
                 };
                 if let Some(d) = days {

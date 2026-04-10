@@ -9,6 +9,11 @@ const STOP_WORDS_LIST: &[&str] = &[
     "there", "what", "when", "where", "which", "about", "into", "more", "some", "than", "them",
     "then", "these", "would", "could", "should", "does", "each", "other", "also", "just", "only",
     "very", "after", "before",
+    // 3-letter stop words (added when minimum keyword length was lowered to 3)
+    "are", "was", "has", "had", "not", "but", "can", "all", "her", "his", "its", "our", "who",
+    "how", "any", "may", "use", "way", "own", "too", "new", "old", "get", "set", "put", "let",
+    "run", "try", "add", "yet", "now", "say", "got", "did", "few", "big", "one", "two", "per",
+    "via", "due", "etc", "see", "and", "the", "for",
 ];
 
 /// Returns the stop-words set, initialised once on first access.
@@ -43,7 +48,7 @@ pub(crate) fn keyword_matches(kw: &str, corpus_words: &HashSet<&str>) -> bool {
 
 /// Extract significant keywords from a string for matching.
 ///
-/// Filters out words < 4 chars and stop words. Normalizes hyphens to
+/// Filters out words < 3 chars and stop words. Normalizes hyphens to
 /// underscores for consistent comparison.
 pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
     let mut seen = HashSet::new();
@@ -51,7 +56,7 @@ pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
         .filter_map(|word| {
             let lower = word.to_lowercase();
             let trimmed = lower.trim_matches(|c: char| !c.is_alphanumeric());
-            if trimmed.len() < 4 {
+            if trimmed.len() < 3 {
                 return None;
             }
             let normalized = trimmed.replace('-', "_");
@@ -82,7 +87,7 @@ mod tests {
 
     #[test]
     fn short_words_filtered() {
-        // Words < 4 chars are dropped
+        // Words < 3 chars are dropped
         assert!(extract_keywords("if at on to do go is am be").is_empty());
     }
 
@@ -165,5 +170,18 @@ mod tests {
         // though both parts appear in the corpus.
         let corpus: HashSet<&str> = ["go", "fast"].into_iter().collect();
         assert!(!keyword_matches("go_fast", &corpus));
+    }
+
+    #[test]
+    fn three_char_domain_terms_kept() {
+        let kw = extract_keywords("the API uses SQL and TLS for DNS");
+        assert!(kw.contains(&"api".to_string()));
+        assert!(kw.contains(&"sql".to_string()));
+        assert!(kw.contains(&"tls".to_string()));
+        assert!(kw.contains(&"dns".to_string()));
+        // "the" and "and" and "for" are stop words
+        assert!(!kw.contains(&"the".to_string()));
+        assert!(!kw.contains(&"and".to_string()));
+        assert!(!kw.contains(&"for".to_string()));
     }
 }

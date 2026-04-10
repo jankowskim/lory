@@ -45,7 +45,7 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
     let atoms = parser.walk_limited(args.count)?;
 
     if atoms.is_empty() {
-        eprintln!("No commits found.");
+        eprintln!("No commits found (searched last {} commits).", args.count);
         return Ok(());
     }
 
