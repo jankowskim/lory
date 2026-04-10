@@ -131,6 +131,12 @@ mod tests {
         assert_eq!(kw, vec!["timeout", "retry", "config"]);
     }
 
+    #[test]
+    fn extract_keywords_deduplicates() {
+        let kw = extract_keywords("database database migration migration");
+        assert_eq!(kw, vec!["database", "migration"]);
+    }
+
     // ── keyword_matches ─────────────────────────────────────────────
 
     #[test]

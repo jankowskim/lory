@@ -438,11 +438,14 @@ fn lory_review_returns_report() {
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_review","arguments":{"staged":false}},"id":3}"#;
     let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
 
-    // Review may return a result or an error (e.g., no changes to review),
-    // but should not crash or hang.
+    // The test repo has no staged changes, so review should succeed with a
+    // "no changes" message rather than returning an error.
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_review");
     assert!(
-        response["result"].is_object() || response["error"].is_object(),
-        "expected result or error from lory_review: {response}"
+        text.contains("No changes to review"),
+        "expected 'No changes to review' in output: {text}"
     );
 
     drop(stdin);
@@ -549,9 +552,10 @@ fn lory_stale_returns_results() {
     let text = response["result"]["content"][0]["text"]
         .as_str()
         .expect("expected text content from lory_stale");
+    // The commit is seconds old, so nothing should be stale.
     assert!(
-        text.contains("STALE") || text.contains("No stale") || text.contains("stale"),
-        "expected stale-related content in output: {text}"
+        text.contains("No stale constraints found"),
+        "expected 'No stale constraints found' for a fresh repo: {text}"
     );
 
     drop(stdin);

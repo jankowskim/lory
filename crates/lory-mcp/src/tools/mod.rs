@@ -395,6 +395,49 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<CommitParams>,
     ) -> Result<CallToolResult, McpError> {
+        const MAX_COMMIT_ENTRIES: usize = 100;
+
+        if let Some(ref v) = params.constraints {
+            if v.len() > MAX_COMMIT_ENTRIES {
+                return Err(McpError::invalid_params(
+                    format!("constraints exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                    None,
+                ));
+            }
+        }
+        if let Some(ref v) = params.directives {
+            if v.len() > MAX_COMMIT_ENTRIES {
+                return Err(McpError::invalid_params(
+                    format!("directives exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                    None,
+                ));
+            }
+        }
+        if let Some(ref v) = params.tested {
+            if v.len() > MAX_COMMIT_ENTRIES {
+                return Err(McpError::invalid_params(
+                    format!("tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                    None,
+                ));
+            }
+        }
+        if let Some(ref v) = params.not_tested {
+            if v.len() > MAX_COMMIT_ENTRIES {
+                return Err(McpError::invalid_params(
+                    format!("not_tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                    None,
+                ));
+            }
+        }
+        if let Some(ref v) = params.files {
+            if v.len() > MAX_COMMIT_ENTRIES {
+                return Err(McpError::invalid_params(
+                    format!("files exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                    None,
+                ));
+            }
+        }
+
         author::lory_commit(
             &self.repo_root,
             &params.intent,
@@ -490,9 +533,9 @@ impl LoryServer {
         let query_path = params.path.as_deref().unwrap_or(".");
         let since_dt = query::parse_since(params.since.as_deref())?;
         let format = params.format.as_deref().unwrap_or("json");
-        if !matches!(format, "json" | "human") {
+        if !matches!(format, "json" | "human" | "compact") {
             return Err(McpError::invalid_params(
-                format!("invalid format '{format}': expected 'json' or 'human'"),
+                format!("invalid format '{format}': expected 'json', 'human', or 'compact'"),
                 None,
             ));
         }
@@ -531,6 +574,10 @@ impl LoryServer {
                     output.push_str(&json);
                     output.push('\n');
                 }
+                "compact" => {
+                    lory_core::output::format_compact_atom(&mut output, atom, sa.compacted);
+                }
+                // "human" (only remaining match after validation above)
                 _ => {
                     let short = lory_core::output::short_hash(&atom.commit_hash, 7);
                     let date = atom.timestamp.format("%Y-%m-%d");

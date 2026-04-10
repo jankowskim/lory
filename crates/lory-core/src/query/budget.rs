@@ -128,7 +128,7 @@ pub(crate) fn trim_to_budget(atoms: Vec<ScoredAtom>, budget: u32) -> BudgetResul
     for sa in atoms {
         let tok = estimate_tokens(&sa.atom);
         if included_tokens.saturating_add(tok) <= budget {
-            included_tokens += tok;
+            included_tokens = included_tokens.saturating_add(tok);
             included.push(sa);
         } else {
             omitted.push(sa);
