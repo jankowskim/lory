@@ -61,7 +61,10 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, DateError> {
                 });
             }
             if n > 10_000 {
-                return Err(format!("invalid date {s:?}: value {n} is too large"));
+                return Err(DateError::Parse {
+                    input: s.to_string(),
+                    reason: format!("value {n} is too large"),
+                });
             }
             let days = match parts[1].trim_end_matches('s') {
                 "day" => Some(n),
@@ -182,6 +185,6 @@ mod tests {
     fn parse_date_rejects_huge_values() {
         let result = parse_date("999999999 days ago");
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("too large"));
+        assert!(result.unwrap_err().to_string().contains("too large"));
     }
 }
