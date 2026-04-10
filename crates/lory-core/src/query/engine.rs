@@ -454,7 +454,20 @@ impl QueryEngine {
 
         // Deduplicate covered files by path
         all_covered.sort_by(|a, b| a.path.cmp(&b.path));
-        all_covered.dedup_by(|a, b| a.path == b.path);
+        all_covered.dedup_by(|a, b| {
+            if a.path == b.path {
+                // Keep the entry with higher atom_count in b (the survivor)
+                if a.atom_count > b.atom_count {
+                    b.atom_count = a.atom_count;
+                }
+                if a.latest_atom > b.latest_atom {
+                    b.latest_atom = a.latest_atom;
+                }
+                true
+            } else {
+                false
+            }
+        });
 
         all_uncovered.sort();
         all_uncovered.dedup();

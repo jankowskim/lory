@@ -249,7 +249,10 @@ macro_rules! record_query_methods {
 }
 
 impl IndexStore {
-    /// Open or create the Lory index database at `lory_dir/index.db`.
+    /// Open (or create) the SQLite index database at `lory_dir/index.db`.
+    ///
+    /// Note: There is a minor TOCTOU between `create_dir_all` and
+    /// `Connection::open`. This is acceptable for single-user CLI/MCP use.
     ///
     /// Creates the `.lory/` directory if it doesn't exist. Runs schema
     /// creation with `CREATE TABLE IF NOT EXISTS` on every open (idempotent).

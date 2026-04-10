@@ -59,6 +59,8 @@ pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
             if trimmed.len() < 3 {
                 return None;
             }
+            // Normalize hyphens to underscores so compound words like "pre-commit"
+            // match stop-word entries like "pre_commit" regardless of separator.
             let normalized = trimmed.replace('-', "_");
             if stop_words().contains(normalized.as_str()) {
                 return None;

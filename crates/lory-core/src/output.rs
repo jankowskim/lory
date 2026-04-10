@@ -115,7 +115,7 @@ pub fn apply_token_budget(output: String, max_tokens: u32) -> String {
 /// Find the largest byte index `<= pos` that is a char boundary.
 ///
 /// Equivalent to `str::floor_char_boundary` (stable in Rust 1.91+, but our
-/// MSRV is 1.85).
+/// MSRV is 1.88).
 fn floor_char_boundary(s: &str, pos: usize) -> usize {
     if pos >= s.len() {
         return s.len();

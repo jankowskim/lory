@@ -127,7 +127,7 @@ pub fn lory_commit(
     let oid = lory_core::author::commit::create_commit(repo_root, &message, files_slice)
         .map_err(|e| McpError::internal_error(format!("failed to create commit: {e}"), None))?;
 
-    let short_oid = &oid[..7.min(oid.len())];
+    let short_oid = short_hash(&oid, 7);
     Ok(CallToolResult::success(vec![Content::text(format!(
         "Commit created: {short_oid}\nIntent: {intent_clean}"
     ))]))
