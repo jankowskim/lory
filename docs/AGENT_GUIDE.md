@@ -317,7 +317,7 @@ will read `AGENTS.md` rather than parsing `manifest.json`.
     "review": "lory review [--base <ref>|--staged] — check changes against decision context",
     "commit": "lory commit --from-json <json> — create lory-enriched commit",
     "validate": "lory validate [--count <n>] — check recent commits",
-    "export": "lory export [paths] [--since <date>] [--trailer-type <type>] [--format json|human] — export decision context",
+    "export": "lory export [paths] [--since <date>] [--trailer-type <type>] [--format json|human|compact] — export decision context",
     "preflight": "lory preflight [--strict] [--format human|json] — combined pre-PR check"
   },
   "trailer_vocabulary": {

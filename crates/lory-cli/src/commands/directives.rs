@@ -30,7 +30,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let since_dt = super::parse_since(&args.since)?;
 
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
-    let query_paths = super::normalize_query_paths(&args.paths, &repo_root);
+    let query_paths = super::normalize_query_paths(&args.paths, &repo_root)?;
 
     let path_refs: Vec<&str> = query_paths.iter().map(|s| s.as_str()).collect();
     let mut all_results = engine.directives_batch(&path_refs)?;

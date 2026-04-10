@@ -71,9 +71,12 @@ pub(crate) fn sort_dedup_by_key<T, K: Ord>(items: &mut Vec<T>, key_fn: impl Fn(&
 /// Normalize user-supplied paths to be relative to the repo root.
 ///
 /// Resolves `.` and `..` without filesystem access, then strips the repo root prefix.
-pub(crate) fn normalize_query_paths(paths: &[String], repo_root: &Path) -> Vec<String> {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    paths
+pub(crate) fn normalize_query_paths(
+    paths: &[String],
+    repo_root: &Path,
+) -> Result<Vec<String>, lory_core::LoryError> {
+    let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
+    Ok(paths
         .iter()
         .map(|p| {
             let abs = if Path::new(p).is_absolute() {
@@ -88,7 +91,7 @@ pub(crate) fn normalize_query_paths(paths: &[String], repo_root: &Path) -> Vec<S
             // handle prefix vs exact matching instead.
             rel.to_string_lossy().to_string()
         })
-        .collect()
+        .collect())
 }
 
 /// Normalize a path by resolving `.` and `..` components without touching the filesystem.

@@ -20,12 +20,21 @@ pub struct Args {
     pub older_than_days: Option<u32>,
 
     /// Staleness threshold (0.0 to 1.0)
-    #[arg(long, default_value = "0.5")]
+    #[arg(long, default_value = "0.5", value_parser = parse_threshold)]
     pub threshold: f64,
 
     /// Output format
     #[arg(long, value_enum, default_value_t = Format::Human)]
     pub format: Format,
+}
+
+/// Parse and validate the staleness threshold (must be in 0.0..=1.0).
+fn parse_threshold(s: &str) -> Result<f64, String> {
+    let val: f64 = s.parse().map_err(|e| format!("invalid float: {e}"))?;
+    if !(0.0..=1.0).contains(&val) {
+        return Err(format!("threshold {val} is out of range 0.0..=1.0"));
+    }
+    Ok(val)
 }
 
 pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
@@ -35,7 +44,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let atoms = if args.paths.is_empty() {
         engine.store().all_atoms(None)?
     } else {
-        let query_paths = super::normalize_query_paths(&args.paths, &repo_root);
+        let query_paths = super::normalize_query_paths(&args.paths, &repo_root)?;
         let mut all = Vec::new();
         for path in &query_paths {
             all.extend(engine.store().query_by_path(path)?);

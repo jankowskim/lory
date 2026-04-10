@@ -16,7 +16,7 @@ use super::Format;
 #[derive(Debug, clap::Args)]
 pub struct Args {
     /// Number of recent commits to validate
-    #[arg(long, default_value = "5")]
+    #[arg(long, default_value = "5", value_parser = parse_count)]
     pub count: usize,
 
     /// Enable strict mode (quality checks in addition to format checks)
@@ -26,6 +26,15 @@ pub struct Args {
     /// Output format
     #[arg(long, value_enum, default_value = "human")]
     pub format: Format,
+}
+
+/// Parse and validate the commit count (must be in 1..=1000).
+fn parse_count(s: &str) -> Result<usize, String> {
+    let val: usize = s.parse().map_err(|e| format!("invalid integer: {e}"))?;
+    if !(1..=1000).contains(&val) {
+        return Err(format!("count {val} is out of range 1..=1000"));
+    }
+    Ok(val)
 }
 
 pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {

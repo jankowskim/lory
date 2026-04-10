@@ -10,6 +10,13 @@ use lory_core::backfill::engine::{BackfillConfig, BackfillEngine};
 use lory_core::backfill::llm::{AnthropicClient, OpenAIClient};
 use lory_core::output::short_hash;
 
+/// Supported LLM providers for backfill.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum Provider {
+    Anthropic,
+    Openai,
+}
+
 #[derive(Debug, clap::Args)]
 pub struct Args {
     /// Commit range to backfill (e.g., "HEAD~10..HEAD") [default: all un-annotated commits]
@@ -28,9 +35,9 @@ pub struct Args {
     #[arg(long)]
     pub model: Option<String>,
 
-    /// LLM provider: "anthropic" (default) or "openai"
-    #[arg(long, default_value = "anthropic")]
-    pub provider: String,
+    /// LLM provider
+    #[arg(long, value_enum, default_value_t = Provider::Anthropic)]
+    pub provider: Provider,
 }
 
 pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
@@ -134,8 +141,8 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
             .clone()
             .unwrap_or_else(|| config.llm.model.clone());
 
-        match args.provider.as_str() {
-            "anthropic" => {
+        match args.provider {
+            Provider::Anthropic => {
                 let provider = AnthropicClient::from_env(
                     &model,
                     config.llm.api_version.as_deref(),
@@ -144,14 +151,11 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
                 .map_err(lory_core::LoryError::Backfill)?;
                 run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
-            "openai" => {
+            Provider::Openai => {
                 let provider = OpenAIClient::from_env(&model, config.llm.base_url.as_deref())
                     .map_err(lory_core::LoryError::Backfill)?;
                 run_with_provider(&engine, &provider, eligible_count, candidates).await
             }
-            other => Err(lory_core::LoryError::Other(format!(
-                "unknown provider {other:?} (expected \"anthropic\" or \"openai\")"
-            ))),
         }
     })
 }

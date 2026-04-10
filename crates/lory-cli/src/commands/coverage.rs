@@ -28,7 +28,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let query_paths = if args.paths.is_empty() {
         vec![".".to_string()]
     } else {
-        super::normalize_query_paths(&args.paths, &repo_root)
+        super::normalize_query_paths(&args.paths, &repo_root)?
     };
 
     let path_refs: Vec<&str> = query_paths.iter().map(String::as_str).collect();

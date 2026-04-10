@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::TimeZone;
 use git2::{Oid, Sort};
+use tracing::warn;
 
 use crate::atom::{AtomSource, Author, LoryAtom};
 use crate::trailer;
@@ -546,7 +547,10 @@ impl GitParser {
                         .map(|(_note, target)| target)
                         .collect()
                 })
-                .unwrap_or_default()
+                .unwrap_or_else(|e| {
+                    warn!("failed to iterate git notes: {e}");
+                    HashSet::new()
+                })
         } else {
             HashSet::new()
         };
@@ -718,7 +722,10 @@ impl GitParser {
                         .map(|(_note, target)| target)
                         .collect()
                 })
-                .unwrap_or_default()
+                .unwrap_or_else(|e| {
+                    warn!("failed to iterate git notes: {e}");
+                    HashSet::new()
+                })
         } else {
             HashSet::new()
         };

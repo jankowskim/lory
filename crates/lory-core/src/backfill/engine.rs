@@ -223,7 +223,13 @@ impl BackfillEngine {
                 .as_deref()
                 .map(String::from)
                 .or_else(|| batch_diffs.get(&candidate.commit_hash).cloned())
-                .unwrap_or_default();
+                .unwrap_or_else(|| {
+                    warn!(
+                        commit = %candidate.commit_hash,
+                        "no diff text available, falling back to empty string"
+                    );
+                    String::new()
+                });
 
             // Call LLM with retry on rate limit / retryable errors
             let llm_result = call_with_retry(provider, candidate, &diff).await;

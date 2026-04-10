@@ -32,7 +32,7 @@ git checkout -b feature/my-feature
 cargo build --workspace
 ```
 
-3. Verify everything works:
+Verify everything works:
 
 ```bash
 cargo test --workspace

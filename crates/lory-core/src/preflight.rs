@@ -143,8 +143,20 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         )),
         Ok(_) => parser
             .auto_merge_base()
+            .map_err(|e| {
+                tracing::debug!("auto_merge_base failed, skipping review: {e}");
+                e
+            })
             .ok()
-            .and_then(|base| parser.diff_between(&base, "HEAD").ok())
+            .and_then(|base| {
+                parser
+                    .diff_between(&base, "HEAD")
+                    .map_err(|e| {
+                        tracing::debug!("diff_between failed, skipping review: {e}");
+                        e
+                    })
+                    .ok()
+            })
             .filter(|d| !d.file_diffs.is_empty())
             .map(|d| crate::review::checker::run_review(engine, &d, "merge-base", "HEAD")),
         Err(e) => {

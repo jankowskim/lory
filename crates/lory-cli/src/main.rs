@@ -66,6 +66,11 @@ fn main() {
 
     if let Err(e) = run(&cli) {
         eprintln!("error: {e}");
+        let mut source = std::error::Error::source(&e);
+        while let Some(cause) = source {
+            eprintln!("  caused by: {cause}");
+            source = cause.source();
+        }
         // Exit 1 for expected validation/review failures (scripts can distinguish
         // "issues found" from "lory crashed"). Exit 2 for unexpected errors.
         let code = if matches!(e, lory_core::LoryError::ReviewViolation(_)) {

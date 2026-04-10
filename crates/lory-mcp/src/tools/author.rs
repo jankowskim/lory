@@ -39,7 +39,11 @@ pub fn lory_commit(
     not_tested: Option<&[String]>,
     files: Option<&[String]>,
 ) -> Result<CallToolResult, McpError> {
-    let mut builder = CommitBuilder::new().intent(sanitize_line(intent));
+    let intent_clean = sanitize_line(intent);
+    if intent_clean.trim().is_empty() {
+        return Err(McpError::invalid_params("intent must not be empty", None));
+    }
+    let mut builder = CommitBuilder::new().intent(intent_clean);
 
     if let Some(b) = body {
         builder = builder.body(sanitize_text(b));
@@ -122,6 +126,9 @@ pub fn lory_validate(
     count: usize,
     strict: bool,
 ) -> Result<CallToolResult, McpError> {
+    if count == 0 {
+        return Err(McpError::invalid_params("count must be at least 1", None));
+    }
     let count = count.min(MAX_VALIDATE_COUNT);
 
     let parser = GitParser::open(repo_root)

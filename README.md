@@ -122,11 +122,11 @@ Both binaries are thin adapters — all business logic lives in `lory-core`.
 | `lory preflight` | Combined pre-PR check (validate + stale + coverage + review) |
 | `lory stale [paths] [--older-than-days <days>] [--threshold <0.0-1.0>]` | Detect outdated assumptions |
 | `lory review [--base <ref>\|--staged]` | Check changes against decision context and report violations |
-| `lory commit --from-json <json>` | Create a lory-enriched commit |
+| `lory commit --from-json <json> \| --interactive` | Create a lory-enriched commit |
 | `lory validate [--count <n>]` | Check recent commits against the protocol |
 | `lory backfill [--range <rev>] [--limit <n>] [--model <name>] [--provider <name>] [--dry-run]` | Backfill existing commits via LLM (see [Backfill Setup](#backfill-setup)) |
 | `lory doctor` | Diagnose installation health |
-| `lory completions <shell>` | Generate shell completions (bash/zsh/fish) |
+| `lory completions <shell>` | Generate shell completions (bash/zsh/fish/elvish/powershell) |
 
 ### Backfill Setup
 
