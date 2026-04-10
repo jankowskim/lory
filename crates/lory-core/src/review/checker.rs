@@ -113,17 +113,17 @@ pub fn run_review(
                     short_hash(&cr.record.commit_hash, 7),
                     path,
                 );
-                if cr.is_stale {
-                    if let Ok(ts) = chrono::NaiveDate::parse_from_str(
+                if cr.is_stale
+                    && let Ok(ts) = chrono::NaiveDate::parse_from_str(
                         extract_date(&cr.record.timestamp),
                         "%Y-%m-%d",
-                    ) {
-                        let days = (today - ts).num_days();
-                        let _ = write!(
-                            explanation,
-                            " (note: this constraint is {days} days old and may be outdated)"
-                        );
-                    }
+                    )
+                {
+                    let days = (today - ts).num_days();
+                    let _ = write!(
+                        explanation,
+                        " (note: this constraint is {days} days old and may be outdated)"
+                    );
                 }
                 findings.push(ReviewFinding {
                     kind: FindingKind::ConstraintViolation {

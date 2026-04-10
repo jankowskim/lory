@@ -107,10 +107,10 @@ fn print_human(validations: &[CommitValidation], summary: &ValidationSummary, st
 
         // Print failed rules
         for rule in &v.rules {
-            if !rule.passed {
-                if let Some(ref msg) = rule.message {
-                    println!("  - {msg}");
-                }
+            if !rule.passed
+                && let Some(ref msg) = rule.message
+            {
+                println!("  - {msg}");
             }
         }
     }

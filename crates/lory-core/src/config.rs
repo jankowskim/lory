@@ -346,30 +346,27 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
     }
 
     // Validate base_url scheme to prevent SSRF / credential theft via config.
-    if let Some(ref url) = config.llm.base_url {
-        if !(url.starts_with("https://")
+    if let Some(ref url) = config.llm.base_url
+        && !(url.starts_with("https://")
             || url == "http://localhost"
             || url.starts_with("http://localhost/")
             || url.starts_with("http://localhost:"))
-        {
-            return Err(ConfigError::Validation(
-                "llm.base_url must start with https:// (or http://localhost for local dev)"
-                    .to_string(),
-            ));
-        }
+    {
+        return Err(ConfigError::Validation(
+            "llm.base_url must start with https:// (or http://localhost for local dev)".to_string(),
+        ));
     }
 
     // Validate api_version contains only safe header characters.
-    if let Some(ref ver) = config.llm.api_version {
-        if !ver
+    if let Some(ref ver) = config.llm.api_version
+        && !ver
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
-        {
-            return Err(ConfigError::Validation(
-                "llm.api_version must contain only alphanumeric characters, hyphens, and dots"
-                    .to_string(),
-            ));
-        }
+    {
+        return Err(ConfigError::Validation(
+            "llm.api_version must contain only alphanumeric characters, hyphens, and dots"
+                .to_string(),
+        ));
     }
 
     // Validate model string for control characters (fail-fast instead of at request time).

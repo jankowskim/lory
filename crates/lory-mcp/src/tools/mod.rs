@@ -155,13 +155,13 @@ impl LoryServer {
         Parameters(params): Parameters<RejectedParams>,
     ) -> Result<CallToolResult, McpError> {
         const MAX_KEYWORD_LEN: usize = 256;
-        if let Some(ref kw) = params.keyword {
-            if kw.len() > MAX_KEYWORD_LEN {
-                return Err(McpError::invalid_params(
-                    format!("keyword exceeds maximum length ({MAX_KEYWORD_LEN} chars)"),
-                    None,
-                ));
-            }
+        if let Some(ref kw) = params.keyword
+            && kw.len() > MAX_KEYWORD_LEN
+        {
+            return Err(McpError::invalid_params(
+                format!("keyword exceeds maximum length ({MAX_KEYWORD_LEN} chars)"),
+                None,
+            ));
         }
         let since_dt = query::parse_since(params.since.as_deref())?;
         let mut results =
@@ -292,45 +292,45 @@ impl LoryServer {
     ) -> Result<CallToolResult, McpError> {
         const MAX_COMMIT_ENTRIES: usize = 100;
 
-        if let Some(ref v) = params.constraints {
-            if v.len() > MAX_COMMIT_ENTRIES {
-                return Err(McpError::invalid_params(
-                    format!("constraints exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                    None,
-                ));
-            }
+        if let Some(ref v) = params.constraints
+            && v.len() > MAX_COMMIT_ENTRIES
+        {
+            return Err(McpError::invalid_params(
+                format!("constraints exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                None,
+            ));
         }
-        if let Some(ref v) = params.directives {
-            if v.len() > MAX_COMMIT_ENTRIES {
-                return Err(McpError::invalid_params(
-                    format!("directives exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                    None,
-                ));
-            }
+        if let Some(ref v) = params.directives
+            && v.len() > MAX_COMMIT_ENTRIES
+        {
+            return Err(McpError::invalid_params(
+                format!("directives exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                None,
+            ));
         }
-        if let Some(ref v) = params.tested {
-            if v.len() > MAX_COMMIT_ENTRIES {
-                return Err(McpError::invalid_params(
-                    format!("tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                    None,
-                ));
-            }
+        if let Some(ref v) = params.tested
+            && v.len() > MAX_COMMIT_ENTRIES
+        {
+            return Err(McpError::invalid_params(
+                format!("tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                None,
+            ));
         }
-        if let Some(ref v) = params.not_tested {
-            if v.len() > MAX_COMMIT_ENTRIES {
-                return Err(McpError::invalid_params(
-                    format!("not_tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                    None,
-                ));
-            }
+        if let Some(ref v) = params.not_tested
+            && v.len() > MAX_COMMIT_ENTRIES
+        {
+            return Err(McpError::invalid_params(
+                format!("not_tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                None,
+            ));
         }
-        if let Some(ref v) = params.files {
-            if v.len() > MAX_COMMIT_ENTRIES {
-                return Err(McpError::invalid_params(
-                    format!("files exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                    None,
-                ));
-            }
+        if let Some(ref v) = params.files
+            && v.len() > MAX_COMMIT_ENTRIES
+        {
+            return Err(McpError::invalid_params(
+                format!("files exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                None,
+            ));
         }
 
         author::lory_commit(

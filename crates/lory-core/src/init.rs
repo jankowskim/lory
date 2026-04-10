@@ -194,19 +194,18 @@ pub fn replace_markdown_section(
     new_section: &str,
 ) -> String {
     if let (Some(begin), Some(end_start)) = (existing.find(begin_marker), existing.find(end_marker))
+        && begin < end_start
     {
-        if begin < end_start {
-            let end = end_start + end_marker.len();
-            let end = if existing[end..].starts_with('\n') {
-                end + 1
-            } else {
-                end
-            };
-            let mut result = existing[..begin].to_string();
-            result.push_str(new_section);
-            result.push_str(&existing[end..]);
-            return result;
-        }
+        let end = end_start + end_marker.len();
+        let end = if existing[end..].starts_with('\n') {
+            end + 1
+        } else {
+            end
+        };
+        let mut result = existing[..begin].to_string();
+        result.push_str(new_section);
+        result.push_str(&existing[end..]);
+        return result;
     }
 
     // Append at end

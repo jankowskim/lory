@@ -120,15 +120,15 @@ pub fn detect_stale<'a>(
             );
         }
 
-        if best_score > 0.0 {
-            if let Some(reason) = best_reason {
-                findings.push(StaleFinding {
-                    atom,
-                    score: best_score,
-                    reason,
-                    explanation: best_explanation,
-                });
-            }
+        if best_score > 0.0
+            && let Some(reason) = best_reason
+        {
+            findings.push(StaleFinding {
+                atom,
+                score: best_score,
+                reason,
+                explanation: best_explanation,
+            });
         }
     }
 
@@ -280,14 +280,14 @@ fn count_lines_in_tree(
         let path_str = path.to_string_lossy();
         match tree.get_path(std::path::Path::new(path_str.as_ref())) {
             Ok(entry) => {
-                if let Ok(blob) = repo.find_blob(entry.id()) {
-                    if !blob.is_binary() {
-                        #[allow(clippy::naive_bytecount)]
-                        let newlines = blob.content().iter().filter(|&&b| b == b'\n').count();
-                        total += newlines;
-                        if !blob.content().is_empty() && blob.content().last() != Some(&b'\n') {
-                            total += 1;
-                        }
+                if let Ok(blob) = repo.find_blob(entry.id())
+                    && !blob.is_binary()
+                {
+                    #[allow(clippy::naive_bytecount)]
+                    let newlines = blob.content().iter().filter(|&&b| b == b'\n').count();
+                    total += newlines;
+                    if !blob.content().is_empty() && blob.content().last() != Some(&b'\n') {
+                        total += 1;
                     }
                 }
             }

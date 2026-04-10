@@ -416,21 +416,19 @@ impl GitParser {
 
         for name in ["main", "master"] {
             // Try local branch first.
-            if let Ok(branch) = self.repo.find_branch(name, git2::BranchType::Local) {
-                if let Ok(commit) = branch.get().peel_to_commit() {
-                    if let Ok(base) = self.repo.merge_base(head_oid, commit.id()) {
-                        return Ok(base.to_string());
-                    }
-                }
+            if let Ok(branch) = self.repo.find_branch(name, git2::BranchType::Local)
+                && let Ok(commit) = branch.get().peel_to_commit()
+                && let Ok(base) = self.repo.merge_base(head_oid, commit.id())
+            {
+                return Ok(base.to_string());
             }
             // Try remote tracking branch.
             let remote_ref = format!("refs/remotes/origin/{name}");
-            if let Ok(reference) = self.repo.find_reference(&remote_ref) {
-                if let Ok(commit) = reference.peel_to_commit() {
-                    if let Ok(base) = self.repo.merge_base(head_oid, commit.id()) {
-                        return Ok(base.to_string());
-                    }
-                }
+            if let Ok(reference) = self.repo.find_reference(&remote_ref)
+                && let Ok(commit) = reference.peel_to_commit()
+                && let Ok(base) = self.repo.merge_base(head_oid, commit.id())
+            {
+                return Ok(base.to_string());
             }
         }
 
@@ -451,18 +449,18 @@ impl GitParser {
         let mut file_diffs: std::collections::HashMap<String, (String, usize)> =
             std::collections::HashMap::new();
         diff.print(git2::DiffFormat::Patch, |delta, _hunk, line| {
-            if line.origin() == '+' {
-                if let Some(path) = delta.new_file().path() {
-                    let path_str = path.to_string_lossy().to_string();
-                    let entry = file_diffs
-                        .entry(path_str)
-                        .or_insert_with(|| (String::new(), 0));
-                    if entry.1 < MAX_DIFF_LINES_PER_FILE {
-                        // Intentionally fall back to "" for non-UTF8 binary diff lines.
-                        let content = std::str::from_utf8(line.content()).unwrap_or("");
-                        entry.0.push_str(content);
-                        entry.1 += 1;
-                    }
+            if line.origin() == '+'
+                && let Some(path) = delta.new_file().path()
+            {
+                let path_str = path.to_string_lossy().to_string();
+                let entry = file_diffs
+                    .entry(path_str)
+                    .or_insert_with(|| (String::new(), 0));
+                if entry.1 < MAX_DIFF_LINES_PER_FILE {
+                    // Intentionally fall back to "" for non-UTF8 binary diff lines.
+                    let content = std::str::from_utf8(line.content()).unwrap_or("");
+                    entry.0.push_str(content);
+                    entry.1 += 1;
                 }
             }
             true
@@ -577,10 +575,10 @@ impl GitParser {
 
             let files = self.files_changed(&commit)?;
 
-            if let Some(path) = filter_path {
-                if !files_touch_path(&files, path) {
-                    continue;
-                }
+            if let Some(path) = filter_path
+                && !files_touch_path(&files, path)
+            {
+                continue;
             }
 
             let mut atom = Self::commit_to_atom(&commit, files);
@@ -603,10 +601,10 @@ impl GitParser {
                 ))?;
             }
 
-            if let Some(max) = max_atoms {
-                if total_emitted >= max {
-                    break;
-                }
+            if let Some(max) = max_atoms
+                && total_emitted >= max
+            {
+                break;
             }
         }
 
@@ -732,10 +730,10 @@ impl GitParser {
 
         let mut atoms = Vec::new();
         for oid_result in revwalk {
-            if let Some(max) = max_atoms {
-                if atoms.len() >= max {
-                    break;
-                }
+            if let Some(max) = max_atoms
+                && atoms.len() >= max
+            {
+                break;
             }
 
             let oid = oid_result?;

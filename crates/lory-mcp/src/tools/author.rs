@@ -199,10 +199,10 @@ fn format_validation_compact(
         );
 
         for rule in &v.rules {
-            if !rule.passed {
-                if let Some(ref msg) = rule.message {
-                    let _ = writeln!(out, "  - {msg}");
-                }
+            if !rule.passed
+                && let Some(ref msg) = rule.message
+            {
+                let _ = writeln!(out, "  - {msg}");
             }
         }
     }

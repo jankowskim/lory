@@ -41,29 +41,29 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
     // "<N> <unit> ago" pattern
     if let Some(rest) = lower.strip_suffix(" ago") {
         let parts: Vec<&str> = rest.split_whitespace().collect();
-        if parts.len() == 2 {
-            if let Ok(n) = parts[0].parse::<i64>() {
-                if n <= 0 {
-                    return Err(format!("invalid date {s:?}: number must be positive"));
+        if parts.len() == 2
+            && let Ok(n) = parts[0].parse::<i64>()
+        {
+            if n <= 0 {
+                return Err(format!("invalid date {s:?}: number must be positive"));
+            }
+            let days = match parts[1].trim_end_matches('s') {
+                "day" => Some(n),
+                "week" => Some(n * 7),
+                "month" => {
+                    return today
+                        .checked_sub_months(Months::new(n as u32))
+                        .ok_or_else(|| format!("date overflow: {n} months ago"));
                 }
-                let days = match parts[1].trim_end_matches('s') {
-                    "day" => Some(n),
-                    "week" => Some(n * 7),
-                    "month" => {
-                        return today
-                            .checked_sub_months(Months::new(n as u32))
-                            .ok_or_else(|| format!("date overflow: {n} months ago"));
-                    }
-                    "year" => {
-                        return today
-                            .checked_sub_months(Months::new(n as u32 * 12))
-                            .ok_or_else(|| format!("date overflow: {n} years ago"));
-                    }
-                    _ => None,
-                };
-                if let Some(d) = days {
-                    return Ok(today - chrono::Duration::days(d));
+                "year" => {
+                    return today
+                        .checked_sub_months(Months::new(n as u32 * 12))
+                        .ok_or_else(|| format!("date overflow: {n} years ago"));
                 }
+                _ => None,
+            };
+            if let Some(d) = days {
+                return Ok(today - chrono::Duration::days(d));
             }
         }
     }

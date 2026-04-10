@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 - Release workflow now runs CI quality gates before building
-- CI now tests against declared MSRV 1.85
+- CI now tests against declared MSRV 1.88
 - `cross` installation pinned to v0.2.5 in release workflow
 - AGENTS.md corrected: CLI uses LoryError, not anyhow
 - SECURITY.md updated: email contact references GitHub profile

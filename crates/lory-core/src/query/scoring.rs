@@ -162,21 +162,22 @@ pub(crate) fn path_distance(file: &str, query_path: &str) -> f64 {
     let query_parent = Path::new(query).parent().map(|p| p.to_string_lossy());
 
     // Sibling: same parent directory
-    if let (Some(fp), Some(qp)) = (&file_parent, &query_parent) {
-        if !fp.is_empty() && fp == qp {
-            return 0.85;
-        }
+    if let (Some(fp), Some(qp)) = (&file_parent, &query_parent)
+        && !fp.is_empty()
+        && fp == qp
+    {
+        return 0.85;
     }
 
     // Ancestor: query_path is under the file's parent directory
     // e.g., file = "src/lib.rs" (parent = "src"), query = "src/auth/mod.rs"
     // → query starts with file's parent
-    if let Some(fp) = &file_parent {
-        if !fp.is_empty() {
-            let fp_str = fp.as_ref();
-            if query.starts_with(fp_str) && query.as_bytes().get(fp_str.len()) == Some(&b'/') {
-                return 0.7;
-            }
+    if let Some(fp) = &file_parent
+        && !fp.is_empty()
+    {
+        let fp_str = fp.as_ref();
+        if query.starts_with(fp_str) && query.as_bytes().get(fp_str.len()) == Some(&b'/') {
+            return 0.7;
         }
     }
 

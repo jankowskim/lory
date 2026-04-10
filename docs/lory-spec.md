@@ -59,7 +59,7 @@ Lory is a Rust-based CLI tool and optional MCP server that:
 
 | Component | Technology | Rationale |
 |-----------|-----------|-----------|
-| Language | Rust (MSRV 1.85+, 2024 edition) | Single binary, no runtime, fast git operations |
+| Language | Rust (MSRV 1.88+, 2024 edition) | Single binary, no runtime, fast git operations |
 | Git access | `git2` (libgit2) | Direct repo access without shelling out |
 | Database | `rusqlite` (SQLite) | Zero-config embedded DB, single file |
 | CLI framework | `clap` v4 | Derive-based, shell completions, rich help |
