@@ -1468,4 +1468,260 @@ Confidence: low";
         // Single dot should still be allowed (e.g., v1.0.0)
         assert!(GitParser::validate_git_ref("v1.0.0"));
     }
+
+    // ── Test: walk_range ───────────────────────────────────────────────
+
+    #[test]
+    fn walk_range_returns_commits_in_range() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("First\n\nConstraint: c1", &[("a.txt", "aaa")]);
+        test_repo.commit("Second\n\nConstraint: c2", &[("b.txt", "bbb")]);
+        let hash3 = test_repo.commit("Third\n\nConstraint: c3", &[("c.txt", "ccc")]);
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        // HEAD~2..HEAD should include the 2nd and 3rd commits (not the 1st)
+        let atoms = parser.walk_range("HEAD~2..HEAD", None).unwrap();
+
+        assert_eq!(atoms.len(), 2);
+        // Newest first (topological + time sort)
+        assert_eq!(atoms[0].commit_hash, hash3);
+        assert_eq!(atoms[0].intent, "Third");
+    }
+
+    #[test]
+    fn walk_range_rejects_invalid_format() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Init", &[("a.txt", "a")]);
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+
+        // Missing left side
+        assert!(parser.walk_range("..HEAD", None).is_err());
+        // Missing right side
+        assert!(parser.walk_range("HEAD..", None).is_err());
+        // Empty string
+        assert!(parser.walk_range("", None).is_err());
+    }
+
+    #[test]
+    fn walk_range_rejects_triple_dot() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Init", &[("a.txt", "a")]);
+        test_repo.commit("Second", &[("b.txt", "b")]);
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        // "HEAD~1...HEAD" splits on ".." into ["HEAD~1", ".HEAD"]
+        // The ".HEAD" part fails validate_git_ref because ".." was split out,
+        // but actually splitn(2, "..") on "HEAD~1...HEAD" gives ["HEAD~1", ".HEAD"].
+        // ".HEAD" starts with ".", which is allowed by the char check, but let's
+        // just verify it errors.
+        let result = parser.walk_range("HEAD~1...HEAD", None);
+        assert!(result.is_err(), "triple-dot should be rejected");
+    }
+
+    #[test]
+    fn walk_range_with_max_atoms_limits_results() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("First\n\nConstraint: c1", &[("a.txt", "a")]);
+        test_repo.commit("Second\n\nConstraint: c2", &[("b.txt", "b")]);
+        test_repo.commit("Third\n\nConstraint: c3", &[("c.txt", "c")]);
+        test_repo.commit("Fourth\n\nConstraint: c4", &[("d.txt", "d")]);
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let atoms = parser.walk_range("HEAD~3..HEAD", Some(1)).unwrap();
+
+        assert_eq!(atoms.len(), 1, "max_atoms should limit to 1 result");
+    }
+
+    // ── Test: diff_staged ──────────────────────────────────────────────
+
+    #[test]
+    fn diff_staged_returns_staged_changes() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Initial", &[("init.txt", "initial content")]);
+
+        // Stage a new file without committing
+        test_repo.stage_file("new_file.txt", "hello world\n");
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let diff = parser.diff_staged().unwrap();
+
+        assert!(
+            diff.file_diffs.contains_key("new_file.txt"),
+            "staged file should appear in diff, got keys: {:?}",
+            diff.file_diffs.keys().collect::<Vec<_>>()
+        );
+        let content = &diff.file_diffs["new_file.txt"];
+        assert!(
+            content.contains("hello world"),
+            "diff should contain the staged file content"
+        );
+    }
+
+    #[test]
+    fn diff_staged_empty_when_nothing_staged() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Initial", &[("init.txt", "initial content")]);
+
+        // Don't stage anything
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let diff = parser.diff_staged().unwrap();
+
+        assert!(
+            diff.file_diffs.is_empty(),
+            "no staged changes should yield empty diff"
+        );
+    }
+
+    #[test]
+    fn diff_staged_detects_modification_to_existing_file() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Initial", &[("file.txt", "original\n")]);
+
+        // Modify the file and stage it
+        test_repo.stage_file("file.txt", "modified\n");
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let diff = parser.diff_staged().unwrap();
+
+        assert!(
+            diff.file_diffs.contains_key("file.txt"),
+            "modified staged file should appear in diff"
+        );
+        let content = &diff.file_diffs["file.txt"];
+        assert!(
+            content.contains("modified"),
+            "diff should contain the new content"
+        );
+    }
+
+    // ── Test: resolve_review_diff ──────────────────────────────────────
+
+    #[test]
+    fn resolve_review_diff_staged_mode() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Initial", &[("init.txt", "init")]);
+        test_repo.stage_file("staged.txt", "staged content\n");
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let (diff, base_label, head_label) = parser.resolve_review_diff(None, true).unwrap();
+
+        assert_eq!(base_label, "HEAD");
+        assert_eq!(head_label, "staged");
+        assert!(
+            diff.file_diffs.contains_key("staged.txt"),
+            "staged mode should include staged file"
+        );
+    }
+
+    #[test]
+    fn resolve_review_diff_with_base_ref() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Base commit", &[("base.txt", "base")]);
+
+        // Determine the initial branch name from HEAD
+        let head_ref = test_repo.repo.head().unwrap();
+        let initial_branch = head_ref.shorthand().unwrap().to_string();
+
+        // Create a feature branch and add commits
+        test_repo.create_branch("feature");
+        test_repo.checkout_branch("feature");
+        test_repo.commit("Feature work", &[("feature.txt", "feature content")]);
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let (diff, base_label, head_label) = parser
+            .resolve_review_diff(Some(&initial_branch), false)
+            .unwrap();
+
+        assert_eq!(base_label, initial_branch);
+        assert_eq!(head_label, "HEAD");
+        assert!(
+            diff.file_diffs.contains_key("feature.txt"),
+            "diff between base branch and feature HEAD should include feature.txt"
+        );
+    }
+
+    #[test]
+    fn resolve_review_diff_rejects_invalid_base() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Initial", &[("init.txt", "init")]);
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let result = parser.resolve_review_diff(Some("HEAD@{upstream}"), false);
+        assert!(result.is_err(), "invalid ref should be rejected");
+    }
+
+    // ── Test: auto_merge_base ──────────────────────────────────────────
+
+    #[test]
+    fn auto_merge_base_finds_default_branch() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Initial", &[("init.txt", "init")]);
+
+        // Discover what the default branch is (master for libgit2)
+        let head_ref = test_repo.repo.head().unwrap();
+        let default_branch = head_ref.shorthand().unwrap().to_string();
+
+        // Create and switch to a feature branch, then add a commit
+        test_repo.create_branch("feature");
+        test_repo.checkout_branch("feature");
+        test_repo.commit("Feature commit", &[("feature.txt", "feature")]);
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        // auto_merge_base should find the default branch (main or master)
+        let base = parser.auto_merge_base();
+
+        // The default branch must be one that auto_merge_base looks for
+        if default_branch == "main" || default_branch == "master" {
+            assert!(
+                base.is_ok(),
+                "auto_merge_base should find {} branch, got: {:?}",
+                default_branch,
+                base
+            );
+        } else {
+            // If the default branch has an unexpected name, auto_merge_base won't find it
+            assert!(
+                base.is_err(),
+                "auto_merge_base only knows main/master, so {} should fail",
+                default_branch
+            );
+        }
+    }
+
+    #[test]
+    fn auto_merge_base_fails_without_known_branches() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Initial", &[("init.txt", "init")]);
+
+        // Determine the default branch name
+        let head_ref = test_repo.repo.head().unwrap();
+        let default_branch = head_ref.shorthand().unwrap().to_string();
+
+        // If the default branch is "main" or "master", auto_merge_base will succeed
+        // from that branch itself (merge_base of HEAD with HEAD = HEAD).
+        // We need to be on a branch that isn't main/master AND ensure
+        // neither main nor master exist.
+        //
+        // Create a branch with a non-standard name, switch to it,
+        // and delete the default branch.
+        test_repo.create_branch("develop");
+        test_repo.checkout_branch("develop");
+
+        // Delete the default branch (only if it's main or master)
+        if default_branch == "main" || default_branch == "master" {
+            let mut branch = test_repo
+                .repo
+                .find_branch(&default_branch, git2::BranchType::Local)
+                .unwrap();
+            branch.delete().unwrap();
+        }
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let result = parser.auto_merge_base();
+        assert!(
+            result.is_err(),
+            "should fail when no main/master branch exists"
+        );
+    }
 }
