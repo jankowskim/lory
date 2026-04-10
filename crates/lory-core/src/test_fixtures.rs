@@ -345,6 +345,41 @@ impl TestRepo {
             .expect("failed to create note");
     }
 
+    /// Write content to a file and stage it in the index (without committing).
+    ///
+    /// Useful for testing `diff_staged()` and similar pre-commit operations.
+    pub fn stage_file(&self, path: &str, content: &str) {
+        self.write_file(path, content);
+        let mut index = self.repo.index().expect("failed to open index");
+        index
+            .add_path(std::path::Path::new(path))
+            .expect("failed to stage file");
+        index.write().expect("failed to write index");
+    }
+
+    /// Create a new branch pointing at HEAD.
+    pub fn create_branch(&self, name: &str) {
+        let head = self.repo.head().expect("failed to get HEAD");
+        let commit = head.peel_to_commit().expect("failed to peel to commit");
+        self.repo
+            .branch(name, &commit, false)
+            .expect("failed to create branch");
+    }
+
+    /// Check out an existing branch by name.
+    pub fn checkout_branch(&self, name: &str) {
+        let obj = self
+            .repo
+            .revparse_single(&format!("refs/heads/{name}"))
+            .expect("failed to find branch");
+        self.repo
+            .checkout_tree(&obj, None)
+            .expect("failed to checkout tree");
+        self.repo
+            .set_head(&format!("refs/heads/{name}"))
+            .expect("failed to set HEAD");
+    }
+
     /// Create a merge commit combining the current HEAD with another branch tip.
     ///
     /// Returns the merge commit's OID as a hex string.
@@ -394,5 +429,31 @@ impl TestRepo {
         self.repo
             .commit(Some("HEAD"), &sig, &sig, message, &tree, &parents)
             .expect("failed to create commit")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_file_stages_without_committing() {
+        let repo = TestRepo::new();
+        repo.commit("initial", &[("init.txt", "init")]);
+        repo.stage_file("staged.txt", "staged content");
+        // The file should be staged but not committed
+        let statuses = repo.repo.statuses(None).unwrap();
+        let staged_entry = statuses.iter().find(|s| s.path() == Some("staged.txt"));
+        assert!(staged_entry.is_some(), "staged.txt should appear in status");
+    }
+
+    #[test]
+    fn create_and_checkout_branch() {
+        let repo = TestRepo::new();
+        repo.commit("initial", &[("init.txt", "init")]);
+        repo.create_branch("feature");
+        repo.checkout_branch("feature");
+        let head = repo.repo.head().unwrap();
+        assert!(head.shorthand() == Some("feature"));
     }
 }

@@ -322,47 +322,25 @@ fn check_has_confidence(atom: &LoryAtom) -> RuleResult {
 mod tests {
     use super::*;
     use crate::atom::*;
-    use chrono::Utc;
 
     fn make_atom(intent: &str) -> LoryAtom {
-        LoryAtom {
-            commit_hash: "abc1234".to_string(),
-            timestamp: Utc::now(),
-            author: Author {
-                name: "Test".to_string(),
-                email: "test@test.com".to_string(),
-            },
-            files_changed: vec![],
-            intent: intent.to_string(),
-            body: None,
-            constraints: vec![],
-            rejected: vec![],
-            confidence: None,
-            scope_risk: None,
-            reversibility: None,
-            directives: vec![],
-            tested: vec![],
-            not_tested: vec![],
-            related: vec![],
-            extensions: vec![],
-            source: AtomSource::Trailer,
-        }
+        crate::test_fixtures::TestAtomBuilder::new()
+            .intent(intent)
+            .build()
     }
 
     fn make_full_atom() -> LoryAtom {
-        let mut atom = make_atom("Prevent silent session drops during long-running operations");
-        atom.constraints = vec!["Auth service does not support token introspection".to_string()];
-        atom.rejected = vec![Rejection {
-            alternative: "Extend TTL to 24h".to_string(),
-            reason: "security policy".to_string(),
-        }];
-        atom.confidence = Some(Confidence::High);
-        atom.scope_risk = Some(ScopeRisk::Narrow);
-        atom.reversibility = Some(Reversibility::Clean);
-        atom.directives = vec!["Error handling intentionally broad".to_string()];
-        atom.tested = vec!["Token refresh (unit)".to_string()];
-        atom.not_tested = vec!["Cold-start behavior".to_string()];
-        atom
+        crate::test_fixtures::TestAtomBuilder::new()
+            .intent("Prevent silent session drops during long-running operations")
+            .constraints(&["Auth service does not support token introspection"])
+            .rejected(&[("Extend TTL to 24h", "security policy")])
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .reversibility(Reversibility::Clean)
+            .directives(&["Error handling intentionally broad"])
+            .tested(&["Token refresh (unit)"])
+            .not_tested(&["Cold-start behavior"])
+            .build()
     }
 
     // ── Format check tests ──

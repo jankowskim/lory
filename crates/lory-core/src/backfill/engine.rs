@@ -872,6 +872,184 @@ mod tests {
         }
     }
 
+    /// Mock LLM provider that returns `RateLimited` for the first N calls
+    /// per commit, then succeeds with a fixed response.
+    struct RateLimitMockProvider {
+        calls: Mutex<HashMap<String, u32>>,
+        fail_count: u32,
+    }
+
+    impl RateLimitMockProvider {
+        fn new(fail_count: u32) -> Self {
+            Self {
+                calls: Mutex::new(HashMap::new()),
+                fail_count,
+            }
+        }
+    }
+
+    impl LlmProvider for RateLimitMockProvider {
+        async fn analyze_commit(
+            &self,
+            commit_hash: &str,
+            message: &str,
+            _diff: &str,
+            timestamp: &str,
+            author: &str,
+        ) -> Result<LoryAtom, super::super::BackfillError> {
+            let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+            let count = calls.entry(commit_hash.to_string()).or_insert(0);
+            *count += 1;
+            if *count <= self.fail_count {
+                return Err(super::super::BackfillError::RateLimited);
+            }
+            drop(calls);
+
+            let response_text = "Constraint: Generated after retry\nConfidence: medium";
+            let trailers = prompt::parse_llm_response(response_text);
+            let ts = chrono::DateTime::parse_from_rfc3339(timestamp)
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .unwrap_or_else(|_| chrono::Utc::now());
+            let author_parts: Vec<&str> = author.splitn(2, " <").collect();
+            let author_struct = Author {
+                name: author_parts.first().unwrap_or(&"").to_string(),
+                email: author_parts
+                    .get(1)
+                    .map(|e| e.trim_end_matches('>'))
+                    .unwrap_or("")
+                    .to_string(),
+            };
+            prompt::trailers_to_atom(commit_hash, ts, author_struct, vec![], message, &trailers)
+        }
+    }
+
+    // ── Error handling tests ───────────────────────────────────────────
+
+    #[tokio::test]
+    async fn backfill_retries_on_rate_limit_then_succeeds() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+
+        // Fail twice with RateLimited, then succeed on third attempt
+        let mock = RateLimitMockProvider::new(2);
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 1, "should succeed after retries");
+        assert_eq!(result.atoms[0].commit_hash, h1);
+
+        // Verify the mock was called 3 times for this commit
+        let calls = mock.calls.lock().unwrap();
+        assert_eq!(calls[&h1], 3, "should have retried twice then succeeded");
+    }
+
+    #[tokio::test]
+    async fn backfill_gives_up_after_max_rate_limit_retries() {
+        let test_repo = TestRepo::new();
+        let _h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+
+        // Always return RateLimited (exceed MAX_RETRIES)
+        let mock = RateLimitMockProvider::new(10);
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 0, "should give up after max retries");
+        assert!(
+            result.skipped >= 1,
+            "failed commit should be counted as skipped"
+        );
+    }
+
+    #[tokio::test]
+    async fn backfill_partial_batch_failure() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+        let h2 = test_repo.commit("Second commit", &[("b.txt", "bbb")]);
+        let h3 = test_repo.commit("Third commit", &[("c.txt", "ccc")]);
+
+        let mock = MockLlmProvider::new();
+        // h3 processed first (newest), h2 fails, h1 succeeds
+        mock.add_response(&h3, "Constraint: Feature C\nConfidence: high");
+        mock.add_error(
+            &h2,
+            super::super::BackfillError::Llm {
+                provider: "mock".to_string(),
+                status: 500,
+                message: "server error".to_string(),
+                retryable: false,
+            },
+        );
+        mock.add_response(&h1, "Constraint: Feature A\nConfidence: low");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        // Two should succeed, one should fail
+        assert_eq!(result.atoms.len(), 2, "two commits should succeed");
+        assert!(
+            result.skipped >= 1,
+            "one commit should be skipped due to error"
+        );
+        assert_eq!(result.processed, 3, "all three should be processed");
+    }
+
+    #[tokio::test]
+    async fn backfill_handles_empty_diff_commit() {
+        let test_repo = TestRepo::new();
+        // Create an initial commit, then an empty commit (same tree, different message)
+        test_repo.commit("First commit", &[("a.txt", "content")]);
+        // Commit with same file content — diff will be empty
+        let h2 = test_repo.commit("Second commit same content", &[("a.txt", "content")]);
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&h2, "Constraint: No-op change\nConfidence: low");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        // Should not panic or error — empty diffs are handled gracefully
+        let result = engine.run(&mock, None, None).await.unwrap();
+        // The engine processes what it can; the commit may be skipped or processed
+        // depending on whether the diff is truly empty. Either way, no panic.
+        assert!(
+            result.processed + result.skipped >= 1,
+            "engine should handle empty-diff commits without error"
+        );
+    }
+
     #[test]
     fn dry_run_marks_noted_commits_as_skipped() {
         let test_repo = TestRepo::new();
