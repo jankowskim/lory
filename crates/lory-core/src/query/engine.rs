@@ -433,9 +433,15 @@ impl QueryEngine {
     /// Merged coverage across multiple paths.
     ///
     /// Calls [`coverage`](Self::coverage) for each path, deduplicates the
-    /// results, and computes a real `coverage_pct`.  This is the method
-    /// that both the CLI and MCP crate should use so the percentage
-    /// calculation lives in `lory-core` (not in adapter code).
+    /// results, and computes `coverage_pct`.  This is the method that both
+    /// the CLI and MCP crate should use so the calculation lives in
+    /// `lory-core` (not in adapter code).
+    ///
+    /// **Limitation:** The engine only knows about indexed files, so
+    /// `uncovered` is always empty and `coverage_pct` is always 100%
+    /// (when any covered files exist) or 0%.  The CLI `lory coverage`
+    /// command produces a real percentage by merging with the repo file
+    /// list obtained via `git ls-files`.
     pub fn coverage_multi(&self, paths: &[&str]) -> Result<CoverageReport, IndexError> {
         let mut all_covered: Vec<FileCoverage> = Vec::new();
         let mut all_uncovered: Vec<String> = Vec::new();

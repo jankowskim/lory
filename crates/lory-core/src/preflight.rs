@@ -112,20 +112,24 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         }),
     }
 
-    // 3. Coverage
+    // 3. Coverage — check whether any files have decision context.
+    // Note: coverage_multi cannot compute a real percentage because the
+    // engine only sees indexed files (uncovered is always empty).  Instead
+    // of a misleading percentage threshold we check for the presence of
+    // any covered files at all.
     match engine.coverage_multi(&["."]) {
         Ok(report) => {
-            let pct = report.coverage_pct;
-            let status = if pct >= 50.0 {
+            let covered_count = report.covered.len();
+            let status = if covered_count > 0 {
                 CheckStatus::Pass
             } else {
                 CheckStatus::Warn
             };
-            let issue_count = if pct < 50.0 { 1 } else { 0 };
+            let issue_count = if covered_count == 0 { 1 } else { 0 };
             checks.push(CheckResult {
                 name: "coverage",
                 status,
-                detail: format!("{pct:.0}% of files have decision context"),
+                detail: format!("{covered_count} file(s) have decision context"),
                 issue_count,
             });
             total_issues += issue_count;
