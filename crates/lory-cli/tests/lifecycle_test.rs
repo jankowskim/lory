@@ -155,14 +155,8 @@ fn lifecycle_context_json_format() {
     let parsed: serde_json::Value =
         serde_json::from_str(&text).expect("output should be valid JSON");
 
-    assert!(
-        parsed.is_array(),
-        "JSON output should be an array, got: {parsed}"
-    );
-    assert!(
-        !parsed.as_array().unwrap().is_empty(),
-        "JSON array should be non-empty"
-    );
+    let arr = parsed.as_array().expect("JSON output should be an array");
+    assert!(!arr.is_empty(), "JSON array should be non-empty");
 }
 
 // ---------------------------------------------------------------------------
@@ -367,12 +361,9 @@ fn lifecycle_stale_json_format() {
     let parsed: serde_json::Value =
         serde_json::from_str(&text).expect("stale JSON output should be valid JSON");
 
-    assert!(
-        parsed.is_array(),
-        "JSON output should be an array, got: {parsed}"
-    );
-
-    let arr = parsed.as_array().unwrap();
+    let arr = parsed
+        .as_array()
+        .expect("JSON output should be an array");
     assert!(
         !arr.is_empty(),
         "JSON array should be non-empty for a fixture with stale constraints"

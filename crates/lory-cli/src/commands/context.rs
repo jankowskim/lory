@@ -38,14 +38,13 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         since: since_dt,
     };
 
+    // Filter out paths already covered by a broader parent path to avoid
+    // redundant SQL round-trips (e.g. "src/auth/" is covered by "src/").
+    let deduped = dedup_overlapping_paths(&query_paths);
+
     // Query each path and merge results.
-    // TODO(lory-dfrb): When multiple paths overlap (e.g. "src/" and "src/auth/"),
-    // the same atom can be returned by both queries. The post-loop dedup below
-    // handles this by commit_hash, but ideally the QueryEngine would accept
-    // multiple paths in a single call and deduplicate at the query level,
-    // avoiding redundant SQL round-trips and intermediate allocations.
     let mut all_atoms = Vec::new();
-    for path in &query_paths {
+    for path in deduped {
         let result = engine.context(path, &opts)?;
         all_atoms.extend(result.atoms);
     }
@@ -68,4 +67,57 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let scored_refs: Vec<_> = all_atoms.iter().collect();
     println!("{}", format_atoms_scored(&scored_refs, args.format));
     Ok(())
+}
+
+/// Remove paths that are subpaths of other paths in the set.
+/// e.g., `["src/", "src/auth/", "lib/"]` becomes `["src/", "lib/"]`.
+fn dedup_overlapping_paths(paths: &[String]) -> Vec<&str> {
+    let mut sorted: Vec<&str> = paths.iter().map(|s| s.as_str()).collect();
+    sorted.sort();
+    let mut result = Vec::new();
+    for path in &sorted {
+        // Check if this path is already covered by the last accepted path
+        let dominated = result.last().is_some_and(|&parent: &&str| {
+            path.starts_with(parent)
+                && (parent.ends_with('/') || path.as_bytes().get(parent.len()) == Some(&b'/'))
+        });
+        if !dominated {
+            result.push(path);
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dedup_removes_subpaths() {
+        let paths = vec!["src/".into(), "src/auth/".into(), "lib/".into()];
+        let result = dedup_overlapping_paths(&paths);
+        assert_eq!(result, vec!["lib/", "src/"]);
+    }
+
+    #[test]
+    fn dedup_no_overlap() {
+        let paths = vec!["src/".into(), "lib/".into(), "tests/".into()];
+        let result = dedup_overlapping_paths(&paths);
+        assert_eq!(result, vec!["lib/", "src/", "tests/"]);
+    }
+
+    #[test]
+    fn dedup_exact_duplicate() {
+        let paths = vec!["src/".into(), "src/".into()];
+        let result = dedup_overlapping_paths(&paths);
+        assert_eq!(result, vec!["src/"]);
+    }
+
+    #[test]
+    fn dedup_partial_prefix_not_removed() {
+        // "src/a" should NOT dominate "src/ab" (not a directory boundary)
+        let paths = vec!["src/a".into(), "src/ab".into()];
+        let result = dedup_overlapping_paths(&paths);
+        assert_eq!(result, vec!["src/a", "src/ab"]);
+    }
 }

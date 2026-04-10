@@ -100,10 +100,10 @@ fn send_and_receive(
 fn send_notification(stdin: &mut impl Write, msg: &str) {
     writeln!(stdin, "{msg}").expect("write failed");
     stdin.flush().expect("flush failed");
-    // Intentional short sleep: notifications have no response, so we need a brief
-    // pause to let the server process the message before sending the next request.
-    // A retry loop is not applicable here because there is nothing to poll.
-    std::thread::sleep(Duration::from_millis(100));
+    // Brief pause for server to process the notification. 500ms accommodates
+    // loaded CI systems. A retry loop is not applicable here because there
+    // is nothing to poll.
+    std::thread::sleep(Duration::from_millis(500));
 }
 
 /// Helper: initialize the MCP session (required before any tool calls).

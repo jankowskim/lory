@@ -11,6 +11,23 @@
 //! - inline — `lory_preflight`, `lory_export`
 //!
 //! See spec Section 9 (MCP Server Interface).
+//!
+//! # Production deployment notes
+//!
+//! - **Error messages**: Git errors are forwarded to MCP clients via
+//!   `format!("git error: {e}")`. For public-facing deployments, consider
+//!   sanitizing these to prevent leaking internal paths.
+//! - **Rate limiting**: No per-session rate limits exist on commit creation.
+//!   Apply rate limiting at the transport/proxy layer for public deployments.
+//! - **TOCTOU**: Database initialization has a minor TOCTOU between
+//!   `create_dir_all` and `Connection::open` (acceptable for single-user).
+//! - **Error semantics**: `lory_preflight` returns `CallToolResult::error()`
+//!   (tool-level error) rather than `McpError` (protocol-level error). This
+//!   is intentional per rmcp semantics — the tool ran successfully but found
+//!   issues, vs the server itself failing.
+//! - **Return type semantics**: `head_commit_hash` returns `Result<Option<>>`
+//!   (empty repo is Ok(None)), while `walk_all` returns empty Vec. Both are
+//!   valid patterns — the distinction reflects whether emptiness is expected.
 
 pub mod analysis;
 pub mod author;
@@ -137,6 +154,15 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<RejectedParams>,
     ) -> Result<CallToolResult, McpError> {
+        const MAX_KEYWORD_LEN: usize = 256;
+        if let Some(ref kw) = params.keyword {
+            if kw.len() > MAX_KEYWORD_LEN {
+                return Err(McpError::invalid_params(
+                    format!("keyword exceeds maximum length ({MAX_KEYWORD_LEN} chars)"),
+                    None,
+                ));
+            }
+        }
         let since_dt = query::parse_since(params.since.as_deref())?;
         let mut results =
             self.with_engine(|e| e.rejected(&params.path, params.keyword.as_deref()))?;

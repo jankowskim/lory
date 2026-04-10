@@ -39,14 +39,30 @@ pub fn lory_commit(
     not_tested: Option<&[String]>,
     files: Option<&[String]>,
 ) -> Result<CallToolResult, McpError> {
+    const MAX_INTENT_LEN: usize = 5000;
+    const MAX_BODY_LEN: usize = 50000;
+
     let intent_clean = sanitize_line(intent);
     if intent_clean.trim().is_empty() {
         return Err(McpError::invalid_params("intent must not be empty", None));
     }
+    if intent_clean.len() > MAX_INTENT_LEN {
+        return Err(McpError::invalid_params(
+            format!("intent exceeds maximum length ({MAX_INTENT_LEN} chars)"),
+            None,
+        ));
+    }
     let mut builder = CommitBuilder::new().intent(intent_clean.clone());
 
     if let Some(b) = body {
-        builder = builder.body(sanitize_text(b));
+        let body_clean = sanitize_text(b);
+        if body_clean.len() > MAX_BODY_LEN {
+            return Err(McpError::invalid_params(
+                format!("body exceeds maximum length ({MAX_BODY_LEN} chars)"),
+                None,
+            ));
+        }
+        builder = builder.body(body_clean);
     }
 
     if let Some(cs) = constraints {

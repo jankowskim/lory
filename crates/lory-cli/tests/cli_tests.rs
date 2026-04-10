@@ -128,8 +128,8 @@ fn context_format_compact_returns_compact_output() {
 
     let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
     assert!(
-        stdout.contains('['),
-        "Compact format should contain [date hash] prefix, got:\n{stdout}"
+        stdout.contains('[') && stdout.contains(']') && stdout.contains("C:"),
+        "Compact format should contain [date hash] prefix and C: trailer counts, got:\n{stdout}"
     );
 }
 
@@ -192,7 +192,7 @@ fn outside_git_repo_shows_helpful_error() {
         .current_dir(tmp.path())
         .assert()
         .failure()
-        .stderr(predicate::str::contains("error"));
+        .stderr(predicate::str::contains("git init"));
 }
 
 // ---------------------------------------------------------------------------
@@ -272,8 +272,8 @@ fn context_path_with_dotdot_resolves() {
 
     let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
     assert!(
-        stdout.contains('['),
-        "Compact format should contain [date hash] prefix, got:\n{stdout}"
+        stdout.contains('[') && stdout.contains(']') && stdout.contains("C:"),
+        "Compact format should contain [date hash] prefix and C: trailer counts, got:\n{stdout}"
     );
 }
 
@@ -316,7 +316,7 @@ fn context_compact_format_shows_structure() {
 
     let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
     assert!(
-        stdout.contains('[') && stdout.contains(']'),
-        "Compact format should contain [date hash] prefix, got:\n{stdout}"
+        stdout.contains('[') && stdout.contains(']') && stdout.contains("C:"),
+        "Compact format should contain [date hash] prefix and C: trailer counts, got:\n{stdout}"
     );
 }
