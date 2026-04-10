@@ -7,7 +7,7 @@
 use std::fmt;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 /// Errors that can occur during configuration loading.
 #[derive(Debug, thiserror::Error)]
@@ -92,7 +92,8 @@ impl Default for QueryConfig {
 }
 
 /// Stale detection config. See spec Section 10.1.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(deny_unknown_fields)]
 pub struct StaleConfig {
     /// Days after which a constraint is considered potentially stale.
@@ -125,7 +126,8 @@ impl Default for StaleConfig {
 /// - confidence: `0.10`
 /// - `path_distance`: `0.25`
 /// - `staleness_penalty`: `0.15`
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
 #[serde(deny_unknown_fields)]
 pub struct ScoringWeights {
     /// Weight for recency (newer atoms score higher)
