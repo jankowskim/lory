@@ -193,6 +193,24 @@ pub struct ReviewParams {
     pub staged: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreflightParams {
+    /// Enable strict mode — treat warnings as failures (default: false)
+    pub strict: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportParams {
+    /// File or directory path relative to repo root (default: entire repo)
+    pub path: Option<String>,
+    /// Only include atoms after this ISO date (e.g. 2024-01-15)
+    pub since: Option<String>,
+    /// Output format: "json" for JSONL (default), "human" for readable text
+    pub format: Option<String>,
+}
+
 // ── Tool implementations ────────────────────────────────────────────
 
 #[tool_router]
@@ -412,6 +430,104 @@ impl LoryServer {
                 params.staged.unwrap_or(false),
             )
         } // lock drops here
+    }
+
+    #[tool(
+        name = "lory_preflight",
+        description = "Run the combined pre-PR quality gate: validate, stale, coverage, and review. Returns a structured pass/fail report. Call before opening a pull request."
+    )]
+    async fn lory_preflight(
+        &self,
+        Parameters(params): Parameters<PreflightParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let parser = lory_core::git::parser::GitParser::open(&self.repo_root)
+            .map_err(|e| McpError::internal_error(format!("git error: {e}"), None))?;
+
+        let report = {
+            let engine = self.lock_engine()?;
+            lory_core::preflight::run_preflight(&engine, &parser)
+        }; // lock drops here
+
+        // In strict mode, if preflight did not pass, return an error.
+        if params.strict.unwrap_or(false) && !report.passed() {
+            return Err(McpError::internal_error(
+                format!("preflight failed: {} issue(s) found", report.total_issues),
+                None,
+            ));
+        }
+
+        let json = serde_json::to_string_pretty(&report)
+            .map_err(|e| McpError::internal_error(format!("serialization error: {e}"), None))?;
+        Ok(CallToolResult::success(vec![rmcp::model::Content::text(
+            json,
+        )]))
+    }
+
+    #[tool(
+        name = "lory_export",
+        description = "Export decision context as JSONL (one JSON object per line) or human-readable text. Useful for sharing context, archiving, or piping into external tools."
+    )]
+    async fn lory_export(
+        &self,
+        Parameters(params): Parameters<ExportParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let query_path = params.path.as_deref().unwrap_or(".");
+        let since_dt = query::parse_since(params.since.as_deref())?;
+        let format = params.format.as_deref().unwrap_or("json");
+
+        let opts = lory_core::query::engine::QueryOpts {
+            max_tokens: Some(u32::MAX), // no budget limit for export
+            since: since_dt,
+        };
+        let result = self.with_engine(|e| e.context(query_path, &opts))?;
+
+        if result.atoms.is_empty() {
+            return Ok(CallToolResult::success(vec![rmcp::model::Content::text(
+                format!("No decision context found for '{query_path}'."),
+            )]));
+        }
+
+        let mut output = String::new();
+        for sa in &result.atoms {
+            let atom = &sa.atom;
+            match format {
+                "json" => {
+                    let json = serde_json::to_string(atom).map_err(|e| {
+                        McpError::internal_error(
+                            format!("JSON serialization failed for {}: {e}", atom.commit_hash),
+                            None,
+                        )
+                    })?;
+                    output.push_str(&json);
+                    output.push('\n');
+                }
+                _ => {
+                    let short = lory_core::output::short_hash(&atom.commit_hash, 7);
+                    let date = atom.timestamp.format("%Y-%m-%d");
+                    output.push_str(&format!(
+                        "[{date} {short}] {}\n",
+                        lory_core::output::sanitize(&atom.intent)
+                    ));
+                    for c in &atom.constraints {
+                        output.push_str(&format!("  C: {}\n", lory_core::output::sanitize(c)));
+                    }
+                    for r in &atom.rejected {
+                        output.push_str(&format!(
+                            "  R: {} \u{2192} {}\n",
+                            lory_core::output::sanitize(&r.alternative),
+                            lory_core::output::sanitize(&r.reason)
+                        ));
+                    }
+                    for d in &atom.directives {
+                        output.push_str(&format!("  D: {}\n", lory_core::output::sanitize(d)));
+                    }
+                }
+            }
+        }
+
+        Ok(CallToolResult::success(vec![rmcp::model::Content::text(
+            output.trim_end().to_string(),
+        )]))
     }
 }
 

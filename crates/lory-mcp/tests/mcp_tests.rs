@@ -193,7 +193,7 @@ fn server_starts_and_responds_to_initialize() {
 }
 
 #[test]
-fn server_lists_all_nine_tools() {
+fn server_lists_all_eleven_tools() {
     let dir = setup_test_repo();
     let mut child = start_server(dir.path());
 
@@ -208,7 +208,7 @@ fn server_lists_all_nine_tools() {
     let tools = response["result"]["tools"]
         .as_array()
         .expect("tools should be array");
-    assert_eq!(tools.len(), 9, "expected 9 tools, got {}", tools.len());
+    assert_eq!(tools.len(), 11, "expected 11 tools, got {}", tools.len());
 
     // Verify all expected tool names
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -221,6 +221,8 @@ fn server_lists_all_nine_tools() {
     assert!(names.contains(&"lory_commit"));
     assert!(names.contains(&"lory_validate"));
     assert!(names.contains(&"lory_review"));
+    assert!(names.contains(&"lory_preflight"));
+    assert!(names.contains(&"lory_export"));
 
     // Each tool should have description and inputSchema
     for tool in tools {
