@@ -49,6 +49,17 @@ use rmcp::{ErrorData as McpError, ServerHandler, tool, tool_handler, tool_router
 
 use lory_core::query::engine::QueryEngine;
 
+/// Validate that a path parameter is relative and free of traversal components.
+fn validate_path(path: &str) -> Result<(), McpError> {
+    if path.contains("..") || path.starts_with('/') {
+        return Err(McpError::invalid_params(
+            "path must be relative and must not contain '..'",
+            None,
+        ));
+    }
+    Ok(())
+}
+
 /// Shared state for the MCP server.
 ///
 /// Holds the query engine, git repo path, and tool router.
@@ -111,6 +122,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ContextParams>,
     ) -> Result<CallToolResult, McpError> {
+        validate_path(&params.path)?;
         let since_dt = query::parse_since(params.since.as_deref())?;
         if let Some(0) = params.max_tokens {
             return Err(McpError::invalid_params("max_tokens must be >= 1", None));
@@ -133,6 +145,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ConstraintsParams>,
     ) -> Result<CallToolResult, McpError> {
+        validate_path(&params.path)?;
         let since_dt = query::parse_since(params.since.as_deref())?;
         let mut results = self
             .with_engine(|e| e.constraints(&params.path, params.include_stale.unwrap_or(false)))?;
@@ -154,6 +167,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<RejectedParams>,
     ) -> Result<CallToolResult, McpError> {
+        validate_path(&params.path)?;
         const MAX_KEYWORD_LEN: usize = 256;
         if let Some(ref kw) = params.keyword
             && kw.len() > MAX_KEYWORD_LEN
@@ -184,6 +198,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<DirectivesParams>,
     ) -> Result<CallToolResult, McpError> {
+        validate_path(&params.path)?;
         let since_dt = query::parse_since(params.since.as_deref())?;
         let mut results = self.with_engine(|e| e.directives(&params.path))?;
         if let Some(since) = since_dt {
@@ -204,6 +219,9 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<StaleParams>,
     ) -> Result<CallToolResult, McpError> {
+        if let Some(ref p) = params.path {
+            validate_path(p)?;
+        }
         // Limit atom count when scanning the whole repository to avoid
         // unbounded memory/CPU usage (see beads issue lory-ajj).
         const MAX_STALE_ATOMS: usize = 1000;
@@ -277,6 +295,9 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<CoverageParams>,
     ) -> Result<CallToolResult, McpError> {
+        if let Some(ref p) = params.path {
+            validate_path(p)?;
+        }
         let query_path = params.path.as_deref().unwrap_or("");
         let report = self.with_engine(|e| e.coverage_multi(&[query_path]))?;
         analysis::format_coverage_result(report, params.path.as_deref())
@@ -321,6 +342,14 @@ impl LoryServer {
         {
             return Err(McpError::invalid_params(
                 format!("not_tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
+                None,
+            ));
+        }
+        if let Some(ref v) = params.rejected
+            && v.len() > MAX_COMMIT_ENTRIES
+        {
+            return Err(McpError::invalid_params(
+                format!("rejected exceeds max length ({MAX_COMMIT_ENTRIES})"),
                 None,
             ));
         }
@@ -425,6 +454,9 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ExportParams>,
     ) -> Result<CallToolResult, McpError> {
+        if let Some(ref p) = params.path {
+            validate_path(p)?;
+        }
         let query_path = params.path.as_deref().unwrap_or(".");
         let since_dt = query::parse_since(params.since.as_deref())?;
         let format = params.format.as_deref().unwrap_or("json");

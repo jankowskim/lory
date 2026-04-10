@@ -73,8 +73,7 @@ fn lory_commit_path_traversal_in_files_returns_error() {
 
 #[test]
 fn lory_context_path_traversal_returns_empty() {
-    // ../../etc/passwd should return empty results, not crash.
-    // Core handles this via parameterized SQL — this is defense-in-depth.
+    // ../../etc/passwd should be rejected at the MCP boundary.
     let dir = setup_test_repo();
     let mut child = start_server(dir.path());
 
@@ -86,17 +85,17 @@ fn lory_context_path_traversal_returns_empty() {
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_context","arguments":{"path":"../../etc/passwd"}},"id":50}"#;
     let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
 
-    // Should succeed with empty results (core handles traversal safely)
+    // Should return a protocol error rejecting the traversal path
     assert!(
-        response["result"].is_object(),
-        "expected result (not error) for traversal path: {response}"
+        response["error"].is_object(),
+        "expected error for traversal path: {response}"
     );
-    let text = response["result"]["content"][0]["text"]
+    let msg = response["error"]["message"]
         .as_str()
-        .expect("expected text content");
+        .expect("expected error message");
     assert!(
-        text.contains("No decision context"),
-        "expected empty result for traversal path: {text}"
+        msg.contains("must be relative"),
+        "expected path validation error: {msg}"
     );
 
     drop(stdin);
@@ -105,7 +104,7 @@ fn lory_context_path_traversal_returns_empty() {
 
 #[test]
 fn lory_constraints_absolute_path_returns_empty() {
-    // /etc/passwd should return empty results, not crash.
+    // /etc/passwd should be rejected at the MCP boundary.
     let dir = setup_test_repo();
     let mut child = start_server(dir.path());
 
@@ -117,17 +116,17 @@ fn lory_constraints_absolute_path_returns_empty() {
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_constraints","arguments":{"path":"/etc/passwd"}},"id":51}"#;
     let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
 
-    // Should succeed with empty results (core handles this safely)
+    // Should return a protocol error rejecting the absolute path
     assert!(
-        response["result"].is_object(),
-        "expected result (not error) for absolute path: {response}"
+        response["error"].is_object(),
+        "expected error for absolute path: {response}"
     );
-    let text = response["result"]["content"][0]["text"]
+    let msg = response["error"]["message"]
         .as_str()
-        .expect("expected text content");
+        .expect("expected error message");
     assert!(
-        !text.contains("C:"),
-        "should not return constraints for absolute path: {text}"
+        msg.contains("must be relative"),
+        "expected path validation error: {msg}"
     );
 
     drop(stdin);
