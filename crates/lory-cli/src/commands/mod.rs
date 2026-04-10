@@ -57,7 +57,7 @@ pub(crate) fn ensure_lory_ready(
 pub(crate) fn parse_since(
     since: &Option<String>,
 ) -> Result<Option<chrono::DateTime<chrono::Utc>>, lory_core::LoryError> {
-    lory_core::date::parse_since(since.as_deref()).map_err(lory_core::LoryError::Other)
+    Ok(lory_core::date::parse_since(since.as_deref())?)
 }
 
 /// Sort and deduplicate a Vec by a key function.

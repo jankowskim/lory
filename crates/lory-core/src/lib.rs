@@ -73,6 +73,9 @@ pub enum LoryError {
     #[error(transparent)]
     Backfill(#[from] backfill::BackfillError),
 
+    #[error(transparent)]
+    Date(#[from] date::DateError),
+
     /// Review found constraint violations (or warnings in strict mode).
     #[error("{0}")]
     ReviewViolation(String),

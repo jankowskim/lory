@@ -5,6 +5,7 @@
 //! See spec Section 8 (CLI Interface) for the full command reference.
 
 use clap::{Parser, Subcommand};
+use tracing_subscriber::EnvFilter;
 
 mod commands;
 
@@ -62,6 +63,16 @@ pub enum Commands {
 }
 
 fn main() {
+    // Initialize tracing subscriber so warnings from lory-core are visible.
+    // Default to WARN level; override with LORY_LOG env var (e.g. LORY_LOG=debug).
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_env("LORY_LOG").unwrap_or_else(|_| EnvFilter::new("warn")),
+        )
+        .with_writer(std::io::stderr)
+        .without_time()
+        .init();
+
     let cli = Cli::parse();
 
     if let Err(e) = run(&cli) {
