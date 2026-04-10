@@ -206,10 +206,6 @@ impl LoryServer {
         if let Some(ref p) = params.path {
             validate_path(p)?;
         }
-        // Limit atom count when scanning the whole repository to avoid
-        // unbounded memory/CPU usage (see beads issue lory-ajj).
-        const MAX_STALE_ATOMS: usize = 1000;
-
         // Validate older_than_days up-front before acquiring the lock.
         if let Some(days) = params.older_than_days {
             if days == 0 {
@@ -226,44 +222,32 @@ impl LoryServer {
             }
         }
 
+        let max_atoms = lory_core::stale::DEFAULT_MAX_STALE_ATOMS;
+
         // Hold the lock only for DB reads, release before CPU-intensive stale detection
-        let (atoms, stale_config) = {
+        let (stale_set, stale_config) = {
             let engine = self.lock_engine()?;
-            let atoms = match params.path.as_deref() {
-                Some(p) => engine.store().query_by_path(p),
-                None => engine.store().all_atoms(Some(MAX_STALE_ATOMS)),
-            }
+            let stale_set = lory_core::stale::load_atoms_for_stale(
+                engine.store(),
+                params.path.as_deref(),
+                params.older_than_days,
+                max_atoms,
+            )
             .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
             let sc = engine.config().stale.clone();
-            (atoms, sc)
+            (stale_set, sc)
         }; // lock released here
 
-        // Apply --older-than-days pre-filter: keep only atoms whose timestamp
-        // is older than the cutoff, matching CLI `--older-than-days` semantics.
-        let atoms = if let Some(days) = params.older_than_days {
-            #[allow(clippy::cast_possible_wrap)] // days validated <= 3650 above
-            let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
-            atoms.into_iter().filter(|a| a.timestamp < cutoff).collect()
-        } else {
-            atoms
-        };
-
-        let (atoms, truncated) = if atoms.len() > MAX_STALE_ATOMS {
-            (atoms[..MAX_STALE_ATOMS].to_vec(), true)
-        } else {
-            (atoms, false)
-        };
-
         let mut result = analysis::lory_stale_from_atoms(
-            &atoms,
+            &stale_set.atoms,
             &stale_config,
             &self.repo_root,
             params.path.as_deref(),
         )?;
 
-        if truncated {
+        if stale_set.truncated {
             result.content.push(rmcp::model::Content::text(format!(
-                "\n[Note: Results truncated to first {MAX_STALE_ATOMS} atoms. \
+                "\n[Note: Results truncated to first {max_atoms} atoms. \
                  Specify a path to narrow the scope.]"
             )));
         }
@@ -490,25 +474,7 @@ impl LoryServer {
                 }
                 // "human" (only remaining match after validation above)
                 _ => {
-                    let short = lory_core::output::short_hash(&atom.commit_hash, 7);
-                    let date = atom.timestamp.format("%Y-%m-%d");
-                    output.push_str(&format!(
-                        "[{date} {short}] {}\n",
-                        lory_core::output::sanitize(&atom.intent)
-                    ));
-                    for c in &atom.constraints {
-                        output.push_str(&format!("  C: {}\n", lory_core::output::sanitize(c)));
-                    }
-                    for r in &atom.rejected {
-                        output.push_str(&format!(
-                            "  R: {} \u{2192} {}\n",
-                            lory_core::output::sanitize(&r.alternative),
-                            lory_core::output::sanitize(&r.reason)
-                        ));
-                    }
-                    for d in &atom.directives {
-                        output.push_str(&format!("  D: {}\n", lory_core::output::sanitize(d)));
-                    }
+                    lory_core::output::format_human_atom(&mut output, atom);
                 }
             }
         }

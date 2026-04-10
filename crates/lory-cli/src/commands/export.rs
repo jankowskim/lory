@@ -5,8 +5,6 @@
 
 use std::collections::HashSet;
 
-use lory_core::output::{sanitize, short_hash};
-
 use super::Format;
 
 #[derive(Debug, clap::Args)]
@@ -83,22 +81,9 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                     println!("{json}");
                 }
                 _ => {
-                    let short = short_hash(&atom.commit_hash, 7);
-                    let date = atom.timestamp.format("%Y-%m-%d");
-                    println!("[{date} {short}] {}", sanitize(&atom.intent));
-                    for c in &atom.constraints {
-                        println!("  C: {}", sanitize(c));
-                    }
-                    for r in &atom.rejected {
-                        println!(
-                            "  R: {} \u{2192} {}",
-                            sanitize(&r.alternative),
-                            sanitize(&r.reason)
-                        );
-                    }
-                    for d in &atom.directives {
-                        println!("  D: {}", sanitize(d));
-                    }
+                    let mut out = String::new();
+                    lory_core::output::format_human_atom(&mut out, atom);
+                    print!("{out}");
                 }
             }
         }
