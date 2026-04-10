@@ -24,7 +24,7 @@ use lory_core::query::engine::{ConstraintResult, DirectiveResult, QueryResult, R
 /// Delegates to `lory_core::date::parse_since` for unified date parsing
 /// (supports ISO 8601 and natural language like "yesterday", "2 weeks ago").
 pub fn parse_since(since: Option<&str>) -> Result<Option<chrono::DateTime<chrono::Utc>>, McpError> {
-    lory_core::date::parse_since(since).map_err(|e| McpError::invalid_params(e, None))
+    lory_core::date::parse_since(since).map_err(|e| McpError::invalid_params(e.to_string(), None))
 }
 
 /// Format a pre-queried `QueryResult` into a `CallToolResult`.

@@ -5,6 +5,16 @@
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 
+/// Errors from date parsing.
+#[derive(Debug, thiserror::Error)]
+pub enum DateError {
+    #[error("invalid date {input:?}: {reason}")]
+    Parse { input: String, reason: String },
+
+    #[error("date overflow: {0}")]
+    Overflow(String),
+}
+
 /// Parse a date string that may be ISO 8601 or natural language.
 ///
 /// Accepted formats:
@@ -14,7 +24,7 @@ use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 ///   `"last month"`, `"last year"`, `"<N> <unit> ago"`
 ///
 /// Month/year calculations use calendar arithmetic via chrono::Months.
-pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
+pub fn parse_date(s: &str) -> Result<NaiveDate, DateError> {
     // Try ISO 8601 date
     if let Ok(date) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
         return Ok(date);
@@ -45,7 +55,10 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
             && let Ok(n) = parts[0].parse::<i64>()
         {
             if n <= 0 {
-                return Err(format!("invalid date {s:?}: number must be positive"));
+                return Err(DateError::Parse {
+                    input: s.to_string(),
+                    reason: "number must be positive".to_string(),
+                });
             }
             let days = match parts[1].trim_end_matches('s') {
                 "day" => Some(n),
@@ -53,12 +66,12 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
                 "month" => {
                     return today
                         .checked_sub_months(Months::new(n as u32))
-                        .ok_or_else(|| format!("date overflow: {n} months ago"));
+                        .ok_or_else(|| DateError::Overflow(format!("{n} months ago")));
                 }
                 "year" => {
                     return today
                         .checked_sub_months(Months::new(n as u32 * 12))
-                        .ok_or_else(|| format!("date overflow: {n} years ago"));
+                        .ok_or_else(|| DateError::Overflow(format!("{n} years ago")));
                 }
                 _ => None,
             };
@@ -68,27 +81,31 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, String> {
         }
     }
 
-    Err(format!(
-        "invalid date {s:?}: expected YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or natural language (e.g., 'yesterday', '2 weeks ago')"
-    ))
+    Err(DateError::Parse {
+        input: s.to_string(),
+        reason: "expected YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or natural language (e.g., 'yesterday', '2 weeks ago')".to_string(),
+    })
 }
 
 /// Parse an optional date string into a `DateTime<Utc>`, or `None` if absent.
 ///
 /// The parsed date is set to midnight UTC. Validates year range 2005–2100
 /// to catch obvious typos.
-pub fn parse_since(since: Option<&str>) -> Result<Option<DateTime<Utc>>, String> {
+pub fn parse_since(since: Option<&str>) -> Result<Option<DateTime<Utc>>, DateError> {
     let Some(s) = since else { return Ok(None) };
     let date = parse_date(s)?;
 
     let year = date.year();
     if !(2005..=2100).contains(&year) {
-        return Err(format!("date out of range (2005-2100): {s}"));
+        return Err(DateError::Parse {
+            input: s.to_string(),
+            reason: "date out of range (2005-2100)".to_string(),
+        });
     }
 
     let dt = date
         .and_hms_opt(0, 0, 0)
-        .ok_or_else(|| "midnight is always valid".to_string())?
+        .ok_or_else(|| DateError::Overflow("midnight is always valid".to_string()))?
         .and_utc();
     Ok(Some(dt))
 }
