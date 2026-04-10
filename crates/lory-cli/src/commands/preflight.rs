@@ -34,28 +34,9 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 
     match args.format {
         Format::Json => {
-            let sections: Vec<String> = report
-                .checks
-                .iter()
-                .map(|c| {
-                    let tag = match &c.status {
-                        CheckStatus::Pass => "PASS",
-                        CheckStatus::Warn => "WARN",
-                        CheckStatus::Fail => "FAIL",
-                        CheckStatus::Err(_) => "ERR",
-                        CheckStatus::Skip(_) => "SKIP",
-                    };
-                    format!("[{tag}] {}: {}", c.name, c.detail)
-                })
-                .collect();
-            let result = serde_json::json!({
-                "overall": overall,
-                "total_issues": report.total_issues,
-                "checks": sections,
-            });
             println!(
                 "{}",
-                serde_json::to_string_pretty(&result).unwrap_or_default()
+                serde_json::to_string_pretty(&report).unwrap_or_default()
             );
         }
         _ => {

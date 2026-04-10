@@ -15,11 +15,15 @@ use lory_core::git::parser::GitParser;
 use lory_core::query::engine::QueryEngine;
 
 /// Check current changes against decision context.
+///
+/// When `strict` is true, warnings are treated as failures and the result
+/// is returned with `is_error: true` (matching CLI `--strict` behavior).
 pub fn lory_review(
     engine: &QueryEngine,
     repo_root: &Path,
     base: Option<&str>,
     staged: bool,
+    strict: bool,
 ) -> Result<CallToolResult, McpError> {
     let parser = GitParser::open(repo_root)
         .map_err(|e| McpError::internal_error(format!("git error: {e}"), None))?;
@@ -38,5 +42,10 @@ pub fn lory_review(
         .map_err(|e| McpError::internal_error(format!("review error: {e}"), None))?;
 
     let out = lory_core::output::format_review_compact(&report);
+
+    if report.violation_count > 0 || (strict && report.warning_count > 0) {
+        return Ok(CallToolResult::error(vec![Content::text(out)]));
+    }
+
     Ok(CallToolResult::success(vec![Content::text(out)]))
 }

@@ -97,28 +97,12 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         Format::Json => {
             let json_findings: Vec<_> = findings
                 .iter()
-                .map(|f| {
-                    serde_json::json!({
-                        "commit_hash": f.atom.commit_hash,
-                        "timestamp": f.atom.timestamp.to_rfc3339(),
-                        "intent": f.atom.intent,
-                        "score": f.score,
-                        "reason": match &f.reason {
-                            lory_core::stale::StaleReason::TimeBased { days_old } =>
-                                serde_json::json!({"type": "time_based", "days_old": days_old}),
-                            lory_core::stale::StaleReason::Contradicted { by_commit } =>
-                                serde_json::json!({"type": "contradicted", "by_commit": by_commit}),
-                            lory_core::stale::StaleReason::CodeDrift { drift_ratio } =>
-                                serde_json::json!({"type": "code_drift", "drift_ratio": drift_ratio}),
-                        },
-                        "explanation": f.explanation,
-                    })
-                })
+                .map(lory_core::stale::StaleFindingOutput::from)
                 .collect();
             println!(
                 "{}",
                 serde_json::to_string_pretty(&json_findings)
-                    .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
+                    .unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"))
             );
         }
         // Compact format intentionally uses the same output as human format
