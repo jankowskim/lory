@@ -549,7 +549,7 @@ pub struct QueryResult {
 }
 
 /// A [`LoryAtom`] annotated with its computed relevance score.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ScoredAtom {
     pub atom: LoryAtom,
     /// Relevance score in `[0.0, 1.0]`. See spec Section 11.1.

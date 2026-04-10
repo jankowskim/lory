@@ -500,7 +500,7 @@ impl IndexStore {
         };
         let mut stmt = self.conn.prepare_cached(sql)?;
         let rows = if let Some(n) = limit {
-            stmt.query_map([n as i64], Self::map_atom_row)?
+            stmt.query_map([i64_from_usize(n)], Self::map_atom_row)?
                 .collect::<Result<Vec<_>, _>>()?
         } else {
             stmt.query_map([], Self::map_atom_row)?

@@ -536,4 +536,50 @@ staleness_threshold_days = 90
         let parsed: ScoringWeights = serde_json::from_str(&json).unwrap();
         assert!((parsed.recency_weight - 0.3).abs() < f64::EPSILON);
     }
+
+    // ── base_url validation ──────────────────────────────────────────
+
+    #[test]
+    fn base_url_rejects_http_non_localhost() {
+        let mut config = LoryConfig::default();
+        config.llm.base_url = Some("http://evil.com".to_string());
+        let err = validate_config(&config).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::Validation(_)),
+            "expected Validation error, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn base_url_accepts_https() {
+        let mut config = LoryConfig::default();
+        config.llm.base_url = Some("https://api.example.com".to_string());
+        assert!(
+            validate_config(&config).is_ok(),
+            "https base_url should be accepted"
+        );
+    }
+
+    #[test]
+    fn base_url_accepts_http_localhost_with_port() {
+        let mut config = LoryConfig::default();
+        config.llm.base_url = Some("http://localhost:8080".to_string());
+        assert!(
+            validate_config(&config).is_ok(),
+            "http://localhost with port should be accepted"
+        );
+    }
+
+    // ── model string validation ──────────────────────────────────────
+
+    #[test]
+    fn empty_model_string_rejected() {
+        let mut config = LoryConfig::default();
+        config.llm.model = String::new();
+        let err = validate_config(&config).unwrap_err();
+        assert!(
+            matches!(err, ConfigError::Validation(_)),
+            "expected Validation error for empty model, got: {err:?}"
+        );
+    }
 }

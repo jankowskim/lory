@@ -3,12 +3,14 @@
 //! Runs all checks and returns structured results so CLI and MCP can format
 //! them independently.
 
+use serde::Serialize;
+
 use crate::git::parser::GitParser;
 use crate::query::engine::{QueryEngine, QueryOpts};
 use crate::review::ReviewSeverity;
 
 /// Status of a single preflight check.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub enum CheckStatus {
     Pass,
     Warn,
@@ -18,7 +20,7 @@ pub enum CheckStatus {
 }
 
 /// Result of a single preflight check.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct CheckResult {
     pub name: &'static str,
     pub status: CheckStatus,
@@ -27,7 +29,7 @@ pub struct CheckResult {
 }
 
 /// The full preflight report.
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PreflightReport {
     pub checks: Vec<CheckResult>,
     pub total_issues: u32,
@@ -213,5 +215,161 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
     PreflightReport {
         checks,
         total_issues,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::LoryConfig;
+    use crate::git::parser::GitParser;
+    use crate::index::store::IndexStore;
+    use crate::index::sync::IndexSync;
+    use crate::test_fixtures::TestRepo;
+
+    /// Helper: create a `QueryEngine` and `GitParser` from a `TestRepo` by
+    /// performing a full index sync into an in-memory store.
+    fn engine_and_parser(repo: &TestRepo) -> (QueryEngine, GitParser) {
+        let parser = GitParser::open(repo.path()).expect("open parser");
+        let store = IndexStore::open_in_memory().expect("in-memory store");
+        let mut sync = IndexSync::new(parser, store);
+        sync.full_scan().expect("full scan");
+        let engine = QueryEngine::new(sync.into_store(), LoryConfig::default());
+        let parser = GitParser::open(repo.path()).expect("reopen parser");
+        (engine, parser)
+    }
+
+    #[test]
+    fn preflight_all_pass() {
+        let repo = TestRepo::new();
+        // Create commits with lory trailers so validate sees trailers present
+        repo.commit(
+            "Add authentication module\n\n\
+             Constraint: Must use bcrypt for password hashing\n\
+             Rejected: plaintext storage | insecure\n\
+             Confidence: high\n\
+             Scope-risk: narrow\n\
+             Reversibility: clean",
+            &[("src/auth.rs", "fn auth() {}")],
+        );
+        repo.commit(
+            "Add database layer\n\n\
+             Constraint: All queries must be parameterized\n\
+             Directive: Never use string interpolation in SQL\n\
+             Confidence: high\n\
+             Scope-risk: narrow\n\
+             Reversibility: clean",
+            &[("src/db.rs", "fn db() {}")],
+        );
+
+        let (engine, parser) = engine_and_parser(&repo);
+        let report = run_preflight(&engine, &parser);
+
+        // All commits have trailers, no stale atoms expected on a fresh repo,
+        // and coverage should be 100% (all files touched by lory commits).
+        assert!(
+            report.passed(),
+            "expected preflight to pass, got checks: {:#?}",
+            report.checks
+        );
+        assert_eq!(report.total_issues, 0);
+
+        // Verify all four check names are present
+        let names: Vec<&str> = report.checks.iter().map(|c| c.name).collect();
+        assert!(names.contains(&"validate"), "missing validate check");
+        assert!(names.contains(&"stale"), "missing stale check");
+        assert!(names.contains(&"coverage"), "missing coverage check");
+        assert!(names.contains(&"review"), "missing review check");
+    }
+
+    #[test]
+    fn preflight_passed_false_when_errors() {
+        let repo = TestRepo::new();
+        // Make one commit without trailers so validate reports warnings
+        repo.commit("no trailers here", &[("README.md", "hello")]);
+
+        let (engine, parser) = engine_and_parser(&repo);
+        let report = run_preflight(&engine, &parser);
+
+        // The commit has no trailers, so validate should flag it
+        let validate = report
+            .checks
+            .iter()
+            .find(|c| c.name == "validate")
+            .expect("validate check missing");
+        assert!(
+            validate.issue_count > 0,
+            "expected validate issues for trailer-less commit"
+        );
+
+        // total_issues should be > 0, so passed() returns false
+        assert!(
+            !report.passed(),
+            "expected preflight to fail when commits lack trailers"
+        );
+    }
+
+    #[test]
+    fn preflight_report_contains_all_checks() {
+        let repo = TestRepo::new();
+        repo.commit(
+            "Initial commit\n\nConstraint: test only",
+            &[("src/main.rs", "fn main() {}")],
+        );
+
+        let (engine, parser) = engine_and_parser(&repo);
+        let report = run_preflight(&engine, &parser);
+
+        // Should always have exactly 4 checks: validate, stale, coverage, review
+        assert_eq!(
+            report.checks.len(),
+            4,
+            "expected 4 checks, got: {:?}",
+            report.checks.iter().map(|c| c.name).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn preflight_report_passed_false_on_err_status() {
+        // Verify the passed() method directly: even with total_issues == 0,
+        // an Err status should cause passed() to return false.
+        let report = PreflightReport {
+            checks: vec![CheckResult {
+                name: "validate",
+                status: CheckStatus::Err("git error".to_string()),
+                detail: "git error".to_string(),
+                issue_count: 0,
+            }],
+            total_issues: 0,
+        };
+        assert!(
+            !report.passed(),
+            "passed() should return false when any check has Err status"
+        );
+    }
+
+    #[test]
+    fn preflight_report_passed_true_when_clean() {
+        let report = PreflightReport {
+            checks: vec![
+                CheckResult {
+                    name: "validate",
+                    status: CheckStatus::Pass,
+                    detail: "all good".to_string(),
+                    issue_count: 0,
+                },
+                CheckResult {
+                    name: "review",
+                    status: CheckStatus::Skip("no changes".to_string()),
+                    detail: "no changes".to_string(),
+                    issue_count: 0,
+                },
+            ],
+            total_issues: 0,
+        };
+        assert!(
+            report.passed(),
+            "passed() should return true with zero issues and no Err statuses"
+        );
     }
 }

@@ -43,7 +43,7 @@ pub fn lory_commit(
     if intent_clean.trim().is_empty() {
         return Err(McpError::invalid_params("intent must not be empty", None));
     }
-    let mut builder = CommitBuilder::new().intent(intent_clean);
+    let mut builder = CommitBuilder::new().intent(intent_clean.clone());
 
     if let Some(b) = body {
         builder = builder.body(sanitize_text(b));
@@ -113,7 +113,7 @@ pub fn lory_commit(
 
     let short_oid = &oid[..7.min(oid.len())];
     Ok(CallToolResult::success(vec![Content::text(format!(
-        "Commit created: {short_oid}\nIntent: {intent}"
+        "Commit created: {short_oid}\nIntent: {intent_clean}"
     ))]))
 }
 

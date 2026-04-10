@@ -23,11 +23,18 @@ fn stop_words() -> &'static HashSet<&'static str> {
 /// underscores for consistent comparison.
 pub(crate) fn extract_keywords(text: &str) -> Vec<String> {
     text.split_whitespace()
-        .map(str::to_lowercase)
-        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_string())
-        .map(|w| w.replace('-', "_"))
-        .filter(|w| w.len() >= 4)
-        .filter(|w| !stop_words().contains(w.as_str()))
+        .filter_map(|word| {
+            let lower = word.to_lowercase();
+            let trimmed = lower.trim_matches(|c: char| !c.is_alphanumeric());
+            if trimmed.len() < 4 {
+                return None;
+            }
+            let normalized = trimmed.replace('-', "_");
+            if stop_words().contains(normalized.as_str()) {
+                return None;
+            }
+            Some(normalized)
+        })
         .collect()
 }
 
