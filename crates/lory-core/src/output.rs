@@ -459,4 +459,513 @@ mod tests {
         let result = apply_token_budget(output, 1);
         assert!(result.contains("truncated"));
     }
+
+    // ── Compact formatter tests ──────────────────────────────────────────
+
+    use crate::atom::{Confidence, RelationshipKind, Reversibility, ScopeRisk};
+    use crate::index::store::{ConstraintRecord, DirectiveRecord, RejectionRecord};
+    use crate::query::engine::{
+        ConstraintResult, CoverageReport, DirectiveResult, FileCoverage, RejectionResult,
+    };
+    use crate::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
+    use crate::stale::{StaleFinding, StaleReason};
+    use crate::test_fixtures::TestAtomBuilder;
+
+    #[test]
+    fn format_compact_atom_includes_all_sections() {
+        let atom = TestAtomBuilder::new()
+            .commit_hash("abcdef1234567")
+            .intent("Refactor auth module")
+            .constraints(&["Must preserve backwards compat"])
+            .rejected(&[("Use global mutex", "Deadlock risk")])
+            .directives(&["Inherit retry config from engine"])
+            .tested(&["Unit tests for login flow"])
+            .not_tested(&["Concurrent session handling"])
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .reversibility(Reversibility::Clean)
+            .related("deadbeef1234567", RelationshipKind::Supersedes)
+            .build();
+
+        let mut out = String::new();
+        format_compact_atom(&mut out, &atom, false);
+
+        assert!(
+            out.contains("[2024-03-15 abcdef1]"),
+            "should contain date+hash header"
+        );
+        assert!(
+            out.contains("Refactor auth module"),
+            "should contain intent"
+        );
+        assert!(
+            out.contains("C: Must preserve backwards compat"),
+            "should contain constraint"
+        );
+        assert!(
+            out.contains("R: Use global mutex \u{2192} Deadlock risk"),
+            "should contain rejection with arrow"
+        );
+        assert!(
+            out.contains("D: Inherit retry config from engine"),
+            "should contain directive"
+        );
+        assert!(
+            out.contains("T: Unit tests for login flow"),
+            "should contain tested"
+        );
+        assert!(
+            out.contains("NT: Concurrent session handling"),
+            "should contain not-tested"
+        );
+        assert!(
+            out.contains("SUP: deadbee"),
+            "should contain related with compact tag"
+        );
+        assert!(out.contains("confidence=high"), "should contain confidence");
+        assert!(
+            out.contains("scope-risk=narrow"),
+            "should contain scope-risk"
+        );
+        assert!(
+            out.contains("reversibility=clean"),
+            "should contain reversibility"
+        );
+        assert!(
+            !out.contains("[compacted]"),
+            "should not contain compacted marker"
+        );
+    }
+
+    #[test]
+    fn format_compact_atom_compacted_marker() {
+        let atom = TestAtomBuilder::new().intent("Compacted commit").build();
+
+        let mut out = String::new();
+        format_compact_atom(&mut out, &atom, true);
+
+        assert!(
+            out.contains("[compacted]"),
+            "should contain compacted marker"
+        );
+    }
+
+    #[test]
+    fn format_compact_atom_empty_sections() {
+        let atom = TestAtomBuilder::new().intent("Minimal commit").build();
+
+        let mut out = String::new();
+        format_compact_atom(&mut out, &atom, false);
+
+        assert!(out.contains("Minimal commit"), "should contain intent");
+        assert!(!out.contains("C:"), "should not contain constraint prefix");
+        assert!(!out.contains("R:"), "should not contain rejection prefix");
+        assert!(!out.contains("D:"), "should not contain directive prefix");
+        assert!(!out.contains("T:"), "should not contain tested prefix");
+        assert!(!out.contains("NT:"), "should not contain not-tested prefix");
+        assert!(!out.contains("confidence="), "should not contain metadata");
+    }
+
+    #[test]
+    fn format_compact_atom_rejection_without_reason() {
+        let atom = TestAtomBuilder::new()
+            .intent("Test rejection no reason")
+            .rejected(&[("Some alternative", "")])
+            .build();
+
+        let mut out = String::new();
+        format_compact_atom(&mut out, &atom, false);
+
+        assert!(
+            out.contains("R: Some alternative"),
+            "should contain alternative"
+        );
+        assert!(
+            !out.contains("\u{2192}"),
+            "should not contain arrow when reason is empty"
+        );
+    }
+
+    #[test]
+    fn format_constraints_compact_basic() {
+        let results = vec![
+            ConstraintResult {
+                record: ConstraintRecord {
+                    content: "Must use parameterized SQL".to_string(),
+                    commit_hash: "abc1234567890".to_string(),
+                    timestamp: "2024-06-10T14:00:00Z".to_string(),
+                    confidence: Some("high".to_string()),
+                    content_hash: None,
+                },
+                is_stale: false,
+            },
+            ConstraintResult {
+                record: ConstraintRecord {
+                    content: "No global mutable state".to_string(),
+                    commit_hash: "def4567890abc".to_string(),
+                    timestamp: "2024-05-01T09:00:00Z".to_string(),
+                    confidence: None,
+                    content_hash: None,
+                },
+                is_stale: true,
+            },
+        ];
+
+        let out = format_constraints_compact(&results);
+
+        assert!(
+            out.contains("C: Must use parameterized SQL (abc1234 2024-06-10)"),
+            "should contain first constraint with hash and date"
+        );
+        assert!(
+            out.contains("C: No global mutable state (def4567 2024-05-01) [stale]"),
+            "should contain stale marker for second constraint"
+        );
+    }
+
+    #[test]
+    fn format_constraints_compact_empty() {
+        let out = format_constraints_compact(&[]);
+        assert!(out.is_empty(), "empty input should produce empty output");
+    }
+
+    #[test]
+    fn format_rejections_compact_with_reason() {
+        let results = vec![RejectionResult {
+            record: RejectionRecord {
+                alternative: "Use Redis for caching".to_string(),
+                reason: "Adds infrastructure dependency".to_string(),
+                commit_hash: "1234567890abc".to_string(),
+                timestamp: "2024-07-20T10:00:00Z".to_string(),
+                content_hash: None,
+            },
+        }];
+
+        let out = format_rejections_compact(&results);
+
+        assert!(
+            out.contains("R: Use Redis for caching \u{2192} Adds infrastructure dependency (1234567 2024-07-20)"),
+            "should contain rejection with arrow separator and metadata"
+        );
+    }
+
+    #[test]
+    fn format_rejections_compact_without_reason() {
+        let results = vec![RejectionResult {
+            record: RejectionRecord {
+                alternative: "Monorepo approach".to_string(),
+                reason: String::new(),
+                commit_hash: "fedcba9876543".to_string(),
+                timestamp: "2024-04-15T08:00:00Z".to_string(),
+                content_hash: None,
+            },
+        }];
+
+        let out = format_rejections_compact(&results);
+
+        assert!(
+            out.contains("R: Monorepo approach (fedcba9 2024-04-15)"),
+            "should contain rejection without arrow when reason is empty"
+        );
+        assert!(
+            !out.contains("\u{2192}"),
+            "should not contain arrow separator"
+        );
+    }
+
+    #[test]
+    fn format_rejections_compact_empty() {
+        let out = format_rejections_compact(&[]);
+        assert!(out.is_empty(), "empty input should produce empty output");
+    }
+
+    #[test]
+    fn format_directives_compact_basic() {
+        let results = vec![DirectiveResult {
+            record: DirectiveRecord {
+                content: "If adding HTTP calls, inherit retry config".to_string(),
+                commit_hash: "aabbccdd11223".to_string(),
+                timestamp: "2024-08-05T12:00:00Z".to_string(),
+                content_hash: None,
+            },
+        }];
+
+        let out = format_directives_compact(&results);
+
+        assert!(
+            out.contains("D: If adding HTTP calls, inherit retry config (aabbccd 2024-08-05)"),
+            "should contain directive with hash and date"
+        );
+    }
+
+    #[test]
+    fn format_directives_compact_empty() {
+        let out = format_directives_compact(&[]);
+        assert!(out.is_empty(), "empty input should produce empty output");
+    }
+
+    #[test]
+    fn format_review_compact_with_findings() {
+        let report = ReviewReport {
+            base_ref: "main".to_string(),
+            head_ref: "HEAD".to_string(),
+            changed_files: vec!["src/auth.rs".to_string()],
+            findings: vec![
+                ReviewFinding {
+                    kind: FindingKind::ConstraintViolation {
+                        content: "Must use parameterized SQL".to_string(),
+                        commit_hash: "abc1234567890".to_string(),
+                        timestamp: "2024-06-10T14:00:00Z".to_string(),
+                        matched_keywords: vec!["sql".to_string()],
+                    },
+                    severity: ReviewSeverity::Violation,
+                    diff_path: "src/db.rs".to_string(),
+                    match_score: 0.85,
+                    explanation: "Constraint may be violated".to_string(),
+                },
+                ReviewFinding {
+                    kind: FindingKind::RejectionReimplemented {
+                        alternative: "Use global cache".to_string(),
+                        reason: "Memory pressure".to_string(),
+                        commit_hash: "def4567890abc".to_string(),
+                        timestamp: "2024-05-01T09:00:00Z".to_string(),
+                        matched_keywords: vec!["cache".to_string()],
+                    },
+                    severity: ReviewSeverity::Violation,
+                    diff_path: "src/cache.rs".to_string(),
+                    match_score: 0.72,
+                    explanation: "Rejected approach may be re-implemented".to_string(),
+                },
+                ReviewFinding {
+                    kind: FindingKind::DirectiveRelevant {
+                        content: "Check retry config".to_string(),
+                        commit_hash: "fed9876543210".to_string(),
+                        timestamp: "2024-04-01T08:00:00Z".to_string(),
+                    },
+                    severity: ReviewSeverity::Warning,
+                    diff_path: "src/http.rs".to_string(),
+                    match_score: 0.60,
+                    explanation: "Directive applies to changed file".to_string(),
+                },
+            ],
+            violation_count: 2,
+            warning_count: 1,
+        };
+
+        let out = format_review_compact(&report);
+
+        assert!(
+            out.contains("Review: 2 violations, 1 warnings"),
+            "should contain summary line"
+        );
+        assert!(
+            out.contains(
+                "VIOLATION src/db.rs: C \"Must use parameterized SQL\" (abc1234) score=0.85"
+            ),
+            "should contain constraint violation"
+        );
+        assert!(
+            out.contains("VIOLATION src/cache.rs: R \"Use global cache\" | \"Memory pressure\" (def4567) score=0.72"),
+            "should contain rejection reimplemented"
+        );
+        assert!(
+            out.contains("WARNING src/http.rs: D \"Check retry config\" (fed9876)"),
+            "should contain directive warning"
+        );
+    }
+
+    #[test]
+    fn format_review_compact_no_findings() {
+        let report = ReviewReport {
+            base_ref: "main".to_string(),
+            head_ref: "HEAD".to_string(),
+            changed_files: vec![],
+            findings: vec![],
+            violation_count: 0,
+            warning_count: 0,
+        };
+
+        let out = format_review_compact(&report);
+
+        assert!(
+            out.contains("Review: 0 violations, 0 warnings"),
+            "should show zero counts"
+        );
+    }
+
+    #[test]
+    fn format_stale_compact_time_based() {
+        let atom = TestAtomBuilder::new()
+            .commit_hash("stale123456789")
+            .intent("Old constraint about auth")
+            .build();
+
+        let findings = vec![StaleFinding {
+            atom: &atom,
+            score: 0.75,
+            reason: StaleReason::TimeBased { days_old: 180 },
+            explanation: "Constraint is 180 days old".to_string(),
+        }];
+
+        let out = format_stale_compact(&findings);
+
+        assert!(
+            out.contains("STALE (0.75) stale12 2024-03-15: Old constraint about auth"),
+            "should contain STALE label with score, hash, date, and intent"
+        );
+        assert!(
+            out.contains("Constraint is 180 days old"),
+            "should contain explanation"
+        );
+    }
+
+    #[test]
+    fn format_stale_compact_contradicted() {
+        let atom = TestAtomBuilder::new()
+            .commit_hash("contra12345678")
+            .intent("Rejected caching approach")
+            .build();
+
+        let findings = vec![StaleFinding {
+            atom: &atom,
+            score: 0.50,
+            reason: StaleReason::Contradicted {
+                by_commit: "newer123".to_string(),
+            },
+            explanation: "Later commit re-implemented this".to_string(),
+        }];
+
+        let out = format_stale_compact(&findings);
+
+        assert!(
+            out.contains("CONTRADICTED (0.50) contra1 2024-03-15: Rejected caching approach"),
+            "should contain CONTRADICTED label"
+        );
+        assert!(
+            out.contains("Later commit re-implemented this"),
+            "should contain explanation"
+        );
+    }
+
+    #[test]
+    fn format_stale_compact_code_drift() {
+        let atom = TestAtomBuilder::new()
+            .commit_hash("drift123456789")
+            .intent("Module structure constraint")
+            .build();
+
+        let findings = vec![StaleFinding {
+            atom: &atom,
+            score: 0.90,
+            reason: StaleReason::CodeDrift { drift_ratio: 0.80 },
+            explanation: "80% of files have changed since constraint".to_string(),
+        }];
+
+        let out = format_stale_compact(&findings);
+
+        assert!(
+            out.contains("STALE (0.90) drift12 2024-03-15: Module structure constraint"),
+            "CodeDrift should use STALE label"
+        );
+    }
+
+    #[test]
+    fn format_stale_compact_empty() {
+        let out = format_stale_compact(&[]);
+        assert!(out.is_empty(), "empty input should produce empty output");
+    }
+
+    #[test]
+    fn format_coverage_compact_with_covered_and_uncovered() {
+        let ts = chrono::DateTime::parse_from_rfc3339("2024-08-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+
+        let report = CoverageReport {
+            covered: vec![
+                FileCoverage {
+                    path: "src/auth.rs".to_string(),
+                    atom_count: 5,
+                    latest_atom: ts,
+                },
+                FileCoverage {
+                    path: "src/db.rs".to_string(),
+                    atom_count: 2,
+                    latest_atom: ts,
+                },
+            ],
+            uncovered: vec!["src/utils.rs".to_string(), "src/config.rs".to_string()],
+            total_files: 4,
+            coverage_pct: 50.0,
+        };
+
+        let out = format_coverage_compact(&report);
+
+        assert!(
+            out.contains("coverage: 2 files with lory context"),
+            "should contain covered file count"
+        );
+        assert!(
+            out.contains("src/auth.rs 5 atoms (latest: 2024-08-01)"),
+            "should contain first file with atom count and date"
+        );
+        assert!(
+            out.contains("src/db.rs 2 atoms (latest: 2024-08-01)"),
+            "should contain second file"
+        );
+        assert!(
+            out.contains("uncovered: 2"),
+            "should contain uncovered count"
+        );
+    }
+
+    #[test]
+    fn format_coverage_compact_no_uncovered() {
+        let ts = chrono::DateTime::parse_from_rfc3339("2024-08-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+
+        let report = CoverageReport {
+            covered: vec![FileCoverage {
+                path: "src/main.rs".to_string(),
+                atom_count: 1,
+                latest_atom: ts,
+            }],
+            uncovered: vec![],
+            total_files: 1,
+            coverage_pct: 100.0,
+        };
+
+        let out = format_coverage_compact(&report);
+
+        assert!(
+            out.contains("coverage: 1 files with lory context"),
+            "should contain covered count"
+        );
+        assert!(
+            !out.contains("uncovered:"),
+            "should not contain uncovered line when empty"
+        );
+    }
+
+    #[test]
+    fn format_coverage_compact_empty() {
+        let report = CoverageReport {
+            covered: vec![],
+            uncovered: vec![],
+            total_files: 0,
+            coverage_pct: 0.0,
+        };
+
+        let out = format_coverage_compact(&report);
+
+        assert!(
+            out.contains("coverage: 0 files with lory context"),
+            "should show zero covered files"
+        );
+        assert!(
+            !out.contains("uncovered:"),
+            "should not contain uncovered line when empty"
+        );
+    }
 }
