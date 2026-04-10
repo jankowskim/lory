@@ -31,35 +31,8 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         super::normalize_query_paths(&args.paths, &repo_root)
     };
 
-    // Merge coverage reports from all paths
-    let mut all_covered = Vec::new();
-    let mut all_uncovered = Vec::new();
-    for path in &query_paths {
-        let r = engine.coverage(path)?;
-        all_covered.extend(r.covered);
-        all_uncovered.extend(r.uncovered);
-    }
-    // Deduplicate covered files by path
-    super::sort_dedup_by_key(&mut all_covered, |c| c.path.clone());
-    all_uncovered.sort();
-    all_uncovered.dedup();
-
-    let total_files = all_covered.len() + all_uncovered.len();
-    let coverage_pct = if total_files == 0 {
-        0.0
-    } else {
-        #[allow(clippy::cast_precision_loss)] // file counts never exceed 2^52
-        {
-            all_covered.len() as f64 / total_files as f64 * 100.0
-        }
-    };
-
-    let report = lory_core::query::engine::CoverageReport {
-        total_files,
-        coverage_pct,
-        covered: all_covered,
-        uncovered: all_uncovered,
-    };
+    let path_refs: Vec<&str> = query_paths.iter().map(String::as_str).collect();
+    let report = engine.coverage_multi(&path_refs)?;
     let output = format_coverage(&report, args.format);
     println!("{}", apply_token_budget(output, args.max_tokens));
     Ok(())

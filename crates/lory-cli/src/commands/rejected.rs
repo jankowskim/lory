@@ -21,17 +21,31 @@ pub struct Args {
     #[arg(long)]
     pub keyword: Option<String>,
 
+    /// Only include records after this date (e.g. 2024-01-01, yesterday, '2 weeks ago')
+    #[arg(long)]
+    pub since: Option<String>,
+
     /// Output format
     #[arg(long, value_enum, default_value_t = Format::Human)]
     pub format: Format,
 }
 
 pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
+    let since_dt = super::parse_since(&args.since)?;
+
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
     let query_paths = super::normalize_query_paths(&args.paths, &repo_root);
 
     let path_refs: Vec<&str> = query_paths.iter().map(|s| s.as_str()).collect();
     let mut all_results = engine.rejected_batch(&path_refs, args.keyword.as_deref())?;
+
+    if let Some(since) = since_dt {
+        all_results.retain(|r| {
+            chrono::DateTime::parse_from_rfc3339(&r.record.timestamp)
+                .map(|t| t >= since)
+                .unwrap_or(true)
+        });
+    }
     super::sort_dedup_by_key(&mut all_results, |r| {
         (r.record.commit_hash.clone(), r.record.alternative.clone())
     });

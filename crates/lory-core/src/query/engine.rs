@@ -429,6 +429,45 @@ impl QueryEngine {
             coverage_pct: 0.0,
         })
     }
+
+    /// Merged coverage across multiple paths.
+    ///
+    /// Calls [`coverage`](Self::coverage) for each path, deduplicates the
+    /// results, and computes a real `coverage_pct`.  This is the method
+    /// that both the CLI and MCP crate should use so the percentage
+    /// calculation lives in `lory-core` (not in adapter code).
+    pub fn coverage_multi(&self, paths: &[&str]) -> Result<CoverageReport, IndexError> {
+        let mut all_covered: Vec<FileCoverage> = Vec::new();
+        let mut all_uncovered: Vec<String> = Vec::new();
+
+        for path in paths {
+            let r = self.coverage(path)?;
+            all_covered.extend(r.covered);
+            all_uncovered.extend(r.uncovered);
+        }
+
+        // Deduplicate covered files by path
+        all_covered.sort_by(|a, b| a.path.cmp(&b.path));
+        all_covered.dedup_by(|a, b| a.path == b.path);
+
+        all_uncovered.sort();
+        all_uncovered.dedup();
+
+        let total_files = all_covered.len() + all_uncovered.len();
+        #[allow(clippy::cast_precision_loss)] // file counts never exceed 2^52
+        let coverage_pct = if total_files == 0 {
+            0.0
+        } else {
+            all_covered.len() as f64 / total_files as f64 * 100.0
+        };
+
+        Ok(CoverageReport {
+            covered: all_covered,
+            uncovered: all_uncovered,
+            total_files,
+            coverage_pct,
+        })
+    }
 }
 
 /// Check if an RFC 3339 timestamp string is older than `threshold_days`.
@@ -1065,6 +1104,70 @@ mod tests {
             output.contains("sparse"),
             "low-count files should be labeled sparse: {output}"
         );
+    }
+
+    // ── coverage_multi() ──────────────────────────────────────────────
+
+    #[test]
+    fn coverage_multi_merges_and_deduplicates() {
+        let (mut engine, _dir) = test_engine_with_store();
+        engine
+            .store
+            .insert_atom(&make_atom(
+                "aaa1111aaa1111",
+                &["src/auth/mod.rs", "src/auth/login.rs"],
+                5,
+            ))
+            .unwrap();
+        engine
+            .store
+            .insert_atom(&make_atom("bbb2222bbb2222", &["src/db/pool.rs"], 10))
+            .unwrap();
+
+        // Query two paths that partially overlap with indexed files
+        let report = engine.coverage_multi(&["src/auth/", "src/db/"]).unwrap();
+        // Should have 3 unique covered files
+        assert_eq!(report.covered.len(), 3);
+        assert_eq!(report.total_files, 3);
+        assert!((report.coverage_pct - 100.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn coverage_multi_computes_pct() {
+        let (mut engine, _dir) = test_engine_with_store();
+        engine
+            .store
+            .insert_atom(&make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5))
+            .unwrap();
+
+        let report = engine.coverage_multi(&["src/auth/"]).unwrap();
+        assert_eq!(report.covered.len(), 1);
+        assert_eq!(report.total_files, 1);
+        // With only covered files (no uncovered), pct should be 100%
+        assert!((report.coverage_pct - 100.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn coverage_multi_empty_returns_zero() {
+        let (engine, _dir) = test_engine_with_store();
+        let report = engine.coverage_multi(&["nonexistent/"]).unwrap();
+        assert!(report.covered.is_empty());
+        assert_eq!(report.total_files, 0);
+        assert!((report.coverage_pct).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn coverage_multi_deduplicates_across_overlapping_paths() {
+        let (mut engine, _dir) = test_engine_with_store();
+        engine
+            .store
+            .insert_atom(&make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 5))
+            .unwrap();
+
+        // Query the same path twice — should still only get 1 file
+        let report = engine.coverage_multi(&["src/auth/", "src/auth/"]).unwrap();
+        assert_eq!(report.covered.len(), 1);
+        assert_eq!(report.total_files, 1);
     }
 
     // ── dedup_child_records ─────────────────────────────────────────────

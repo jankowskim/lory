@@ -111,14 +111,9 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
     }
 
     // 3. Coverage
-    match engine.coverage(".") {
+    match engine.coverage_multi(&["."]) {
         Ok(report) => {
-            let total = report.covered.len() + report.uncovered.len();
-            let pct = if total > 0 {
-                (report.covered.len() as f64 / total as f64) * 100.0
-            } else {
-                0.0
-            };
+            let pct = report.coverage_pct;
             let status = if pct >= 50.0 {
                 CheckStatus::Pass
             } else {
