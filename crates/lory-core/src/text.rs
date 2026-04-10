@@ -17,6 +17,30 @@ fn stop_words() -> &'static HashSet<&'static str> {
     STOP_WORDS.get_or_init(|| STOP_WORDS_LIST.iter().copied().collect())
 }
 
+/// Check whether a keyword matches a set of corpus tokens.
+///
+/// Keywords are pre-normalized by [`extract_keywords`] (hyphens → underscores),
+/// and corpus tokens are typically produced by splitting on non-alphanumeric
+/// characters, so both sides use a consistent representation.  For a plain
+/// keyword the check is a single set lookup.  For a compound keyword like
+/// `rate_limit`, we also check whether **all** sub-parts appear individually
+/// in the corpus (e.g. `rate` and `limit`).
+pub(crate) fn keyword_matches(kw: &str, corpus_words: &HashSet<&str>) -> bool {
+    // Direct hit (covers the common case — single-word keywords).
+    if corpus_words.contains(kw) {
+        return true;
+    }
+    // Compound keyword: check whether every sub-part appears in the corpus.
+    if kw.contains('_')
+        && kw
+            .split('_')
+            .all(|part| part.len() > 2 && corpus_words.contains(part))
+    {
+        return true;
+    }
+    false
+}
+
 /// Extract significant keywords from a string for matching.
 ///
 /// Filters out words < 4 chars and stop words. Normalizes hyphens to
@@ -105,5 +129,35 @@ mod tests {
     fn whitespace_variations() {
         let kw = extract_keywords("  timeout\t\tretry  \n  config  ");
         assert_eq!(kw, vec!["timeout", "retry", "config"]);
+    }
+
+    // ── keyword_matches ─────────────────────────────────────────────
+
+    #[test]
+    fn keyword_matches_direct_hit() {
+        let corpus: HashSet<&str> = ["rate", "limit", "timeout"].into_iter().collect();
+        assert!(keyword_matches("rate", &corpus));
+        assert!(keyword_matches("timeout", &corpus));
+        assert!(!keyword_matches("missing", &corpus));
+    }
+
+    #[test]
+    fn keyword_matches_compound_all_parts_present() {
+        let corpus: HashSet<&str> = ["rate", "limit", "values"].into_iter().collect();
+        assert!(keyword_matches("rate_limit", &corpus));
+    }
+
+    #[test]
+    fn keyword_matches_compound_partial_miss() {
+        let corpus: HashSet<&str> = ["rate", "adjustment"].into_iter().collect();
+        assert!(!keyword_matches("rate_limit", &corpus));
+    }
+
+    #[test]
+    fn keyword_matches_compound_short_part_rejected() {
+        // "go" is only 2 chars, so the compound check should fail even
+        // though both parts appear in the corpus.
+        let corpus: HashSet<&str> = ["go", "fast"].into_iter().collect();
+        assert!(!keyword_matches("go_fast", &corpus));
     }
 }

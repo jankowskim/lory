@@ -93,6 +93,8 @@ Available MCP tools:
 | `lory_commit` | Create a lory-enriched git commit with structured decision context formatted as git trailers. |
 | `lory_validate` | Check recent commits for proper lory format and quality, reporting missing fields and issues. |
 | `lory_review` | Check current changes against decision context, reporting constraint violations and relevant directives. |
+| `lory_preflight` | Run the combined pre-PR quality gate: validate, stale, coverage, and review. Returns a structured pass/fail report. |
+| `lory_export` | Export decision context as JSONL or human-readable text. Useful for sharing context, archiving, or piping into external tools. |
 
 See [`docs/AGENT_GUIDE.md`](docs/AGENT_GUIDE.md) for the full agent developer guide.
 

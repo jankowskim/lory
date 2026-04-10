@@ -10,7 +10,7 @@
 //! | Heuristic | Score formula | Default threshold |
 //! |---|---|---|
 //! | **Time-based** | `min(1.0, days_since_commit / threshold)` | 180 days |
-//! | **Contradiction** | `1.0` if a rejected alternative was later implemented | — |
+//! | **Contradiction** | `0.5` if a rejected alternative was later implemented | — |
 //! | **Code drift** | `min(1.0, drift_ratio / threshold)` | 0.7 (70%) |
 //!
 //! ## Time-based staleness
@@ -25,9 +25,9 @@
 //! Checks whether a rejected alternative (`Rejected: <alt> | <reason>`) was
 //! later implemented in a newer commit. Detection is keyword-based in v1:
 //!
-//! 1. Extract significant words from the alternative (length > 4, not stop words).
-//! 2. For each newer atom, check if its intent or body contains ≥ 50% of those keywords.
-//! 3. If a match is found, score = 1.0 and the newer commit hash is recorded.
+//! 1. Extract significant words from the alternative (length >= 4, not stop words).
+//! 2. For each newer atom, check if its intent or body contains >= 75% of those keywords.
+//! 3. If a match is found, score = 0.5 and the newer commit hash is recorded.
 //!
 //! This is intentionally coarse — false positives are acceptable for a
 //! heuristic that surfaces items for human review.
@@ -54,7 +54,7 @@
 //!   Reason: 87% of src/auth/interceptor.rs has changed since this constraint was written
 //!   Recommendation: Verify if this constraint still applies
 //!
-//! ⚠ CONTRADICTED (1.00): Rejection from b2c3d4e (2024-02-20)
+//! ⚠ CONTRADICTED (0.50): Rejection from b2c3d4e (2024-02-20)
 //!   "Background refresh on timer | race condition"
 //!   Contradicted by: c3d4e5f (2024-09-10) "Implement background token refresh"
 //!   Recommendation: Review whether the race condition was resolved
@@ -99,7 +99,7 @@ pub enum StaleReason {
 
     /// A rejected alternative was later implemented in `by_commit`.
     ///
-    /// Score is always `1.0` when detected.
+    /// Score is always `0.5` when detected.
     Contradicted { by_commit: String },
 
     /// Files have changed significantly since the constraint was written.

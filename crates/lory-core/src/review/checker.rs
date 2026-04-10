@@ -13,7 +13,7 @@ use crate::index::IndexError;
 use crate::output::{extract_date, short_hash};
 use crate::query::engine::QueryEngine;
 use crate::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
-use crate::text::extract_keywords;
+use crate::text::{extract_keywords, keyword_matches};
 
 /// Tokenize a corpus string into a set of lowercase words for O(1) keyword lookup.
 ///
@@ -24,29 +24,6 @@ fn tokenize_corpus(corpus: &str) -> HashSet<&str> {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 2)
         .collect()
-}
-
-/// Check whether a keyword matches the corpus token set.
-///
-/// Keywords are pre-normalized by [`extract_keywords`] (hyphens → underscores),
-/// and `tokenize_corpus` splits on non-alphanumeric characters, so both sides
-/// use a consistent representation.  For a plain keyword the check is a single
-/// set lookup.  For a compound keyword like `rate_limit`, we also check whether
-/// **all** sub-parts appear individually in the corpus (e.g. `rate` and `limit`).
-fn keyword_matches(kw: &str, corpus_words: &HashSet<&str>) -> bool {
-    // Direct hit (covers the common case — single-word keywords).
-    if corpus_words.contains(kw) {
-        return true;
-    }
-    // Compound keyword: check whether every sub-part appears in the corpus.
-    if kw.contains('_')
-        && kw
-            .split('_')
-            .all(|part| part.len() > 2 && corpus_words.contains(part))
-    {
-        return true;
-    }
-    false
 }
 
 /// Minimum keyword overlap ratio to flag a constraint violation.

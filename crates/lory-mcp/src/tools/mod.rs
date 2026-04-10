@@ -313,6 +313,22 @@ impl LoryServer {
         // unbounded memory/CPU usage (see beads issue lory-ajj).
         const MAX_STALE_ATOMS: usize = 1000;
 
+        // Validate older_than_days up-front before acquiring the lock.
+        if let Some(days) = params.older_than_days {
+            if days == 0 {
+                return Err(McpError::invalid_params(
+                    format!("older_than_days must be >= 1, got {days}"),
+                    None,
+                ));
+            }
+            if days > 3650 {
+                return Err(McpError::invalid_params(
+                    format!("older_than_days must be <= 3650, got {days}"),
+                    None,
+                ));
+            }
+        }
+
         // Hold the lock only for DB reads, release before CPU-intensive stale detection
         let (atoms, stale_config) = {
             let engine = self.lock_engine()?;
@@ -321,24 +337,19 @@ impl LoryServer {
                 None => engine.store().all_atoms(Some(MAX_STALE_ATOMS)),
             }
             .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
-            let mut sc = engine.config().stale.clone();
-            if let Some(days) = params.older_than_days {
-                if days == 0 {
-                    return Err(McpError::invalid_params(
-                        format!("older_than_days must be >= 1, got {days}"),
-                        None,
-                    ));
-                }
-                if days > 3650 {
-                    return Err(McpError::invalid_params(
-                        format!("older_than_days must be <= 3650, got {days}"),
-                        None,
-                    ));
-                }
-                sc.staleness_threshold_days = days;
-            }
+            let sc = engine.config().stale.clone();
             (atoms, sc)
         }; // lock released here
+
+        // Apply --older-than-days pre-filter: keep only atoms whose timestamp
+        // is older than the cutoff, matching CLI `--older-than-days` semantics.
+        let atoms = if let Some(days) = params.older_than_days {
+            #[allow(clippy::cast_possible_wrap)] // days validated <= 3650 above
+            let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
+            atoms.into_iter().filter(|a| a.timestamp < cutoff).collect()
+        } else {
+            atoms
+        };
 
         let (atoms, truncated) = if atoms.len() > MAX_STALE_ATOMS {
             (atoms[..MAX_STALE_ATOMS].to_vec(), true)

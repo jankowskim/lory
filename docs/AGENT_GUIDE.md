@@ -180,7 +180,7 @@ Flags:
 The four checks performed:
 1. **validate** — Checks last 10 commits for trailers (PASS if all have them, WARN otherwise)
 2. **stale** — Detects stale atoms (PASS if none, WARN otherwise)
-3. **coverage** — Reports percentage of files with decision context (PASS if >= 50%, WARN otherwise)
+3. **coverage** — Reports whether any files have decision context (PASS if any files exist, WARN otherwise)
 4. **review** — Checks staged changes (or branch diff) for constraint violations (PASS/FAIL)
 
 Example output:
@@ -277,6 +277,8 @@ This exposes the following MCP tools:
 | `lory_commit`      | Create a lory-enriched commit from structured JSON       |
 | `lory_validate`    | Check recent commits for format quality                  |
 | `lory_review`      | Check current changes against decision context           |
+| `lory_preflight`   | Run combined pre-PR quality gate (validate+stale+coverage+review) |
+| `lory_export`      | Export decision context as JSONL or human-readable text   |
 
 Most tools accept a `path` parameter (relative to repo root) and return
 structured decision context. `lory_review` accepts `base` (ref) and `staged`

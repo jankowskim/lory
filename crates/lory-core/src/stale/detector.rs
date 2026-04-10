@@ -32,7 +32,7 @@ use crate::stale::{StaleFinding, StaleReason};
 use crate::git::parser::GitParser;
 use std::collections::HashSet;
 
-use crate::text::extract_keywords;
+use crate::text::{extract_keywords, keyword_matches};
 
 /// Run all stale detection heuristics against a set of atoms.
 ///
@@ -212,7 +212,7 @@ pub(crate) fn contradiction_score(
                 .collect();
             let matched = keywords
                 .iter()
-                .filter(|kw| text_words.contains(kw.as_str()))
+                .filter(|kw| keyword_matches(kw, &text_words))
                 .count();
             let ratio = matched as f64 / keywords.len() as f64;
 

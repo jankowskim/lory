@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [v0.1.0] — 2026-04-10
 
+### Added
+- `since` parameter on `lory_constraints`, `lory_rejected`, and `lory_directives` MCP tools for time-scoped queries
+- `lory_preflight` and `lory_export` MCP tools (11 tools total)
+
 ### Fixed
 - Supersession detection now uses prefix matching for short commit hashes
 - `PreflightReport::passed()` no longer returns true when all checks error
@@ -34,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Composite index on `atom_files` for faster queries
 - Structured decision records from git commit trailers
 - CLI commands: context, constraints, rejected, directives, coverage, stale, review, commit, validate, backfill, doctor, export, preflight, completions
-- MCP server (lory-mcp) with 9 tools for AI agent integration
+- MCP server (lory-mcp) with 11 tools for AI agent integration
 - SQLite index for fast querying with `record_query_methods!` macro
 - LLM-powered backfill engine (Anthropic + OpenAI)
 - Git notes support for non-destructive annotation

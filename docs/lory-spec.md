@@ -406,7 +406,8 @@ CREATE INDEX IF NOT EXISTS idx_atom_files_path ON atom_files(file_path);
 CREATE TABLE IF NOT EXISTS constraints (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
-    content     TEXT NOT NULL
+    content     TEXT NOT NULL,
+    content_hash TEXT
 );
 
 -- Rejections
@@ -414,14 +415,16 @@ CREATE TABLE IF NOT EXISTS rejections (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
     alternative TEXT NOT NULL,
-    reason      TEXT NOT NULL DEFAULT ''
+    reason      TEXT NOT NULL DEFAULT '',
+    content_hash TEXT
 );
 
 -- Directives
 CREATE TABLE IF NOT EXISTS directives (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     atom_id     INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
-    content     TEXT NOT NULL
+    content     TEXT NOT NULL,
+    content_hash TEXT
 );
 
 -- Tested / Not-tested
@@ -436,6 +439,7 @@ CREATE TABLE IF NOT EXISTS test_records (
 CREATE TABLE IF NOT EXISTS related_commits (
     atom_id         INTEGER NOT NULL REFERENCES atoms(id) ON DELETE CASCADE,
     related_hash    TEXT NOT NULL,
+    kind            TEXT NOT NULL DEFAULT 'relates-to',
     PRIMARY KEY (atom_id, related_hash)
 );
 
@@ -803,7 +807,8 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
       "type": "object",
       "properties": {
         "path": { "type": "string" },
-        "include_stale": { "type": "boolean", "default": false }
+        "include_stale": { "type": "boolean", "default": false },
+        "since": { "type": "string", "description": "Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')" }
       },
       "required": ["path"]
     }
@@ -815,7 +820,8 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
       "type": "object",
       "properties": {
         "path": { "type": "string" },
-        "keyword": { "type": "string", "description": "Filter rejections by keyword" }
+        "keyword": { "type": "string", "description": "Filter rejections by keyword" },
+        "since": { "type": "string", "description": "Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')" }
       },
       "required": ["path"]
     }
@@ -826,7 +832,8 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
     "inputSchema": {
       "type": "object",
       "properties": {
-        "path": { "type": "string" }
+        "path": { "type": "string" },
+        "since": { "type": "string", "description": "Only include records after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')" }
       },
       "required": ["path"]
     }
@@ -898,6 +905,28 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
       "properties": {
         "base": { "type": "string", "description": "Base ref to compare against (default: auto-detect merge base)" },
         "staged": { "type": "boolean", "description": "Review staged changes only (default: false)" }
+      }
+    }
+  },
+  {
+    "name": "lory_preflight",
+    "description": "Run the combined pre-PR quality gate: validate, stale, coverage, and review. Returns a structured pass/fail report. Call before opening a pull request.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "strict": { "type": "boolean", "description": "Enable strict mode — treat warnings as failures (default: false)" }
+      }
+    }
+  },
+  {
+    "name": "lory_export",
+    "description": "Export decision context as JSONL (one JSON object per line) or human-readable text. Useful for sharing context, archiving, or piping into external tools.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": { "type": "string", "description": "File or directory path relative to repo root (default: entire repo)" },
+        "since": { "type": "string", "description": "Only include atoms after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')" },
+        "format": { "type": "string", "enum": ["json", "human"], "description": "Output format: 'json' for JSONL (default), 'human' for readable text" }
       }
     }
   }
