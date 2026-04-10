@@ -616,3 +616,379 @@ fn lory_context_with_since_parameter() {
     drop(stdin);
     let _ = child.wait();
 }
+
+// ── Preflight tests ────────────────────────────────────────────────
+
+#[test]
+fn lory_preflight_returns_report() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_preflight","arguments":{}},"id":20}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_preflight: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_preflight");
+
+    // The response is a JSON report; parse it and verify structure
+    let report: serde_json::Value =
+        serde_json::from_str(text).expect("preflight output should be valid JSON");
+    assert!(
+        report["checks"].is_array(),
+        "expected 'checks' array in preflight report: {report}"
+    );
+    assert!(
+        report["total_issues"].is_number(),
+        "expected 'total_issues' number in preflight report: {report}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_preflight_strict_mode_returns_tool_error() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_preflight","arguments":{"strict":true}},"id":21}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    // Strict mode should return a result (not a protocol error), containing
+    // the structured JSON report. If there are issues, is_error will be true.
+    assert!(
+        response["result"].is_object(),
+        "expected result (not protocol error) from strict preflight: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from strict preflight");
+
+    // The response should still be valid JSON with the report structure
+    let report: serde_json::Value =
+        serde_json::from_str(text).expect("strict preflight output should be valid JSON");
+    assert!(
+        report["checks"].is_array(),
+        "expected 'checks' array in strict preflight report: {report}"
+    );
+    assert!(
+        report["total_issues"].is_number(),
+        "expected 'total_issues' in strict preflight report: {report}"
+    );
+
+    // If there are issues, the result should have is_error set
+    let is_error = response["result"]["isError"].as_bool().unwrap_or(false);
+    let total_issues = report["total_issues"].as_u64().unwrap_or(0);
+    if total_issues > 0 {
+        assert!(
+            is_error,
+            "expected is_error=true when total_issues={total_issues}"
+        );
+    }
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+// ── Export tests ───────────────────────────────────────────────────
+
+#[test]
+fn lory_export_returns_jsonl() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_export","arguments":{"format":"json"}},"id":30}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_export json: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_export json");
+
+    // Each non-empty line should be valid JSON (JSONL format)
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parsed: Result<serde_json::Value, _> = serde_json::from_str(trimmed);
+        assert!(
+            parsed.is_ok(),
+            "expected valid JSON per line, got parse error for: {trimmed}"
+        );
+    }
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_export_human_format() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_export","arguments":{"format":"human"}},"id":31}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_export human: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_export human");
+
+    // Human-readable format starts lines with [date hash] pattern
+    assert!(
+        text.contains('['),
+        "expected '[' date pattern in human output: {text}"
+    );
+    // Should contain constraint/rejection/directive markers
+    assert!(
+        text.contains("C:") || text.contains("R:") || text.contains("D:"),
+        "expected decision markers in human output: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_export_invalid_format_returns_error() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_export","arguments":{"format":"xml"}},"id":32}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["error"].is_object(),
+        "expected error for invalid format 'xml': {response}"
+    );
+    let err_msg = response["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains("invalid format") || err_msg.contains("xml"),
+        "error should mention the invalid format: {err_msg}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+// ── --since filtering on constraints/rejected/directives ──────────
+
+#[test]
+fn lory_constraints_with_since_future_filters_all() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // A far-future date should filter out all results
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_constraints","arguments":{"path":"src/","since":"2099-01-01"}},"id":40}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_constraints with future since: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_constraints with since");
+    // With a far-future since date, no constraints should match
+    assert!(
+        !text.contains("C:"),
+        "expected no constraints with future since date, but got: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_constraints_with_since_past_includes_all() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // A far-past date should include all results
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_constraints","arguments":{"path":"src/","since":"2005-01-01"}},"id":41}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_constraints with past since: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        text.contains("C:"),
+        "expected constraints with past since date: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_rejected_with_since_future_filters_all() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // A far-future date should filter out all results
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_rejected","arguments":{"path":"src/","since":"2099-01-01"}},"id":42}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_rejected with future since: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_rejected with since");
+    // With a far-future since date, no rejections should match
+    assert!(
+        !text.contains("R:"),
+        "expected no rejections with future since date, but got: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_rejected_with_since_past_includes_all() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // A far-past date should include all results
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_rejected","arguments":{"path":"src/","since":"2005-01-01"}},"id":43}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_rejected with past since: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        text.contains("R:"),
+        "expected rejections with past since date: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_directives_with_since_future_filters_all() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // A far-future date should filter out all results
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_directives","arguments":{"path":"src/","since":"2099-01-01"}},"id":44}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_directives with future since: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .expect("expected text content from lory_directives with since");
+    // With a far-future since date, no directives should match
+    assert!(
+        !text.contains("D:"),
+        "expected no directives with future since date, but got: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
+fn lory_directives_with_since_past_includes_all() {
+    let dir = setup_test_repo();
+    let mut child = start_server(dir.path());
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &mut stdout);
+
+    // A far-past date should include all results
+    let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_directives","arguments":{"path":"src/","since":"2005-01-01"}},"id":45}"#;
+    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+
+    assert!(
+        response["result"].is_object(),
+        "expected result from lory_directives with past since: {response}"
+    );
+    let text = response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        text.contains("D:"),
+        "expected directives with past since date: {text}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
