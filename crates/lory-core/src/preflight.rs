@@ -72,9 +72,9 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
                     "{with_trailers}/{} recent commits have trailers",
                     recent.len()
                 ),
-                issue_count: without as u32,
+                issue_count: u32::try_from(without).unwrap_or(u32::MAX),
             });
-            total_issues += without as u32;
+            total_issues += u32::try_from(without).unwrap_or(u32::MAX);
         }
         Err(e) => checks.push(CheckResult {
             name: "validate",
@@ -90,7 +90,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
             let atoms: Vec<_> = result.atoms.iter().map(|sa| sa.atom.clone()).collect();
             let findings =
                 crate::stale::detector::detect_stale(parser, &atoms, &engine.config().stale);
-            let count = findings.len() as u32;
+            let count = u32::try_from(findings.len()).unwrap_or(u32::MAX);
             let status = if count == 0 {
                 CheckStatus::Pass
             } else {
@@ -182,7 +182,8 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
                 .findings
                 .iter()
                 .filter(|f| f.severity == ReviewSeverity::Violation)
-                .count() as u32;
+                .count();
+            let violations = u32::try_from(violations).unwrap_or(u32::MAX);
             let status = if violations == 0 {
                 CheckStatus::Pass
             } else {

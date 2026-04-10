@@ -104,7 +104,7 @@ pub struct CommitParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidateParams {
-    /// Number of recent commits to validate (default: 5, max: 100)
+    /// Number of recent commits to validate (default: 5, max: 500)
     pub count: Option<usize>,
     /// Enable strict mode with quality checks (default: false)
     pub strict: Option<bool>,

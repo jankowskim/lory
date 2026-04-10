@@ -90,7 +90,12 @@ impl QueryEngine {
             let store = IndexStore::open_in_memory()?;
             let mut sync = IndexSync::new(parser, store);
             sync.full_scan()?;
-            let config = LoryConfig::default();
+            let lory_dir = repo_root.join(".lory");
+            let config = if lory_dir.exists() {
+                crate::config::load_config(&lory_dir).unwrap_or_default()
+            } else {
+                LoryConfig::default()
+            };
             return Ok((Self::new(sync.into_store(), config), repo_root));
         }
 
