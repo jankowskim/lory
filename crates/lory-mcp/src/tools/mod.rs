@@ -134,15 +134,13 @@ impl LoryServer {
         Parameters(params): Parameters<ConstraintsParams>,
     ) -> Result<CallToolResult, McpError> {
         let since_dt = query::parse_since(params.since.as_deref())?;
-        let mut results = self
-            .with_engine(|e| e.constraints(&params.path, params.include_stale.unwrap_or(false)))?;
-        if let Some(since) = since_dt {
-            results.retain(|r| {
-                chrono::DateTime::parse_from_rfc3339(&r.record.timestamp)
-                    .map(|t| t >= since)
-                    .unwrap_or(true)
-            });
-        }
+        let results = self.with_engine(|e| {
+            e.constraints(
+                &params.path,
+                params.include_stale.unwrap_or(false),
+                since_dt,
+            )
+        })?;
         query::format_constraints_result(results, &params.path)
     }
 
@@ -164,15 +162,8 @@ impl LoryServer {
             ));
         }
         let since_dt = query::parse_since(params.since.as_deref())?;
-        let mut results =
-            self.with_engine(|e| e.rejected(&params.path, params.keyword.as_deref()))?;
-        if let Some(since) = since_dt {
-            results.retain(|r| {
-                chrono::DateTime::parse_from_rfc3339(&r.record.timestamp)
-                    .map(|t| t >= since)
-                    .unwrap_or(true)
-            });
-        }
+        let results =
+            self.with_engine(|e| e.rejected(&params.path, params.keyword.as_deref(), since_dt))?;
         query::format_rejected_result(results, &params.path, params.keyword.as_deref())
     }
 
@@ -185,14 +176,7 @@ impl LoryServer {
         Parameters(params): Parameters<DirectivesParams>,
     ) -> Result<CallToolResult, McpError> {
         let since_dt = query::parse_since(params.since.as_deref())?;
-        let mut results = self.with_engine(|e| e.directives(&params.path))?;
-        if let Some(since) = since_dt {
-            results.retain(|r| {
-                chrono::DateTime::parse_from_rfc3339(&r.record.timestamp)
-                    .map(|t| t >= since)
-                    .unwrap_or(true)
-            });
-        }
+        let results = self.with_engine(|e| e.directives(&params.path, since_dt))?;
         query::format_directives_result(results, &params.path)
     }
 

@@ -236,8 +236,9 @@ impl QueryEngine {
         &self,
         path: &str,
         include_stale: bool,
+        since: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<Vec<ConstraintResult>, IndexError> {
-        self.constraints_batch(&[path], include_stale)
+        self.constraints_batch(&[path], include_stale, since)
     }
 
     /// Query rejected alternatives only.
@@ -249,16 +250,21 @@ impl QueryEngine {
         &self,
         path: &str,
         keyword: Option<&str>,
+        since: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<Vec<RejectionResult>, IndexError> {
-        self.rejected_batch(&[path], keyword)
+        self.rejected_batch(&[path], keyword, since)
     }
 
     /// Query directives only.
     ///
     /// Returns forward-looking instructions for future modifiers of files
     /// matching `path`.
-    pub fn directives(&self, path: &str) -> Result<Vec<DirectiveResult>, IndexError> {
-        self.directives_batch(&[path])
+    pub fn directives(
+        &self,
+        path: &str,
+        since: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<Vec<DirectiveResult>, IndexError> {
+        self.directives_batch(&[path], since)
     }
 
     /// Batch variant of [`constraints`] — queries all paths in a single SQL call.
@@ -268,6 +274,7 @@ impl QueryEngine {
         &self,
         paths: &[&str],
         include_stale: bool,
+        since: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<Vec<ConstraintResult>, IndexError> {
         let records = self.store.query_constraints_batch(paths)?;
         let threshold_days = self.config.stale.staleness_threshold_days;
@@ -280,6 +287,15 @@ impl QueryEngine {
                 ConstraintResult { record, is_stale }
             })
             .filter(|cr| include_stale || !cr.is_stale)
+            .filter(|cr| {
+                if let Some(since) = since {
+                    chrono::DateTime::parse_from_rfc3339(&cr.record.timestamp)
+                        .map(|t| t >= since)
+                        .unwrap_or(true)
+                } else {
+                    true
+                }
+            })
             .collect();
 
         Ok(results)
@@ -290,6 +306,7 @@ impl QueryEngine {
         &self,
         paths: &[&str],
         keyword: Option<&str>,
+        since: Option<chrono::DateTime<chrono::Utc>>,
     ) -> Result<Vec<RejectionResult>, IndexError> {
         let records = self.store.query_rejections_batch(paths)?;
 
@@ -305,17 +322,39 @@ impl QueryEngine {
                 }
             })
             .map(|record| RejectionResult { record })
+            .filter(|rr| {
+                if let Some(since) = since {
+                    chrono::DateTime::parse_from_rfc3339(&rr.record.timestamp)
+                        .map(|t| t >= since)
+                        .unwrap_or(true)
+                } else {
+                    true
+                }
+            })
             .collect();
 
         Ok(results)
     }
 
     /// Batch variant of [`directives`] — queries all paths in a single SQL call.
-    pub fn directives_batch(&self, paths: &[&str]) -> Result<Vec<DirectiveResult>, IndexError> {
+    pub fn directives_batch(
+        &self,
+        paths: &[&str],
+        since: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> Result<Vec<DirectiveResult>, IndexError> {
         let records = self.store.query_directives_batch(paths)?;
         Ok(records
             .into_iter()
             .map(|record| DirectiveResult { record })
+            .filter(|dr| {
+                if let Some(since) = since {
+                    chrono::DateTime::parse_from_rfc3339(&dr.record.timestamp)
+                        .map(|t| t >= since)
+                        .unwrap_or(true)
+                } else {
+                    true
+                }
+            })
             .collect())
     }
 
@@ -872,7 +911,7 @@ mod tests {
         recent.constraints = vec!["Fresh constraint".to_string()];
         engine.store.insert_atom(&recent).unwrap();
 
-        let results = engine.constraints("src/auth/", false).unwrap();
+        let results = engine.constraints("src/auth/", false, None).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].record.content, "Fresh constraint");
         assert!(!results[0].is_stale);
@@ -885,7 +924,7 @@ mod tests {
         atom.constraints = vec!["Old constraint".to_string()];
         engine.store.insert_atom(&atom).unwrap();
 
-        let results = engine.constraints("src/auth/", true).unwrap();
+        let results = engine.constraints("src/auth/", true, None).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].is_stale);
     }
@@ -908,7 +947,7 @@ mod tests {
         ];
         engine.store.insert_atom(&atom).unwrap();
 
-        let results = engine.rejected("src/auth/", None).unwrap();
+        let results = engine.rejected("src/auth/", None, None).unwrap();
         assert_eq!(results.len(), 2);
     }
 
@@ -928,7 +967,7 @@ mod tests {
         ];
         engine.store.insert_atom(&atom).unwrap();
 
-        let results = engine.rejected("src/auth/", Some("token")).unwrap();
+        let results = engine.rejected("src/auth/", Some("token"), None).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].record.alternative.contains("token"));
     }
@@ -943,7 +982,7 @@ mod tests {
         }];
         engine.store.insert_atom(&atom).unwrap();
 
-        let results = engine.rejected("src/auth/", Some("token")).unwrap();
+        let results = engine.rejected("src/auth/", Some("token"), None).unwrap();
         assert_eq!(results.len(), 1);
     }
 
@@ -956,7 +995,7 @@ mod tests {
         atom.directives = vec!["Verify upstream before narrowing".to_string()];
         engine.store.insert_atom(&atom).unwrap();
 
-        let results = engine.directives("src/auth/").unwrap();
+        let results = engine.directives("src/auth/", None).unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].record.content.contains("Verify upstream"));
     }
@@ -968,7 +1007,7 @@ mod tests {
         atom.directives = vec!["DB directive".to_string()];
         engine.store.insert_atom(&atom).unwrap();
 
-        let results = engine.directives("src/auth/").unwrap();
+        let results = engine.directives("src/auth/", None).unwrap();
         assert!(results.is_empty());
     }
 
@@ -1329,7 +1368,7 @@ mod tests {
         engine.store.insert_atom(&atom_db).unwrap();
 
         let results = engine
-            .constraints_batch(&["src/auth/", "src/db/"], false)
+            .constraints_batch(&["src/auth/", "src/db/"], false, None)
             .unwrap();
         assert_eq!(results.len(), 2);
 
@@ -1353,7 +1392,7 @@ mod tests {
         engine.store.insert_atom(&fresh).unwrap();
 
         let results = engine
-            .constraints_batch(&["src/auth/", "src/db/"], false)
+            .constraints_batch(&["src/auth/", "src/db/"], false, None)
             .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].record.content, "Fresh constraint");
@@ -1367,7 +1406,9 @@ mod tests {
         stale.constraints = vec!["Stale constraint".to_string()];
         engine.store.insert_atom(&stale).unwrap();
 
-        let results = engine.constraints_batch(&["src/auth/"], true).unwrap();
+        let results = engine
+            .constraints_batch(&["src/auth/"], true, None)
+            .unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].is_stale);
     }
@@ -1393,7 +1434,7 @@ mod tests {
         engine.store.insert_atom(&atom_db).unwrap();
 
         let results = engine
-            .rejected_batch(&["src/auth/", "src/db/"], None)
+            .rejected_batch(&["src/auth/", "src/db/"], None, None)
             .unwrap();
         assert_eq!(results.len(), 2);
 
@@ -1423,7 +1464,7 @@ mod tests {
         engine.store.insert_atom(&atom).unwrap();
 
         let results = engine
-            .rejected_batch(&["src/auth/"], Some("token"))
+            .rejected_batch(&["src/auth/"], Some("token"), None)
             .unwrap();
         assert_eq!(results.len(), 1);
         assert!(results[0].record.alternative.contains("Token"));
@@ -1443,7 +1484,9 @@ mod tests {
         atom_db.directives = vec!["DB directive".to_string()];
         engine.store.insert_atom(&atom_db).unwrap();
 
-        let results = engine.directives_batch(&["src/auth/", "src/db/"]).unwrap();
+        let results = engine
+            .directives_batch(&["src/auth/", "src/db/"], None)
+            .unwrap();
         assert_eq!(results.len(), 2);
 
         let contents: Vec<&str> = results.iter().map(|r| r.record.content.as_str()).collect();
@@ -1454,7 +1497,7 @@ mod tests {
     #[test]
     fn directives_batch_empty_paths_returns_empty() {
         let (engine, _dir) = test_engine_with_store();
-        let results = engine.directives_batch(&[]).unwrap();
+        let results = engine.directives_batch(&[], None).unwrap();
         assert!(results.is_empty());
     }
 
