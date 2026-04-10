@@ -36,15 +36,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let query_paths = super::normalize_query_paths(&args.paths, &repo_root)?;
 
     let path_refs: Vec<&str> = query_paths.iter().map(|s| s.as_str()).collect();
-    let mut all_results = engine.constraints_batch(&path_refs, args.include_stale)?;
-
-    if let Some(since) = since_dt {
-        all_results.retain(|r| {
-            chrono::DateTime::parse_from_rfc3339(&r.record.timestamp)
-                .map(|t| t >= since)
-                .unwrap_or(true)
-        });
-    }
+    let mut all_results = engine.constraints_batch(&path_refs, args.include_stale, since_dt)?;
     super::sort_dedup_by_key(&mut all_results, |r| {
         (r.record.commit_hash.clone(), r.record.content.clone())
     });
