@@ -173,9 +173,11 @@ impl QueryEngine {
             .collect();
         if !superseded.is_empty() {
             for sa in &mut scored {
+                const MIN_HASH_PREFIX: usize = 7;
                 let is_superseded = superseded.iter().any(|sup_hash| {
-                    sa.atom.commit_hash.starts_with(sup_hash)
-                        || sup_hash.starts_with(&sa.atom.commit_hash)
+                    (sa.atom.commit_hash.starts_with(sup_hash) && sup_hash.len() >= MIN_HASH_PREFIX)
+                        || (sup_hash.starts_with(&sa.atom.commit_hash)
+                            && sa.atom.commit_hash.len() >= MIN_HASH_PREFIX)
                 });
                 sa.score = super::scoring::apply_supersession_penalty(sa.score, is_superseded);
             }
@@ -1510,6 +1512,41 @@ mod tests {
             "superseded atom A ({}) should have a lower score than atom B ({})",
             scored_a.score,
             scored_b.score,
+        );
+    }
+
+    #[test]
+    fn supersession_ignores_short_hash_prefix() {
+        // A short supersession hash like "abc" should NOT match an unrelated atom
+        // whose hash happens to start with "abc"
+        let (mut engine, _dir) = test_engine_with_store();
+
+        // Atom 1: has a "supersedes" relationship pointing to short hash "abc"
+        let mut a1 = make_atom("aaa1111aaa1111", &["src/mod.rs"], 1);
+        a1.related = vec![crate::atom::Relationship {
+            commit_hash: "abc".to_string(),
+            kind: crate::atom::RelationshipKind::Supersedes,
+        }];
+
+        // Atom 2: hash starts with "abc" but is unrelated
+        let a2 = make_atom("abcdef1234567890", &["src/mod.rs"], 5);
+
+        engine.store.insert_atom(&a1).unwrap();
+        engine.store.insert_atom(&a2).unwrap();
+
+        let result = engine.context("src/", &QueryOpts::default()).unwrap();
+
+        // Atom 2 should NOT be penalized since "abc" is too short (< 7 chars)
+        let a2_score = result
+            .atoms
+            .iter()
+            .find(|sa| sa.atom.commit_hash.starts_with("abcdef"))
+            .map(|sa| sa.score);
+        assert!(a2_score.is_some(), "atom 2 should be in results");
+        // The score should be unpenalized (supersession penalty would make it much lower)
+        assert!(
+            a2_score.unwrap() > 0.1,
+            "atom 2 should not be penalized by short prefix match"
         );
     }
 }

@@ -322,6 +322,7 @@ impl GitParser {
             .all(|c| c.is_ascii_alphanumeric() || "/-_.~^".contains(c))
             && !s.contains("@{")
             && !s.contains(":/")
+            && !s.contains("..")
     }
 
     /// Compute the diff between two refs and return the added lines per file.
@@ -1445,5 +1446,14 @@ Confidence: low";
         // ":/" is the commit search syntax
         assert!(!GitParser::validate_git_ref(":/fix"));
         assert!(!GitParser::validate_git_ref("main:/search"));
+    }
+
+    #[test]
+    fn test_validate_git_ref_rejects_double_dot() {
+        assert!(!GitParser::validate_git_ref("HEAD..main"));
+        assert!(!GitParser::validate_git_ref("..main"));
+        assert!(!GitParser::validate_git_ref("main.."));
+        // Single dot should still be allowed (e.g., v1.0.0)
+        assert!(GitParser::validate_git_ref("v1.0.0"));
     }
 }

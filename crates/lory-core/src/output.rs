@@ -132,7 +132,7 @@ fn floor_char_boundary(s: &str, pos: usize) -> usize {
 /// Returns the full hash if it is shorter than `len`.
 #[must_use]
 pub fn short_hash(hash: &str, len: usize) -> &str {
-    &hash[..len.min(hash.len())]
+    &hash[..floor_char_boundary(hash, len.min(hash.len()))]
 }
 
 /// Extract the YYYY-MM-DD date portion from an RFC 3339 timestamp string.
@@ -438,6 +438,13 @@ mod tests {
         // BiDi overrides and zero-width characters must be stripped
         let input = "hello\u{202A}\u{202E}\u{200B}\u{FEFF}\u{2066}world";
         assert_eq!(sanitize(input), "helloworld");
+    }
+
+    #[test]
+    fn short_hash_handles_multibyte_utf8() {
+        // Emoji is 4 bytes — slicing at len=2 must not panic
+        let result = short_hash("\u{1F600}abc", 2);
+        assert_eq!(result, ""); // floor_char_boundary rounds down to 0
     }
 
     #[test]
