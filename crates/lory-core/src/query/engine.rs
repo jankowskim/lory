@@ -863,10 +863,10 @@ mod tests {
             ..Default::default()
         };
         let result = engine.context("src/auth/", &opts).unwrap();
-        if result.omitted_count > 0 {
-            if let Some(ref summary) = result.budget_summary {
-                assert!(summary.contains(&result.omitted_count.to_string()));
-            }
+        if result.omitted_count > 0
+            && let Some(ref summary) = result.budget_summary
+        {
+            assert!(summary.contains(&result.omitted_count.to_string()));
         }
     }
 

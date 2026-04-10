@@ -186,6 +186,40 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
     })
 }
 
+async fn run_with_provider<P: lory_core::backfill::llm::LlmProvider>(
+    engine: &BackfillEngine,
+    provider: &P,
+    eligible_count: usize,
+    candidates: Vec<lory_core::backfill::engine::BackfillCandidate>,
+) -> Result<(), lory_core::LoryError> {
+    let processed = std::sync::atomic::AtomicUsize::new(0);
+    let total = eligible_count;
+
+    let progress_cb = |_idx: usize,
+                       candidate: &lory_core::backfill::engine::BackfillCandidate,
+                       atom: Option<&lory_core::atom::LoryAtom>| {
+        let n = processed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let short_hash = short_hash(&candidate.commit_hash, 7);
+        let status = if atom.is_some() { "✓" } else { "skipped" };
+        eprint!("\r  Processing {n}/{total} — {short_hash} {status}   ");
+        let _ = std::io::stderr().flush();
+    };
+
+    let result = engine
+        .run(provider, Some(&progress_cb), Some(candidates))
+        .await
+        .map_err(lory_core::LoryError::Backfill)?;
+
+    eprintln!(
+        "\nBackfill complete: {} annotated, {} skipped, {} processed",
+        result.atoms.len(),
+        result.skipped,
+        result.processed
+    );
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use clap::Parser;
@@ -256,38 +290,4 @@ mod tests {
         let cli = TestCli::try_parse_from(["test"]).unwrap();
         assert!(cli.args.limit.is_none());
     }
-}
-
-async fn run_with_provider<P: lory_core::backfill::llm::LlmProvider>(
-    engine: &BackfillEngine,
-    provider: &P,
-    eligible_count: usize,
-    candidates: Vec<lory_core::backfill::engine::BackfillCandidate>,
-) -> Result<(), lory_core::LoryError> {
-    let processed = std::sync::atomic::AtomicUsize::new(0);
-    let total = eligible_count;
-
-    let progress_cb = |_idx: usize,
-                       candidate: &lory_core::backfill::engine::BackfillCandidate,
-                       atom: Option<&lory_core::atom::LoryAtom>| {
-        let n = processed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        let short_hash = short_hash(&candidate.commit_hash, 7);
-        let status = if atom.is_some() { "✓" } else { "skipped" };
-        eprint!("\r  Processing {n}/{total} — {short_hash} {status}   ");
-        let _ = std::io::stderr().flush();
-    };
-
-    let result = engine
-        .run(provider, Some(&progress_cb), Some(candidates))
-        .await
-        .map_err(lory_core::LoryError::Backfill)?;
-
-    eprintln!(
-        "\nBackfill complete: {} annotated, {} skipped, {} processed",
-        result.atoms.len(),
-        result.skipped,
-        result.processed
-    );
-
-    Ok(())
 }
