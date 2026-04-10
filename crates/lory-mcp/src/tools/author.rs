@@ -41,6 +41,7 @@ pub fn lory_commit(
 ) -> Result<CallToolResult, McpError> {
     const MAX_INTENT_LEN: usize = 5000;
     const MAX_BODY_LEN: usize = 50000;
+    const MAX_ENTRY_LEN: usize = 5000;
 
     let intent_clean = sanitize_line(intent);
     if intent_clean.trim().is_empty() {
@@ -67,13 +68,40 @@ pub fn lory_commit(
 
     if let Some(cs) = constraints {
         for c in cs {
-            builder = builder.constraint(sanitize_line(c.as_str()));
+            let clean = sanitize_line(c.as_str());
+            if clean.trim().is_empty() {
+                continue;
+            }
+            if clean.len() > MAX_ENTRY_LEN {
+                return Err(McpError::invalid_params(
+                    format!("constraint entry exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
+                    None,
+                ));
+            }
+            builder = builder.constraint(clean);
         }
     }
 
     if let Some(rs) = rejected {
         for r in rs {
-            builder = builder.rejected(sanitize_line(&r.alternative), sanitize_line(&r.reason));
+            let alt_clean = sanitize_line(&r.alternative);
+            let reason_clean = sanitize_line(&r.reason);
+            if alt_clean.trim().is_empty() && reason_clean.trim().is_empty() {
+                continue;
+            }
+            if alt_clean.len() > MAX_ENTRY_LEN {
+                return Err(McpError::invalid_params(
+                    format!("rejected alternative exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
+                    None,
+                ));
+            }
+            if reason_clean.len() > MAX_ENTRY_LEN {
+                return Err(McpError::invalid_params(
+                    format!("rejected reason exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
+                    None,
+                ));
+            }
+            builder = builder.rejected(alt_clean, reason_clean);
         }
     }
 
@@ -100,19 +128,49 @@ pub fn lory_commit(
 
     if let Some(ds) = directives {
         for d in ds {
-            builder = builder.directive(sanitize_line(d.as_str()));
+            let clean = sanitize_line(d.as_str());
+            if clean.trim().is_empty() {
+                continue;
+            }
+            if clean.len() > MAX_ENTRY_LEN {
+                return Err(McpError::invalid_params(
+                    format!("directive entry exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
+                    None,
+                ));
+            }
+            builder = builder.directive(clean);
         }
     }
 
     if let Some(ts) = tested {
         for t in ts {
-            builder = builder.tested(sanitize_line(t.as_str()));
+            let clean = sanitize_line(t.as_str());
+            if clean.trim().is_empty() {
+                continue;
+            }
+            if clean.len() > MAX_ENTRY_LEN {
+                return Err(McpError::invalid_params(
+                    format!("tested entry exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
+                    None,
+                ));
+            }
+            builder = builder.tested(clean);
         }
     }
 
     if let Some(nts) = not_tested {
         for nt in nts {
-            builder = builder.not_tested(sanitize_line(nt.as_str()));
+            let clean = sanitize_line(nt.as_str());
+            if clean.trim().is_empty() {
+                continue;
+            }
+            if clean.len() > MAX_ENTRY_LEN {
+                return Err(McpError::invalid_params(
+                    format!("not_tested entry exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
+                    None,
+                ));
+            }
+            builder = builder.not_tested(clean);
         }
     }
 
