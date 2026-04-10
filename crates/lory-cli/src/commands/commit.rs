@@ -12,7 +12,7 @@ use lory_core::author::commit;
 pub struct Args {
     /// Accept a JSON LoryAtom and create a git commit.
     /// Use '-' to read JSON from stdin.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "interactive")]
     pub from_json: Option<String>,
 
     /// Prompt interactively for each trailer field
@@ -133,12 +133,13 @@ mod tests {
     }
 
     #[test]
-    fn both_flags_can_coexist_at_parse_level() {
-        // clap doesn't enforce mutual exclusion; run() handles the precedence.
-        let cli =
-            TestCli::try_parse_from(["test", "--from-json", r#"{"intent":"x"}"#, "--interactive"])
-                .unwrap();
-        assert!(cli.args.from_json.is_some());
-        assert!(cli.args.interactive);
+    fn both_flags_conflict_at_parse_level() {
+        // clap enforces mutual exclusion via conflicts_with.
+        let result =
+            TestCli::try_parse_from(["test", "--from-json", r#"{"intent":"x"}"#, "--interactive"]);
+        assert!(
+            result.is_err(),
+            "expected parse error when both --from-json and --interactive are given"
+        );
     }
 }

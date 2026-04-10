@@ -894,7 +894,10 @@ impl IndexStore {
         let source = match row.source.as_str() {
             "git_note" => AtomSource::GitNote,
             "backfilled" => AtomSource::Backfilled,
-            _ => AtomSource::Trailer,
+            other => {
+                tracing::warn!(value = %other, "unknown atom source in index, defaulting to Trailer");
+                AtomSource::Trailer
+            }
         };
 
         LoryAtom {

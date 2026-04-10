@@ -542,9 +542,15 @@ impl GitParser {
             self.repo
                 .notes(Some(super::LORY_NOTES_REF))
                 .map(|iter| {
-                    iter.filter_map(|r| r.ok())
-                        .map(|(_note, target)| target)
-                        .collect()
+                    iter.filter_map(|r| match r {
+                        Ok(v) => Some(v),
+                        Err(e) => {
+                            tracing::debug!("skipping unreadable git note: {e}");
+                            None
+                        }
+                    })
+                    .map(|(_note, target)| target)
+                    .collect()
                 })
                 .unwrap_or_else(|e| {
                     warn!("failed to iterate git notes: {e}");
@@ -717,9 +723,15 @@ impl GitParser {
             self.repo
                 .notes(Some(super::LORY_NOTES_REF))
                 .map(|iter| {
-                    iter.filter_map(|r| r.ok())
-                        .map(|(_note, target)| target)
-                        .collect()
+                    iter.filter_map(|r| match r {
+                        Ok(v) => Some(v),
+                        Err(e) => {
+                            tracing::debug!("skipping unreadable git note: {e}");
+                            None
+                        }
+                    })
+                    .map(|(_note, target)| target)
+                    .collect()
                 })
                 .unwrap_or_else(|e| {
                     warn!("failed to iterate git notes: {e}");

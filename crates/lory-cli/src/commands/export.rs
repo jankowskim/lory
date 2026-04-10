@@ -41,14 +41,17 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let query_paths = super::normalize_query_paths(&args.paths, &repo_root)?;
 
     let opts = lory_core::query::engine::QueryOpts {
-        max_tokens: Some(u32::MAX), // no budget limit for export
+        max_tokens: Some(128_000), // large but bounded; MAX_EXPORT_ATOMS caps output
         since: since_dt,
     };
 
     // Deduplicate atoms across query paths by commit hash
     let mut seen = HashSet::new();
+    const MAX_EXPORT_ATOMS: usize = 5000;
+    let mut atom_count: usize = 0;
+    let mut truncated = false;
 
-    for qp in &query_paths {
+    'outer: for qp in &query_paths {
         let result = engine.context(qp, &opts)?;
         for sa in &result.atoms {
             let atom = &sa.atom;
@@ -70,6 +73,12 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                 }
             }
 
+            atom_count += 1;
+            if atom_count > MAX_EXPORT_ATOMS {
+                truncated = true;
+                break 'outer;
+            }
+
             match args.format {
                 Format::Json => {
                     let json = serde_json::to_string(atom).map_err(|e| {
@@ -87,6 +96,12 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                 }
             }
         }
+    }
+
+    if truncated {
+        eprintln!(
+            "Note: Export truncated to {MAX_EXPORT_ATOMS} atoms. Use --since or paths to narrow scope."
+        );
     }
 
     Ok(())

@@ -192,7 +192,7 @@ pub fn lory_commit(
 }
 
 /// Maximum number of commits that `lory_validate` will inspect.
-const MAX_VALIDATE_COUNT: usize = 100;
+const MAX_VALIDATE_COUNT: usize = 500;
 
 /// Validate recent commits for lory format quality.
 pub fn lory_validate(

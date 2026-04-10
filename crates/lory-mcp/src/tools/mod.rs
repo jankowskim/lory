@@ -123,12 +123,22 @@ impl LoryServer {
         Parameters(params): Parameters<ContextParams>,
     ) -> Result<CallToolResult, McpError> {
         validate_path(&params.path)?;
+        if params.path.trim().is_empty() {
+            return Err(McpError::invalid_params("path must not be empty", None));
+        }
         let since_dt = query::parse_since(params.since.as_deref())?;
         if let Some(0) = params.max_tokens {
             return Err(McpError::invalid_params("max_tokens must be >= 1", None));
         }
-        // Cap max_tokens to prevent unbounded output (lory-3ua8).
-        let max_tokens = params.max_tokens.map(|t| t.min(32_000));
+        if let Some(t) = params.max_tokens
+            && t > 32_000
+        {
+            return Err(McpError::invalid_params(
+                format!("max_tokens must be <= 32000, got {t}"),
+                None,
+            ));
+        }
+        let max_tokens = params.max_tokens;
         let opts = lory_core::query::engine::QueryOpts {
             max_tokens,
             since: since_dt,
@@ -146,6 +156,9 @@ impl LoryServer {
         Parameters(params): Parameters<ConstraintsParams>,
     ) -> Result<CallToolResult, McpError> {
         validate_path(&params.path)?;
+        if params.path.trim().is_empty() {
+            return Err(McpError::invalid_params("path must not be empty", None));
+        }
         let since_dt = query::parse_since(params.since.as_deref())?;
         let results = self.with_engine(|e| {
             e.constraints(
@@ -166,6 +179,9 @@ impl LoryServer {
         Parameters(params): Parameters<RejectedParams>,
     ) -> Result<CallToolResult, McpError> {
         validate_path(&params.path)?;
+        if params.path.trim().is_empty() {
+            return Err(McpError::invalid_params("path must not be empty", None));
+        }
         const MAX_KEYWORD_LEN: usize = 256;
         if let Some(ref kw) = params.keyword
             && kw.len() > MAX_KEYWORD_LEN
@@ -190,6 +206,9 @@ impl LoryServer {
         Parameters(params): Parameters<DirectivesParams>,
     ) -> Result<CallToolResult, McpError> {
         validate_path(&params.path)?;
+        if params.path.trim().is_empty() {
+            return Err(McpError::invalid_params("path must not be empty", None));
+        }
         let since_dt = query::parse_since(params.since.as_deref())?;
         let results = self.with_engine(|e| e.directives(&params.path, since_dt))?;
         query::format_directives_result(results, &params.path)
@@ -436,7 +455,7 @@ impl LoryServer {
         }
 
         let opts = lory_core::query::engine::QueryOpts {
-            max_tokens: Some(u32::MAX), // no budget limit for export
+            max_tokens: Some(128_000), // large but bounded; MAX_EXPORT_ATOMS caps output
             since: since_dt,
         };
         let result = self.with_engine(|e| e.context(query_path, &opts))?;

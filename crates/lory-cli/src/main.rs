@@ -23,7 +23,7 @@ pub struct Cli {
 
     /// Suppress non-essential output (status messages, hints).
     /// Note: currently only affects the `init` subcommand (lory-w4tz).
-    #[arg(long, global = true)]
+    #[arg(long)]
     pub quiet: bool,
 }
 
