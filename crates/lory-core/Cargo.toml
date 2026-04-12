@@ -51,6 +51,12 @@ tokio = { workspace = true, optional = true }
 # Async trait support (backfill, optional)
 trait-variant = { version = "0.1", optional = true }
 
+# Unix O_NOFOLLOW flag for atomic symlink-refusing index.db creation
+# (lory-jyb.9). libc is already a transitive dep via rusqlite and git2,
+# so this adds nothing to the dependency graph.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 proptest = "1"
 tempfile = "3"

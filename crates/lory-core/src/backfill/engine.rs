@@ -84,8 +84,17 @@ pub struct BackfillEngine {
 
 impl BackfillEngine {
     /// Create a new engine with the given configuration.
+    ///
+    /// `repo_path` is canonicalized up front so the 4+ `spawn_blocking`
+    /// phases (dry_run, batch diffs, note writing, index sync) don't each
+    /// have to re-walk the filesystem looking for the repo root. Each
+    /// phase still opens its own `git2::Repository` handle because
+    /// `Repository` is neither `Send` nor `Sync` and must be reopened
+    /// per worker thread, but they now open a known absolute path rather
+    /// than running `discover` four times.
     #[must_use]
     pub fn new(repo_path: PathBuf, index_path: PathBuf, config: BackfillConfig) -> Self {
+        let repo_path = std::fs::canonicalize(&repo_path).unwrap_or(repo_path);
         Self {
             repo_path,
             index_path,

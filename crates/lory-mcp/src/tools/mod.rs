@@ -379,20 +379,28 @@ impl LoryServer {
         validate_vec_len(params.rejected.as_deref(), "rejected", MAX_COMMIT_ENTRIES)?;
         validate_vec_len(params.files.as_deref(), "files", MAX_COMMIT_ENTRIES)?;
 
-        author::lory_commit(
-            &self.repo_root,
-            &params.intent,
-            params.body.as_deref(),
-            params.constraints.as_deref(),
-            params.rejected.as_deref(),
-            params.confidence.map(|c| c.0),
-            params.scope_risk.map(|s| s.0),
-            params.reversibility.map(|r| r.0),
-            params.directives.as_deref(),
-            params.tested.as_deref(),
-            params.not_tested.as_deref(),
-            params.files.as_deref(),
-        )
+        let request = lory_core::author::CommitRequest {
+            intent: params.intent,
+            body: params.body,
+            constraints: params.constraints.unwrap_or_default(),
+            rejected: params
+                .rejected
+                .unwrap_or_default()
+                .into_iter()
+                .map(|r| lory_core::author::RejectedAlternative {
+                    alternative: r.alternative,
+                    reason: r.reason,
+                })
+                .collect(),
+            confidence: params.confidence.map(|c| c.0),
+            scope_risk: params.scope_risk.map(|s| s.0),
+            reversibility: params.reversibility.map(|r| r.0),
+            directives: params.directives.unwrap_or_default(),
+            tested: params.tested.unwrap_or_default(),
+            not_tested: params.not_tested.unwrap_or_default(),
+            files: params.files.unwrap_or_default(),
+        };
+        author::lory_commit(&self.repo_root, request)
     }
 
     #[tool(

@@ -291,7 +291,72 @@ impl IndexStore {
         std::fs::create_dir_all(lory_dir)
             .map_err(|e| super::IndexError::io(lory_dir, "create_dir_all", e))?;
 
+        // Refuse to follow symlinks on either `.lory/` itself or the
+        // index.db file inside it: between `create_dir_all` and SQLite's
+        // `Connection::open`, a concurrent actor could swap either target
+        // for a symlink pointing at a privileged file. For an attacker
+        // running as the same user as lory this is a non-issue, but
+        // shared CI runners, privilege-separated daemons, and any
+        // "lory runs as elevated user" deployment need the hard check.
+        let lory_meta = std::fs::symlink_metadata(lory_dir)
+            .map_err(|e| super::IndexError::io(lory_dir, "stat_lory_dir", e))?;
+        if lory_meta.file_type().is_symlink() {
+            return Err(super::IndexError::sync(
+                "open_or_create",
+                format!(
+                    "refusing to follow symlink at {}: the .lory directory must be a real directory",
+                    lory_dir.display()
+                ),
+            ));
+        }
+
         let db_path = lory_dir.join("index.db");
+        match std::fs::symlink_metadata(&db_path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(super::IndexError::sync(
+                        "open_or_create",
+                        format!(
+                            "refusing to open index.db through a symlink at {}",
+                            db_path.display()
+                        ),
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // First-time creation — atomically create with
+                // O_CREAT|O_EXCL|O_NOFOLLOW on unix so a racing symlink
+                // cannot redirect the newly-created file. On non-unix
+                // targets we fall back to a plain File::create — Windows
+                // has its own CreateFile semantics that SQLite handles.
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt as _;
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create_new(true)
+                        .custom_flags(libc::O_NOFOLLOW)
+                        .open(&db_path)
+                        .map_err(|e| {
+                            super::IndexError::io(&db_path, "create_index_db_exclusive", e)
+                        })?;
+                }
+                #[cfg(not(unix))]
+                {
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create_new(true)
+                        .open(&db_path)
+                        .map_err(|e| {
+                            super::IndexError::io(&db_path, "create_index_db_exclusive", e)
+                        })?;
+                }
+            }
+            Err(e) => return Err(super::IndexError::io(&db_path, "stat_index_db", e)),
+        }
+
         let conn = rusqlite::Connection::open(&db_path)?;
 
         conn.execute_batch(

@@ -12,6 +12,7 @@ use std::path::Path;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, Content};
 
+use lory_core::author::CommitRequest;
 use lory_core::author::builder::CommitBuilder;
 use lory_core::author::commit::{sanitize_line, sanitize_text};
 use lory_core::author::validator::{
@@ -19,9 +20,6 @@ use lory_core::author::validator::{
 };
 use lory_core::git::parser::GitParser;
 use lory_core::output::{sanitize, short_hash};
-use lory_core::{Confidence, Reversibility, ScopeRisk};
-
-use super::RejectedInput;
 
 /// Enforce a per-entry length cap and return an `invalid_params` error
 /// with a uniform, field-specific message. The previous inline pattern
@@ -42,27 +40,19 @@ fn check_entry_len(
     Ok(())
 }
 
-/// Create a lory-enriched commit.
-#[allow(clippy::too_many_arguments)]
-pub fn lory_commit(
-    repo_root: &Path,
-    intent: &str,
-    body: Option<&str>,
-    constraints: Option<&[String]>,
-    rejected: Option<&[RejectedInput]>,
-    confidence: Option<Confidence>,
-    scope_risk: Option<ScopeRisk>,
-    reversibility: Option<Reversibility>,
-    directives: Option<&[String]>,
-    tested: Option<&[String]>,
-    not_tested: Option<&[String]>,
-    files: Option<&[String]>,
-) -> Result<CallToolResult, McpError> {
+/// Create a lory-enriched commit from a bundled [`CommitRequest`].
+///
+/// The previous 12-positional-parameter signature was replaced with a
+/// single `CommitRequest` so call sites become field-checked; see
+/// `lory_core::author::CommitRequest` for the rationale. Intent and body
+/// are sanitized here (sanitize_line / sanitize_text) before the builder
+/// sees them.
+pub fn lory_commit(repo_root: &Path, req: CommitRequest) -> Result<CallToolResult, McpError> {
     const MAX_INTENT_LEN: usize = 5000;
     const MAX_BODY_LEN: usize = 50000;
     const MAX_ENTRY_LEN: usize = 5000;
 
-    let intent_clean = sanitize_line(intent);
+    let intent_clean = sanitize_line(&req.intent);
     if intent_clean.trim().is_empty() {
         return Err(McpError::invalid_params("intent must not be empty", None));
     }
@@ -74,7 +64,7 @@ pub fn lory_commit(
     }
     let mut builder = CommitBuilder::new().intent(intent_clean.clone());
 
-    if let Some(b) = body {
+    if let Some(ref b) = req.body {
         let body_clean = sanitize_text(b);
         if body_clean.len() > MAX_BODY_LEN {
             return Err(McpError::invalid_params(
@@ -85,73 +75,61 @@ pub fn lory_commit(
         builder = builder.body(body_clean);
     }
 
-    if let Some(cs) = constraints {
-        for c in cs {
-            let clean = sanitize_line(c.as_str());
-            if clean.trim().is_empty() {
-                continue;
-            }
-            check_entry_len(&clean, "constraint entry", MAX_ENTRY_LEN)?;
-            builder = builder.constraint(clean);
+    for c in &req.constraints {
+        let clean = sanitize_line(c.as_str());
+        if clean.trim().is_empty() {
+            continue;
         }
+        check_entry_len(&clean, "constraint entry", MAX_ENTRY_LEN)?;
+        builder = builder.constraint(clean);
     }
 
-    if let Some(rs) = rejected {
-        for r in rs {
-            let alt_clean = sanitize_line(&r.alternative);
-            let reason_clean = sanitize_line(&r.reason);
-            if alt_clean.trim().is_empty() && reason_clean.trim().is_empty() {
-                continue;
-            }
-            check_entry_len(&alt_clean, "rejected alternative", MAX_ENTRY_LEN)?;
-            check_entry_len(&reason_clean, "rejected reason", MAX_ENTRY_LEN)?;
-            builder = builder.rejected(alt_clean, reason_clean);
+    for r in &req.rejected {
+        let alt_clean = sanitize_line(&r.alternative);
+        let reason_clean = sanitize_line(&r.reason);
+        if alt_clean.trim().is_empty() && reason_clean.trim().is_empty() {
+            continue;
         }
+        check_entry_len(&alt_clean, "rejected alternative", MAX_ENTRY_LEN)?;
+        check_entry_len(&reason_clean, "rejected reason", MAX_ENTRY_LEN)?;
+        builder = builder.rejected(alt_clean, reason_clean);
     }
 
-    if let Some(c) = confidence {
+    if let Some(c) = req.confidence {
         builder = builder.confidence(c);
     }
-
-    if let Some(s) = scope_risk {
+    if let Some(s) = req.scope_risk {
         builder = builder.scope_risk(s);
     }
-
-    if let Some(r) = reversibility {
+    if let Some(r) = req.reversibility {
         builder = builder.reversibility(r);
     }
 
-    if let Some(ds) = directives {
-        for d in ds {
-            let clean = sanitize_line(d.as_str());
-            if clean.trim().is_empty() {
-                continue;
-            }
-            check_entry_len(&clean, "directive entry", MAX_ENTRY_LEN)?;
-            builder = builder.directive(clean);
+    for d in &req.directives {
+        let clean = sanitize_line(d.as_str());
+        if clean.trim().is_empty() {
+            continue;
         }
+        check_entry_len(&clean, "directive entry", MAX_ENTRY_LEN)?;
+        builder = builder.directive(clean);
     }
 
-    if let Some(ts) = tested {
-        for t in ts {
-            let clean = sanitize_line(t.as_str());
-            if clean.trim().is_empty() {
-                continue;
-            }
-            check_entry_len(&clean, "tested entry", MAX_ENTRY_LEN)?;
-            builder = builder.tested(clean);
+    for t in &req.tested {
+        let clean = sanitize_line(t.as_str());
+        if clean.trim().is_empty() {
+            continue;
         }
+        check_entry_len(&clean, "tested entry", MAX_ENTRY_LEN)?;
+        builder = builder.tested(clean);
     }
 
-    if let Some(nts) = not_tested {
-        for nt in nts {
-            let clean = sanitize_line(nt.as_str());
-            if clean.trim().is_empty() {
-                continue;
-            }
-            check_entry_len(&clean, "not_tested entry", MAX_ENTRY_LEN)?;
-            builder = builder.not_tested(clean);
+    for nt in &req.not_tested {
+        let clean = sanitize_line(nt.as_str());
+        if clean.trim().is_empty() {
+            continue;
         }
+        check_entry_len(&clean, "not_tested entry", MAX_ENTRY_LEN)?;
+        builder = builder.not_tested(clean);
     }
 
     // Build the commit message
@@ -160,8 +138,12 @@ pub fn lory_commit(
     })?;
 
     // Create the commit
-    let file_refs: Option<Vec<&str>> = files.map(|f| f.iter().map(|s| s.as_str()).collect());
-    let files_slice: Option<&[&str]> = file_refs.as_deref();
+    let file_refs: Vec<&str> = req.files.iter().map(String::as_str).collect();
+    let files_slice: Option<&[&str]> = if file_refs.is_empty() {
+        None
+    } else {
+        Some(file_refs.as_slice())
+    };
     let oid = lory_core::author::commit::create_commit(repo_root, &message, files_slice)
         .map_err(|e| super::internal_error("failed to create commit", e))?;
 
