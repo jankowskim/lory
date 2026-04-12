@@ -63,13 +63,30 @@ use serde::{Deserialize, Serialize};
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoryAtom {
-    /// Full git commit hash (40 hex characters).
+    /// Full git commit hash (40 hex characters for SHA-1, 64 for SHA-256).
     ///
     /// `String` is used deliberately rather than a newtype wrapper to maintain
     /// flexibility across different hash formats (SHA-1, SHA-256) and sources
     /// (git OIDs, synthetic hashes from backfill). A newtype would add
     /// conversion boilerplate at every serialization boundary with marginal
     /// type-safety benefit, since the hash is opaque outside of git lookups.
+    ///
+    /// # Validation expectations
+    ///
+    /// Because this field is a bare `String`, validation is the
+    /// responsibility of the *constructor* at the parsing boundary — not
+    /// the `LoryAtom` type itself. Specifically:
+    ///
+    /// - `git::parser::GitParser` guarantees the value is a full git OID
+    ///   (40 hex chars for SHA-1) when atoms come from real commits.
+    /// - `backfill::prompt::trailers_to_atom` passes through the commit
+    ///   hash it was given, which always originates from a GitParser walk.
+    /// - Tests may construct atoms via [`TestAtomBuilder`](crate::test_fixtures::TestAtomBuilder)
+    ///   with arbitrary strings; do not rely on test fixtures for format
+    ///   assertions.
+    /// - Callers that consume atoms from untrusted sources (e.g., parsing
+    ///   JSONL exports) must validate hex-format and length themselves
+    ///   before using the value in SQL lookups or short-hash matching.
     pub commit_hash: String,
 
     /// Commit timestamp (RFC 3339 / ISO 8601 when serialized)

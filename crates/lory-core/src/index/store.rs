@@ -313,6 +313,12 @@ impl IndexStore {
     /// Add `content_hash` column to constraints, rejections, and directives
     /// tables if they don't already exist (migration for dedup support).
     fn migrate_content_hash(conn: &rusqlite::Connection) -> Result<(), super::IndexError> {
+        // SAFETY: The `table` and `col` values interpolated below are
+        // compile-time string literals defined in this function. No user
+        // input touches these `format!()` calls — the strings are part of
+        // the schema migration, not runtime data. Do NOT imitate this
+        // pattern with any value sourced from the CLI, MCP, or SQL rows;
+        // use `?` placeholders and bind via `params![]` instead.
         for (table, col) in [
             ("constraints", "content_hash"),
             ("rejections", "content_hash"),
@@ -727,6 +733,11 @@ impl IndexStore {
              DROP INDEX IF EXISTS idx_test_records_atom_id;
              DROP INDEX IF EXISTS idx_extensions_atom_id;",
         )?;
+        // SAFETY: `table` is drawn from ALL_TABLES, a compile-time `&[&str]`
+        // of hand-written table names. No user input ever reaches this
+        // `format!()`. Never pass a runtime-derived value (CLI argument,
+        // MCP payload, SQL row) through this code path — use `?` bindings
+        // and `params![]` for any value that is not a compile-time literal.
         for table in ALL_TABLES {
             self.conn
                 .execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
@@ -851,18 +862,18 @@ impl IndexStore {
     }
 
     /// Assemble a `LoryAtom` from an `AtomRow` and its pre-loaded child data.
-    #[allow(clippy::too_many_arguments)]
-    fn atom_row_to_atom(
-        row: &AtomRow,
-        files: Vec<PathBuf>,
-        constraints: Vec<String>,
-        rejections: Vec<Rejection>,
-        directives: Vec<String>,
-        tested: Vec<String>,
-        not_tested: Vec<String>,
-        related: Vec<crate::atom::Relationship>,
-        extensions: Vec<(String, String)>,
-    ) -> LoryAtom {
+    fn atom_row_to_atom(row: &AtomRow, children: AtomRowChildren) -> LoryAtom {
+        let AtomRowChildren {
+            files,
+            constraints,
+            rejections,
+            directives,
+            tested,
+            not_tested,
+            related,
+            extensions,
+        } = children;
+
         let timestamp = match chrono::DateTime::parse_from_rfc3339(&row.timestamp) {
             Ok(dt) => dt.with_timezone(&chrono::Utc),
             Err(e) => {
@@ -957,14 +968,16 @@ impl IndexStore {
             .map(|row| {
                 Self::atom_row_to_atom(
                     row,
-                    files_map.remove(&row.id).unwrap_or_default(),
-                    constraints_map.remove(&row.id).unwrap_or_default(),
-                    rejections_map.remove(&row.id).unwrap_or_default(),
-                    directives_map.remove(&row.id).unwrap_or_default(),
-                    tested_map.remove(&row.id).unwrap_or_default(),
-                    not_tested_map.remove(&row.id).unwrap_or_default(),
-                    related_map.remove(&row.id).unwrap_or_default(),
-                    extensions_map.remove(&row.id).unwrap_or_default(),
+                    AtomRowChildren {
+                        files: files_map.remove(&row.id).unwrap_or_default(),
+                        constraints: constraints_map.remove(&row.id).unwrap_or_default(),
+                        rejections: rejections_map.remove(&row.id).unwrap_or_default(),
+                        directives: directives_map.remove(&row.id).unwrap_or_default(),
+                        tested: tested_map.remove(&row.id).unwrap_or_default(),
+                        not_tested: not_tested_map.remove(&row.id).unwrap_or_default(),
+                        related: related_map.remove(&row.id).unwrap_or_default(),
+                        extensions: extensions_map.remove(&row.id).unwrap_or_default(),
+                    },
                 )
             })
             .collect();
@@ -1168,6 +1181,22 @@ struct AtomRow {
     scope_risk: Option<String>,
     reversibility: Option<String>,
     source: String,
+}
+
+/// Pre-loaded child-table data for a single atom.
+///
+/// Grouping these eight collections behind a struct keeps
+/// [`IndexStore::atom_row_to_atom`] from sprawling across eight positional
+/// parameters (lory-g80w).
+struct AtomRowChildren {
+    files: Vec<PathBuf>,
+    constraints: Vec<String>,
+    rejections: Vec<Rejection>,
+    directives: Vec<String>,
+    tested: Vec<String>,
+    not_tested: Vec<String>,
+    related: Vec<crate::atom::Relationship>,
+    extensions: Vec<(String, String)>,
 }
 
 /// Compute a stable content hash for deduplication of constraints, rejections, and directives.

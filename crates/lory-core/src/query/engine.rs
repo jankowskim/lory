@@ -92,7 +92,17 @@ impl QueryEngine {
             sync.full_scan()?;
             let lory_dir = repo_root.join(".lory");
             let config = if lory_dir.exists() {
-                crate::config::load_config(&lory_dir).unwrap_or_default()
+                match crate::config::load_config(&lory_dir) {
+                    Ok(cfg) => cfg,
+                    Err(e) => {
+                        tracing::warn!(
+                            lory_dir = %lory_dir.display(),
+                            error = %e,
+                            "failed to load .lory/config.toml, falling back to default config",
+                        );
+                        LoryConfig::default()
+                    }
+                }
             } else {
                 LoryConfig::default()
             };
