@@ -484,23 +484,33 @@ impl LoryServer {
         }
         let query_path = params.path.as_deref().unwrap_or(".");
         let since_dt = query::parse_since(params.since.as_deref())?;
-        let format = params.format.as_deref().unwrap_or("json");
-        if !matches!(format, "json" | "human" | "compact") {
-            return Err(McpError::invalid_params(
-                format!("invalid format '{format}': expected 'json', 'human', or 'compact'"),
-                None,
-            ));
-        }
-        if let Some(ref tt) = params.trailer_type
-            && !matches!(tt.as_str(), "constraint" | "rejection" | "directive")
-        {
-            return Err(McpError::invalid_params(
-                format!(
-                    "invalid trailer_type '{tt}': expected 'constraint', 'rejection', or 'directive'"
-                ),
-                None,
-            ));
-        }
+
+        let format = match params.format.as_deref().unwrap_or("json") {
+            "json" => lory_core::export::ExportFormat::Json,
+            "human" => lory_core::export::ExportFormat::Human,
+            "compact" => lory_core::export::ExportFormat::Compact,
+            other => {
+                return Err(McpError::invalid_params(
+                    format!("invalid format '{other}': expected 'json', 'human', or 'compact'"),
+                    None,
+                ));
+            }
+        };
+
+        let trailer_filter = match params.trailer_type.as_deref() {
+            None => None,
+            Some("constraint") => Some(lory_core::export::TrailerTypeFilter::Constraint),
+            Some("rejection") => Some(lory_core::export::TrailerTypeFilter::Rejection),
+            Some("directive") => Some(lory_core::export::TrailerTypeFilter::Directive),
+            Some(other) => {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "invalid trailer_type '{other}': expected 'constraint', 'rejection', or 'directive'"
+                    ),
+                    None,
+                ));
+            }
+        };
 
         let opts = lory_core::query::engine::QueryOpts {
             max_tokens: Some(128_000), // large but bounded; MAX_EXPORT_ATOMS caps output
@@ -514,53 +524,24 @@ impl LoryServer {
             )]));
         }
 
-        const MAX_EXPORT_ATOMS: usize = 5000;
-        let truncated = result.atoms.len() > MAX_EXPORT_ATOMS;
+        let truncated = result.atoms.len() > lory_core::export::MAX_EXPORT_ATOMS;
         let atoms = if truncated {
-            &result.atoms[..MAX_EXPORT_ATOMS]
+            &result.atoms[..lory_core::export::MAX_EXPORT_ATOMS]
         } else {
             &result.atoms
         };
 
         let mut output = String::new();
         for sa in atoms {
-            let atom = &sa.atom;
-
-            // Apply trailer type filter (matching CLI --trailer-type behavior)
-            if let Some(ref tt) = params.trailer_type {
-                let has_matching = match tt.as_str() {
-                    "constraint" => !atom.constraints.is_empty(),
-                    "rejection" => !atom.rejected.is_empty(),
-                    "directive" => !atom.directives.is_empty(),
-                    _ => true, // validated above, unreachable
-                };
-                if !has_matching {
-                    continue;
-                }
-            }
-
-            match format {
-                "json" => {
-                    let json = serde_json::to_string(atom)
-                        .map_err(|e| internal_error("JSON serialization failed", e))?;
-                    output.push_str(&json);
-                    output.push('\n');
-                }
-                "compact" => {
-                    lory_core::output::format_compact_atom(&mut output, atom, sa.compacted);
-                }
-                // "human" (only remaining match after validation above)
-                _ => {
-                    lory_core::output::format_human_atom(&mut output, atom);
-                }
-            }
+            lory_core::export::format_atom(&mut output, sa, format, trailer_filter)
+                .map_err(|e| internal_error("JSON serialization failed", e))?;
         }
 
         let mut content = vec![rmcp::model::Content::text(output.trim_end().to_string())];
         if truncated {
             content.push(rmcp::model::Content::text(format!(
-                "\n[Note: Results truncated to first {MAX_EXPORT_ATOMS} atoms. \
-                 Specify a path or since filter to narrow the scope.]"
+                "\n[{}]",
+                lory_core::export::truncation_notice()
             )));
         }
         Ok(CallToolResult::success(content))

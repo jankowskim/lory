@@ -35,6 +35,9 @@ pub enum TrailerFilter {
 }
 
 pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
+    use lory_core::export::{ExportFormat, MAX_EXPORT_ATOMS, TrailerTypeFilter, format_atom};
+    use std::io::Write as _;
+
     let since_dt = super::parse_since(&args.since)?;
 
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
@@ -45,32 +48,40 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         since: since_dt,
     };
 
-    // Deduplicate atoms across query paths by commit hash
+    // Map CLI-local enums to the lory-core shared export types.
+    // The CLI Format enum covers more than just export (Json/Human), so we
+    // translate rather than consume it directly.
+    let export_format = match args.format {
+        Format::Json => ExportFormat::Json,
+        _ => ExportFormat::Human,
+    };
+    let trailer_filter = args.trailer_type.as_ref().map(|tt| match tt {
+        TrailerFilter::Constraint => TrailerTypeFilter::Constraint,
+        TrailerFilter::Rejection => TrailerTypeFilter::Rejection,
+        TrailerFilter::Directive => TrailerTypeFilter::Directive,
+    });
+
+    // Deduplicate atoms across query paths by commit hash. The MCP adapter
+    // doesn't need this because it takes a single path; the CLI does
+    // because it accepts multiple paths that may overlap.
     let mut seen = HashSet::new();
-    const MAX_EXPORT_ATOMS: usize = 5000;
     let mut atom_count: usize = 0;
     let mut truncated = false;
+    let stdout = std::io::stdout();
+    let mut stdout = stdout.lock();
 
     'outer: for qp in &query_paths {
         let result = engine.context(qp, &opts)?;
         for sa in &result.atoms {
-            let atom = &sa.atom;
-
-            // Skip duplicates from overlapping paths
-            if !seen.insert(atom.commit_hash.clone()) {
+            if !seen.insert(sa.atom.commit_hash.clone()) {
                 continue;
             }
 
-            // Apply trailer type filter
-            if let Some(ref tt) = args.trailer_type {
-                let has_matching = match tt {
-                    TrailerFilter::Constraint => !atom.constraints.is_empty(),
-                    TrailerFilter::Rejection => !atom.rejected.is_empty(),
-                    TrailerFilter::Directive => !atom.directives.is_empty(),
-                };
-                if !has_matching {
-                    continue;
-                }
+            let mut buf = String::new();
+            let emitted = format_atom(&mut buf, sa, export_format, trailer_filter)
+                .map_err(|e| lory_core::LoryError::Other(e.to_string()))?;
+            if !emitted {
+                continue;
             }
 
             atom_count += 1;
@@ -79,29 +90,16 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
                 break 'outer;
             }
 
-            match args.format {
-                Format::Json => {
-                    let json = serde_json::to_string(atom).map_err(|e| {
-                        lory_core::LoryError::Other(format!(
-                            "JSON serialization failed for {}: {e}",
-                            atom.commit_hash
-                        ))
-                    })?;
-                    println!("{json}");
-                }
-                _ => {
-                    let mut out = String::new();
-                    lory_core::output::format_human_atom(&mut out, atom);
-                    print!("{out}");
-                }
-            }
+            // Json format always ends in a newline; human format does too.
+            // Use write! to avoid println adding a second newline after Json.
+            write!(stdout, "{buf}").map_err(|e| {
+                lory_core::LoryError::Other(format!("failed to write export output: {e}"))
+            })?;
         }
     }
 
     if truncated {
-        eprintln!(
-            "Note: Export truncated to {MAX_EXPORT_ATOMS} atoms. Use --since or paths to narrow scope."
-        );
+        eprintln!("{}", lory_core::export::truncation_notice());
     }
 
     Ok(())

@@ -29,6 +29,7 @@ pub mod author;
 pub mod backfill;
 pub mod config;
 pub mod date;
+pub mod export;
 pub mod git;
 pub mod index;
 pub mod init;
