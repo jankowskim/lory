@@ -49,7 +49,10 @@ use rmcp::{ErrorData as McpError, ServerHandler, tool, tool_handler, tool_router
 
 use lory_core::query::engine::QueryEngine;
 
-/// Validate that a path parameter is relative and free of traversal components.
+/// Validate that a path parameter is relative, free of traversal components,
+/// and safe for C FFI boundaries (rusqlite/git2 pass paths through C strings,
+/// which truncate at the first null byte — a path like "safe\0/../etc/passwd"
+/// would otherwise pass the `..` check but be seen as "safe" by the C layer).
 fn validate_path(path: &str) -> Result<(), McpError> {
     if path.contains("..") || path.starts_with('/') {
         return Err(McpError::invalid_params(
@@ -57,7 +60,43 @@ fn validate_path(path: &str) -> Result<(), McpError> {
             None,
         ));
     }
+    if path.bytes().any(|b| b == 0) {
+        return Err(McpError::invalid_params(
+            "path must not contain null bytes",
+            None,
+        ));
+    }
     Ok(())
+}
+
+/// Reject vector parameters that exceed a length cap with a uniform
+/// `invalid_params` error. Previously each `lory_commit` field had an
+/// identical hand-written length check; consolidating them here ensures
+/// that adding a new `Vec<_>` parameter is a one-liner rather than a
+/// copy-pasted block the compiler cannot audit.
+fn validate_vec_len<T>(
+    field: Option<&[T]>,
+    name: &'static str,
+    max: usize,
+) -> Result<(), McpError> {
+    if let Some(v) = field
+        && v.len() > max
+    {
+        return Err(McpError::invalid_params(
+            format!("{name} exceeds max length ({max})"),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// Helper for wrapping internal errors without leaking underlying error
+/// detail (which may contain filesystem paths, git repo metadata, or SQL
+/// query fragments) to MCP clients. The full error is logged via
+/// `tracing::error!` for operator visibility.
+fn internal_error(context: &'static str, err: impl std::fmt::Display) -> McpError {
+    tracing::error!(error = %err, context, "mcp tool internal error");
+    McpError::internal_error(context, None)
 }
 
 /// Apply a token budget to a `CallToolResult` by truncating its text content.
@@ -109,7 +148,7 @@ impl LoryServer {
     fn lock_engine(&self) -> Result<std::sync::MutexGuard<'_, QueryEngine>, McpError> {
         self.engine
             .lock()
-            .map_err(|e| McpError::internal_error(format!("engine lock poisoned: {e}"), None))
+            .map_err(|e| internal_error("engine lock poisoned", e))
     }
 
     /// Acquire the engine lock and run a query, mapping errors to MCP errors.
@@ -118,7 +157,7 @@ impl LoryServer {
         f: impl FnOnce(&QueryEngine) -> Result<T, lory_core::index::IndexError>,
     ) -> Result<T, McpError> {
         let engine = self.lock_engine()?;
-        f(&engine).map_err(|e| McpError::internal_error(format!("query error: {e}"), None))
+        f(&engine).map_err(|e| internal_error("query error", e))
     }
 }
 
@@ -284,7 +323,7 @@ impl LoryServer {
                 params.older_than_days,
                 max_atoms,
             )
-            .map_err(|e| McpError::internal_error(format!("query error: {e}"), None))?;
+            .map_err(|e| internal_error("query error", e))?;
             let sc = engine.config().stale.clone();
             (stale_set, sc)
         }; // lock released here
@@ -333,54 +372,12 @@ impl LoryServer {
     ) -> Result<CallToolResult, McpError> {
         const MAX_COMMIT_ENTRIES: usize = 100;
 
-        if let Some(ref v) = params.constraints
-            && v.len() > MAX_COMMIT_ENTRIES
-        {
-            return Err(McpError::invalid_params(
-                format!("constraints exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                None,
-            ));
-        }
-        if let Some(ref v) = params.directives
-            && v.len() > MAX_COMMIT_ENTRIES
-        {
-            return Err(McpError::invalid_params(
-                format!("directives exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                None,
-            ));
-        }
-        if let Some(ref v) = params.tested
-            && v.len() > MAX_COMMIT_ENTRIES
-        {
-            return Err(McpError::invalid_params(
-                format!("tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                None,
-            ));
-        }
-        if let Some(ref v) = params.not_tested
-            && v.len() > MAX_COMMIT_ENTRIES
-        {
-            return Err(McpError::invalid_params(
-                format!("not_tested exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                None,
-            ));
-        }
-        if let Some(ref v) = params.rejected
-            && v.len() > MAX_COMMIT_ENTRIES
-        {
-            return Err(McpError::invalid_params(
-                format!("rejected exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                None,
-            ));
-        }
-        if let Some(ref v) = params.files
-            && v.len() > MAX_COMMIT_ENTRIES
-        {
-            return Err(McpError::invalid_params(
-                format!("files exceeds max length ({MAX_COMMIT_ENTRIES})"),
-                None,
-            ));
-        }
+        validate_vec_len(params.constraints.as_deref(), "constraints", MAX_COMMIT_ENTRIES)?;
+        validate_vec_len(params.directives.as_deref(), "directives", MAX_COMMIT_ENTRIES)?;
+        validate_vec_len(params.tested.as_deref(), "tested", MAX_COMMIT_ENTRIES)?;
+        validate_vec_len(params.not_tested.as_deref(), "not_tested", MAX_COMMIT_ENTRIES)?;
+        validate_vec_len(params.rejected.as_deref(), "rejected", MAX_COMMIT_ENTRIES)?;
+        validate_vec_len(params.files.as_deref(), "files", MAX_COMMIT_ENTRIES)?;
 
         author::lory_commit(
             &self.repo_root,
@@ -441,7 +438,7 @@ impl LoryServer {
         Parameters(params): Parameters<PreflightParams>,
     ) -> Result<CallToolResult, McpError> {
         let parser = lory_core::git::parser::GitParser::open(&self.repo_root)
-            .map_err(|e| McpError::internal_error(format!("git error: {e}"), None))?;
+            .map_err(|e| internal_error("git error", e))?;
 
         let report = {
             let engine = self.lock_engine()?;
@@ -453,14 +450,14 @@ impl LoryServer {
         // still receives the structured report.
         if params.strict.unwrap_or(false) && !report.passed() {
             let json = serde_json::to_string_pretty(&report)
-                .map_err(|e| McpError::internal_error(format!("serialization error: {e}"), None))?;
+                .map_err(|e| internal_error("serialization error", e))?;
             return Ok(CallToolResult::error(vec![rmcp::model::Content::text(
                 json,
             )]));
         }
 
         let json = serde_json::to_string_pretty(&report)
-            .map_err(|e| McpError::internal_error(format!("serialization error: {e}"), None))?;
+            .map_err(|e| internal_error("serialization error", e))?;
         Ok(CallToolResult::success(vec![rmcp::model::Content::text(
             json,
         )]))
@@ -536,12 +533,8 @@ impl LoryServer {
 
             match format {
                 "json" => {
-                    let json = serde_json::to_string(atom).map_err(|e| {
-                        McpError::internal_error(
-                            format!("JSON serialization failed for {}: {e}", atom.commit_hash),
-                            None,
-                        )
-                    })?;
+                    let json = serde_json::to_string(atom)
+                        .map_err(|e| internal_error("JSON serialization failed", e))?;
                     output.push_str(&json);
                     output.push('\n');
                 }

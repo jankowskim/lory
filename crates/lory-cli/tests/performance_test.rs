@@ -10,7 +10,7 @@
 mod common;
 
 use assert_cmd::Command;
-use common::FixtureRepo;
+use common::{FixtureRepo, run_git};
 use std::time::{Duration, Instant};
 
 /// Return a timing budget that respects the `LORY_PERF_SLACK` env var.
@@ -93,17 +93,16 @@ fn incremental_sync_is_fast() {
         std::fs::write(&filepath, format!("incremental content {i}"))
             .expect("failed to write file");
 
-        std::process::Command::new("git")
-            .current_dir(repo.path())
-            .args(["add", &filename])
-            .status()
-            .expect("git add failed");
-
-        std::process::Command::new("git")
-            .current_dir(repo.path())
-            .args(["commit", "-m", &format!("incremental commit {i}")])
-            .status()
-            .expect("git commit failed");
+        // Use run_git instead of raw .status().expect() so a non-zero exit
+        // (missing git identity, disk full, permission error, etc.) aborts
+        // the test instead of being silently discarded — otherwise the
+        // "incremental sync" measurement would run over fewer commits than
+        // intended and could produce a false-fast result.
+        run_git(repo.path(), &["add", &filename]);
+        run_git(
+            repo.path(),
+            &["commit", "-m", &format!("incremental commit {i}")],
+        );
     }
 
     // Measure incremental sync triggered by context query

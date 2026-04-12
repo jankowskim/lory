@@ -25,12 +25,12 @@ pub fn lory_review(
     staged: bool,
     strict: bool,
 ) -> Result<CallToolResult, McpError> {
-    let parser = GitParser::open(repo_root)
-        .map_err(|e| McpError::internal_error(format!("git error: {e}"), None))?;
+    let parser =
+        GitParser::open(repo_root).map_err(|e| super::internal_error("git error", e))?;
 
     let (diff, base_ref, head_ref) = parser
         .resolve_review_diff(base, staged)
-        .map_err(|e| McpError::internal_error(format!("diff error: {e}"), None))?;
+        .map_err(|e| super::internal_error("diff error", e))?;
 
     if diff.file_diffs.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(
@@ -39,7 +39,7 @@ pub fn lory_review(
     }
 
     let report = lory_core::review::checker::run_review(engine, &diff, &base_ref, &head_ref)
-        .map_err(|e| McpError::internal_error(format!("review error: {e}"), None))?;
+        .map_err(|e| super::internal_error("review error", e))?;
 
     let out = lory_core::output::format_review_compact(&report);
 

@@ -303,15 +303,7 @@ impl QueryEngine {
                 ConstraintResult { record, is_stale }
             })
             .filter(|cr| include_stale || !cr.is_stale)
-            .filter(|cr| {
-                if let Some(since) = since {
-                    chrono::DateTime::parse_from_rfc3339(&cr.record.timestamp)
-                        .map(|t| t >= since)
-                        .unwrap_or(true)
-                } else {
-                    true
-                }
-            })
+            .filter(|cr| passes_since_filter(&cr.record.timestamp, since))
             .collect();
 
         Ok(results)
@@ -338,15 +330,7 @@ impl QueryEngine {
                 }
             })
             .map(|record| RejectionResult { record })
-            .filter(|rr| {
-                if let Some(since) = since {
-                    chrono::DateTime::parse_from_rfc3339(&rr.record.timestamp)
-                        .map(|t| t >= since)
-                        .unwrap_or(true)
-                } else {
-                    true
-                }
-            })
+            .filter(|rr| passes_since_filter(&rr.record.timestamp, since))
             .collect();
 
         Ok(results)
@@ -362,15 +346,7 @@ impl QueryEngine {
         Ok(records
             .into_iter()
             .map(|record| DirectiveResult { record })
-            .filter(|dr| {
-                if let Some(since) = since {
-                    chrono::DateTime::parse_from_rfc3339(&dr.record.timestamp)
-                        .map(|t| t >= since)
-                        .unwrap_or(true)
-                } else {
-                    true
-                }
-            })
+            .filter(|dr| passes_since_filter(&dr.record.timestamp, since))
             .collect())
     }
 
@@ -542,6 +518,28 @@ impl QueryEngine {
             coverage_pct,
         })
     }
+}
+
+/// Should a record whose RFC 3339 timestamp string is `timestamp` pass a
+/// `--since <date>` filter?
+///
+/// Unparseable timestamps default to `true` (included) so a malformed entry
+/// in the index can't silently hide records from queries; callers that need
+/// strict filtering should validate inputs upstream. The three batch query
+/// methods (`constraints_batch`, `rejected_batch`, `directives_batch`)
+/// previously inlined the same closure three times, which meant any
+/// change to the fallback policy had to be replicated everywhere and the
+/// compiler could not warn on drift.
+fn passes_since_filter(
+    timestamp: &str,
+    since: Option<chrono::DateTime<chrono::Utc>>,
+) -> bool {
+    let Some(since) = since else {
+        return true;
+    };
+    chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|t| t >= since)
+        .unwrap_or(true)
 }
 
 /// Check if an RFC 3339 timestamp string is older than `threshold_days`.

@@ -23,6 +23,25 @@ use lory_core::{Confidence, Reversibility, ScopeRisk};
 
 use super::RejectedInput;
 
+/// Enforce a per-entry length cap and return an `invalid_params` error
+/// with a uniform, field-specific message. The previous inline pattern
+/// was replicated seven times across `lory_commit`; consolidating it
+/// here makes adding a new list field a one-line call rather than a
+/// copy-pasted `if … return Err(…)` block.
+fn check_entry_len(
+    clean: &str,
+    field_desc: &'static str,
+    max: usize,
+) -> Result<(), McpError> {
+    if clean.len() > max {
+        return Err(McpError::invalid_params(
+            format!("{field_desc} exceeds maximum length ({max} chars)"),
+            None,
+        ));
+    }
+    Ok(())
+}
+
 /// Create a lory-enriched commit.
 #[allow(clippy::too_many_arguments)]
 pub fn lory_commit(
@@ -72,12 +91,7 @@ pub fn lory_commit(
             if clean.trim().is_empty() {
                 continue;
             }
-            if clean.len() > MAX_ENTRY_LEN {
-                return Err(McpError::invalid_params(
-                    format!("constraint entry exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
-                    None,
-                ));
-            }
+            check_entry_len(&clean, "constraint entry", MAX_ENTRY_LEN)?;
             builder = builder.constraint(clean);
         }
     }
@@ -89,18 +103,8 @@ pub fn lory_commit(
             if alt_clean.trim().is_empty() && reason_clean.trim().is_empty() {
                 continue;
             }
-            if alt_clean.len() > MAX_ENTRY_LEN {
-                return Err(McpError::invalid_params(
-                    format!("rejected alternative exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
-                    None,
-                ));
-            }
-            if reason_clean.len() > MAX_ENTRY_LEN {
-                return Err(McpError::invalid_params(
-                    format!("rejected reason exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
-                    None,
-                ));
-            }
+            check_entry_len(&alt_clean, "rejected alternative", MAX_ENTRY_LEN)?;
+            check_entry_len(&reason_clean, "rejected reason", MAX_ENTRY_LEN)?;
             builder = builder.rejected(alt_clean, reason_clean);
         }
     }
@@ -123,12 +127,7 @@ pub fn lory_commit(
             if clean.trim().is_empty() {
                 continue;
             }
-            if clean.len() > MAX_ENTRY_LEN {
-                return Err(McpError::invalid_params(
-                    format!("directive entry exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
-                    None,
-                ));
-            }
+            check_entry_len(&clean, "directive entry", MAX_ENTRY_LEN)?;
             builder = builder.directive(clean);
         }
     }
@@ -139,12 +138,7 @@ pub fn lory_commit(
             if clean.trim().is_empty() {
                 continue;
             }
-            if clean.len() > MAX_ENTRY_LEN {
-                return Err(McpError::invalid_params(
-                    format!("tested entry exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
-                    None,
-                ));
-            }
+            check_entry_len(&clean, "tested entry", MAX_ENTRY_LEN)?;
             builder = builder.tested(clean);
         }
     }
@@ -155,12 +149,7 @@ pub fn lory_commit(
             if clean.trim().is_empty() {
                 continue;
             }
-            if clean.len() > MAX_ENTRY_LEN {
-                return Err(McpError::invalid_params(
-                    format!("not_tested entry exceeds maximum length ({MAX_ENTRY_LEN} chars)"),
-                    None,
-                ));
-            }
+            check_entry_len(&clean, "not_tested entry", MAX_ENTRY_LEN)?;
             builder = builder.not_tested(clean);
         }
     }
@@ -174,7 +163,7 @@ pub fn lory_commit(
     let file_refs: Option<Vec<&str>> = files.map(|f| f.iter().map(|s| s.as_str()).collect());
     let files_slice: Option<&[&str]> = file_refs.as_deref();
     let oid = lory_core::author::commit::create_commit(repo_root, &message, files_slice)
-        .map_err(|e| McpError::internal_error(format!("failed to create commit: {e}"), None))?;
+        .map_err(|e| super::internal_error("failed to create commit", e))?;
 
     let short_oid = short_hash(&oid, 7);
     Ok(CallToolResult::success(vec![Content::text(format!(
@@ -198,12 +187,12 @@ pub fn lory_validate(
         ));
     }
 
-    let parser = GitParser::open(repo_root)
-        .map_err(|e| McpError::internal_error(format!("failed to open git repo: {e}"), None))?;
+    let parser =
+        GitParser::open(repo_root).map_err(|e| super::internal_error("failed to open git repo", e))?;
 
     let atoms: Vec<_> = parser
         .walk_limited(count)
-        .map_err(|e| McpError::internal_error(format!("failed to walk commits: {e}"), None))?;
+        .map_err(|e| super::internal_error("failed to walk commits", e))?;
 
     if atoms.is_empty() {
         return Ok(CallToolResult::success(vec![Content::text(

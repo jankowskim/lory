@@ -479,7 +479,7 @@ impl IndexStore {
 
     /// Build a WHERE clause and bind it for a path query.
     fn query_atom_rows_by_path(&self, path: &str) -> Result<Vec<AtomRow>, super::IndexError> {
-        let (where_clause, param) = path_where_clause(path);
+        let (where_clause, params) = path_where_clause(path);
         let sql = format!(
             "SELECT DISTINCT a.id, a.commit_hash, a.timestamp, a.author_name,
                     a.author_email, a.intent, a.body, a.confidence, a.scope_risk,
@@ -490,8 +490,10 @@ impl IndexStore {
              ORDER BY a.timestamp DESC"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
         let rows = stmt
-            .query_map([param.as_str()], Self::map_atom_row)?
+            .query_map(param_refs.as_slice(), Self::map_atom_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -558,7 +560,7 @@ impl IndexStore {
         F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
     {
         let alias = from_table.split_whitespace().last().unwrap_or(from_table);
-        let (where_clause, param) = path_where_clause(path);
+        let (where_clause, params) = path_where_clause(path);
         let sql = format!(
             "SELECT DISTINCT {select_columns}
              FROM {from_table}
@@ -568,8 +570,10 @@ impl IndexStore {
              ORDER BY a.timestamp DESC"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
         let records = stmt
-            .query_map([param.as_str()], map_row)?
+            .query_map(param_refs.as_slice(), map_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(records)
     }
@@ -726,7 +730,7 @@ impl IndexStore {
         &self,
         path: &str,
     ) -> Result<Vec<FileCoverageRow>, super::IndexError> {
-        let (where_clause, param) = path_where_clause(path);
+        let (where_clause, params) = path_where_clause(path);
         let sql = format!(
             "SELECT af.file_path, COUNT(DISTINCT a.id) as atom_count,
                     MAX(a.timestamp) as latest
@@ -737,8 +741,10 @@ impl IndexStore {
              ORDER BY af.file_path"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
+        let param_refs: Vec<&dyn rusqlite::ToSql> =
+            params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
         let rows = stmt
-            .query_map([param.as_str()], |row| {
+            .query_map(param_refs.as_slice(), |row| {
                 Ok(FileCoverageRow {
                     file_path: row.get(0)?,
                     atom_count: usize_from_i64(row.get::<_, i64>(1)?),
@@ -1299,7 +1305,16 @@ fn escape_like_path(path: &str) -> LikePattern {
     // "Makefile" are matched exactly, while directory-like paths like
     // "src/auth" match children (src/auth/mod.rs) without false positives
     // like "src/authorize.rs".
-    LikePattern::ExactOrChildren { exact: escaped }
+    //
+    // The `=` comparison wants the raw path; the `LIKE` comparison wants
+    // the LIKE-escaped path. Using `escaped` for both silently drops
+    // results for underscore-containing paths (common in Rust snake_case)
+    // because `src/test\_helpers.rs` never equals `src/test_helpers.rs`
+    // in a `=` comparison.
+    LikePattern::ExactOrChildren {
+        raw: path.to_string(),
+        escaped,
+    }
 }
 
 /// The LIKE pattern produced by [`escape_like_path`].
@@ -1308,7 +1323,12 @@ enum LikePattern {
     Prefix(String),
     /// Match either the exact path OR children under `path/`.
     /// Used for ambiguous paths that could be a file or directory (lory-234).
-    ExactOrChildren { exact: String },
+    ///
+    /// `raw` is the original (unescaped) path used in the `=` comparison;
+    /// `escaped` is the LIKE-escaped path used in the `LIKE ... ESCAPE '\\'`
+    /// child-prefix comparison. They must be kept separate because SQL
+    /// `=` does not interpret `\_` as `_`.
+    ExactOrChildren { raw: String, escaped: String },
 }
 
 /// Safe `usize` → `i64` conversion (saturates to `i64::MAX` on overflow).
@@ -1321,16 +1341,19 @@ fn usize_from_i64(n: i64) -> usize {
     usize::try_from(n).unwrap_or(0)
 }
 
-/// Build a SQL WHERE clause fragment and its parameter for path matching.
+/// Build a SQL WHERE clause fragment and its parameters for path matching.
 ///
-/// Returns `(where_clause, param)` where `where_clause` is a constant SQL
-/// fragment (not user input) and `param` is the parameterized value.
-fn path_where_clause(path: &str) -> (&'static str, String) {
+/// Returns `(where_clause, params)` where `where_clause` is a constant SQL
+/// fragment (not user input) and `params` is the ordered list of values.
+/// For exact-or-children matches we emit two parameters: `?1` is the raw
+/// path used in the `=` comparison and `?2` is the LIKE-escaped path used
+/// in the child-prefix comparison.
+fn path_where_clause(path: &str) -> (&'static str, Vec<String>) {
     match escape_like_path(path) {
-        LikePattern::Prefix(pattern) => ("af.file_path LIKE ?1 ESCAPE '\\'", pattern),
-        LikePattern::ExactOrChildren { exact } => (
-            "(af.file_path = ?1 OR af.file_path LIKE ?1 || '/%' ESCAPE '\\')",
-            exact,
+        LikePattern::Prefix(pattern) => ("af.file_path LIKE ?1 ESCAPE '\\'", vec![pattern]),
+        LikePattern::ExactOrChildren { raw, escaped } => (
+            "(af.file_path = ?1 OR af.file_path LIKE ?2 || '/%' ESCAPE '\\')",
+            vec![raw, escaped],
         ),
     }
 }
@@ -1353,17 +1376,20 @@ fn path_where_clause_batch(paths: &[&str]) -> (String, Vec<String>) {
     let mut clauses = Vec::with_capacity(paths.len());
     let mut params = Vec::with_capacity(paths.len());
     for path in paths {
-        let idx = params.len() + 1; // 1-based SQL parameter index
         match escape_like_path(path) {
             LikePattern::Prefix(pattern) => {
+                let idx = params.len() + 1; // 1-based SQL parameter index
                 clauses.push(format!("af.file_path LIKE ?{idx} ESCAPE '\\'"));
                 params.push(pattern);
             }
-            LikePattern::ExactOrChildren { exact } => {
+            LikePattern::ExactOrChildren { raw, escaped } => {
+                let eq_idx = params.len() + 1;
+                let like_idx = params.len() + 2;
                 clauses.push(format!(
-                    "(af.file_path = ?{idx} OR af.file_path LIKE ?{idx} || '/%' ESCAPE '\\')"
+                    "(af.file_path = ?{eq_idx} OR af.file_path LIKE ?{like_idx} || '/%' ESCAPE '\\')"
                 ));
-                params.push(exact);
+                params.push(raw);
+                params.push(escaped);
             }
         }
     }
@@ -1794,8 +1820,8 @@ mod tests {
         // No trailing slash → ExactOrChildren (matches exact path + children)
         assert!(matches!(
             escape_like_path("src/auth"),
-            LikePattern::ExactOrChildren { ref exact }
-                if exact == "src/auth"
+            LikePattern::ExactOrChildren { ref raw, ref escaped }
+                if raw == "src/auth" && escaped == "src/auth"
         ));
     }
 
@@ -1804,8 +1830,8 @@ mod tests {
         // Files without trailing slash use ExactOrChildren (lory-234)
         assert!(matches!(
             escape_like_path("src/auth/mod.rs"),
-            LikePattern::ExactOrChildren { ref exact }
-                if exact == "src/auth/mod.rs"
+            LikePattern::ExactOrChildren { ref raw, ref escaped }
+                if raw == "src/auth/mod.rs" && escaped == "src/auth/mod.rs"
         ));
     }
 
@@ -1814,8 +1840,22 @@ mod tests {
         // Extensionless files like Makefile must be queryable (lory-234)
         assert!(matches!(
             escape_like_path("Makefile"),
-            LikePattern::ExactOrChildren { ref exact }
-                if exact == "Makefile"
+            LikePattern::ExactOrChildren { ref raw, ref escaped }
+                if raw == "Makefile" && escaped == "Makefile"
+        ));
+    }
+
+    #[test]
+    fn escape_like_path_underscore_file_keeps_raw_for_eq() {
+        // Regression for AUD-BUGS-RXNjYXBl: escape_like_path used to hand
+        // the LIKE-escaped path to both the `=` and `LIKE` comparisons, so
+        // `src/test_helpers.rs` was bound as `src/test\_helpers.rs` and
+        // the `=` comparison silently never matched any underscore-bearing
+        // file. The raw path must now survive for the `=` side.
+        assert!(matches!(
+            escape_like_path("src/test_helpers.rs"),
+            LikePattern::ExactOrChildren { ref raw, ref escaped }
+                if raw == "src/test_helpers.rs" && escaped == "src/test\\_helpers.rs"
         ));
     }
 
@@ -1867,6 +1907,31 @@ mod tests {
 
         let results = store.query_by_path("src/auth/mod.rs").unwrap();
         assert_eq!(results.len(), 1);
+        assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
+    }
+
+    /// Regression for AUD-BUGS-RXNjYXBl: exact-match queries on snake_case
+    /// file paths must return results. The original bug escaped underscores
+    /// before binding, so `src/test_helpers.rs` never matched itself under
+    /// the `=` comparison and the LIKE-children fallback was always empty
+    /// for files.
+    #[test]
+    fn query_by_path_exact_file_with_underscores() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/test_helpers.rs"]))
+            .unwrap();
+        store
+            .insert_atom(&test_atom("bbb2222bbb2222", &["src/fixtures.rs"]))
+            .unwrap();
+
+        let results = store.query_by_path("src/test_helpers.rs").unwrap();
+        assert_eq!(
+            results.len(),
+            1,
+            "underscore-containing exact path should match itself"
+        );
         assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
     }
 

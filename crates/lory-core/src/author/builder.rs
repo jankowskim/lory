@@ -35,6 +35,22 @@ const KNOWN_TRAILER_KEYS: &[&str] = &[
     "Contradicts",
 ];
 
+/// Strip newlines, carriage returns, and NUL bytes from a trailer value.
+///
+/// `format_trailers` emits each trailer as `"{key}: {value}\n"`, so any
+/// embedded `\n` or `\r` in `value` would split the trailer across multiple
+/// lines. The first split line stays attached to the key, but the remainder
+/// becomes a non-trailer line that terminates `parse_trailers`' backwards
+/// scan, silently dropping every trailer above it from the parsed output.
+/// NUL bytes are stripped for the same C-FFI-safety reason as `validate_path`.
+fn sanitize_trailer_value(value: impl Into<String>) -> String {
+    value
+        .into()
+        .chars()
+        .filter(|c| *c != '\n' && *c != '\r' && *c != '\0')
+        .collect()
+}
+
 /// Strip trailing lines from a body that match known Lory trailer keys.
 ///
 /// This prevents trailer injection: if a body ends with blank lines followed
@@ -115,16 +131,23 @@ impl CommitBuilder {
     }
 
     /// Add a constraint trailer.
+    ///
+    /// The value is sanitized the same way [`Self::related`] sanitizes
+    /// commit hashes: newlines, carriage returns, and NUL bytes are stripped
+    /// so that `format_trailers` cannot emit a `Key: value` line that splits
+    /// across multiple lines. A non-sanitized `\n` inside any trailer value
+    /// terminates the trailer block during parsing and silently drops every
+    /// trailer above it.
     pub fn constraint(mut self, constraint: impl Into<String>) -> Self {
-        self.constraints.push(constraint.into());
+        self.constraints.push(sanitize_trailer_value(constraint));
         self
     }
 
     /// Add a rejected alternative with reason.
     pub fn rejected(mut self, alternative: impl Into<String>, reason: impl Into<String>) -> Self {
         self.rejected.push(Rejection {
-            alternative: alternative.into(),
-            reason: reason.into(),
+            alternative: sanitize_trailer_value(alternative),
+            reason: sanitize_trailer_value(reason),
         });
         self
     }
@@ -149,19 +172,19 @@ impl CommitBuilder {
 
     /// Add a directive trailer.
     pub fn directive(mut self, directive: impl Into<String>) -> Self {
-        self.directives.push(directive.into());
+        self.directives.push(sanitize_trailer_value(directive));
         self
     }
 
     /// Add a tested record.
     pub fn tested(mut self, tested: impl Into<String>) -> Self {
-        self.tested.push(tested.into());
+        self.tested.push(sanitize_trailer_value(tested));
         self
     }
 
     /// Add a not-tested record.
     pub fn not_tested(mut self, not_tested: impl Into<String>) -> Self {
-        self.not_tested.push(not_tested.into());
+        self.not_tested.push(sanitize_trailer_value(not_tested));
         self
     }
 
@@ -170,13 +193,8 @@ impl CommitBuilder {
     /// The commit hash is sanitized to prevent trailer injection: newlines,
     /// carriage returns, and NUL bytes are stripped.
     pub fn related(mut self, commit_hash: impl Into<String>, kind: RelationshipKind) -> Self {
-        let hash: String = commit_hash
-            .into()
-            .chars()
-            .filter(|c| *c != '\n' && *c != '\r' && *c != '\0')
-            .collect();
         self.related.push(Relationship {
-            commit_hash: hash,
+            commit_hash: sanitize_trailer_value(commit_hash),
             kind,
         });
         self
@@ -522,5 +540,42 @@ mod tests {
             strip_trailing_trailers("Note: remember this\nRef: some-ref\nSee: link");
         assert_eq!(body, "Note: remember this\nRef: some-ref\nSee: link");
         assert!(!was_stripped);
+    }
+
+    #[test]
+    fn trailer_value_newlines_are_sanitized_across_all_fields() {
+        // Every trailer-accepting field should strip \n/\r/\0 so a malicious or
+        // accidental value cannot inject fake trailer lines or silently drop the
+        // trailer block during parsing.
+        let message = CommitBuilder::new()
+            .intent("subject")
+            .constraint("C1\nFake: injection")
+            .rejected("alt\nFake: injection", "reason\rmore")
+            .directive("D1\nFake: injection")
+            .tested("T1\nFake: injection")
+            .not_tested("NT1\nFake: injection")
+            .build()
+            .expect("build succeeds");
+
+        // No line in the message should start with "Fake:" — the injection
+        // attempt must not surface as a standalone trailer line.
+        assert!(
+            !message.lines().any(|l| l.starts_with("Fake:")),
+            "sanitized trailer values must not reintroduce injected trailer lines:\n{message}"
+        );
+
+        // The original content (minus separators) should still be present on
+        // its correct trailer line.
+        assert!(message.contains("Constraint: C1Fake: injection"));
+        assert!(message.contains("Directive: D1Fake: injection"));
+        assert!(message.contains("Tested: T1Fake: injection"));
+        assert!(message.contains("Not-tested: NT1Fake: injection"));
+        assert!(message.contains("Rejected: altFake: injection | reasonmore"));
+
+        // Round-trip through parse_trailers: every emitted trailer must be
+        // recovered — the injection-bypass bug dropped all trailers above the
+        // first newlined value.
+        let parsed = crate::trailer::parse_trailers(&message);
+        assert_eq!(parsed.len(), 5, "expected 5 trailers, got {parsed:?}");
     }
 }
