@@ -2136,11 +2136,7 @@ mod tests {
             "a/b/c/d/e/f/g/h/leaf.rs",
         ] {
             let results = store.query_by_path(prefix).unwrap();
-            assert_eq!(
-                results.len(),
-                1,
-                "expected 1 match for prefix {prefix:?}"
-            );
+            assert_eq!(results.len(), 1, "expected 1 match for prefix {prefix:?}");
         }
     }
 
@@ -2195,7 +2191,11 @@ mod tests {
                 Err(e) => e,
             };
             match err {
-                super::super::IndexError::Io { path, operation, source } => {
+                super::super::IndexError::Io {
+                    path,
+                    operation,
+                    source,
+                } => {
                     assert_eq!(operation, "create_dir_all");
                     assert!(path.ends_with(".lory"));
                     // PermissionDenied is the usual kind, but some filesystems
@@ -2217,8 +2217,9 @@ mod tests {
         // query_constraints_batch with > MAX_BATCH_PATHS paths should return
         // IndexError::SyncError tagged with batch_query.
         let store = IndexStore::open_in_memory().unwrap();
-        let paths: Vec<String> =
-            (0..=MAX_BATCH_PATHS).map(|i| format!("file{i}.rs")).collect();
+        let paths: Vec<String> = (0..=MAX_BATCH_PATHS)
+            .map(|i| format!("file{i}.rs"))
+            .collect();
         let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
         let result = store.query_constraints_batch(&path_refs);
         match result {
@@ -2299,7 +2300,9 @@ mod tests {
 
         let result = IndexStore::open_or_create(&lory_path);
         match result {
-            Err(super::super::IndexError::Io { operation, path, .. }) => {
+            Err(super::super::IndexError::Io {
+                operation, path, ..
+            }) => {
                 assert_eq!(operation, "create_dir_all");
                 assert_eq!(path, lory_path);
             }

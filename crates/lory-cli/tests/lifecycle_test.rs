@@ -518,8 +518,7 @@ fn lifecycle_context_recovers_from_missing_index() {
     lory_cmd(&repo).arg("init").assert().success();
 
     // Manually delete the db file, simulating disk corruption / cleanup.
-    std::fs::remove_file(repo.path().join(".lory/index.db"))
-        .expect("failed to delete index.db");
+    std::fs::remove_file(repo.path().join(".lory/index.db")).expect("failed to delete index.db");
 
     // A query should rebuild the index rather than panicking.
     lory_cmd(&repo).args(["context", "."]).assert().success();
@@ -538,9 +537,7 @@ fn lifecycle_commit_oversized_body_rejected_via_stdin() {
     run_git(repo.path(), &["add", "-A"]);
 
     let big = "x".repeat(2_000_000);
-    let payload = format!(
-        r#"{{"intent":"Big body","body":"{big}","confidence":"low"}}"#
-    );
+    let payload = format!(r#"{{"intent":"Big body","body":"{big}","confidence":"low"}}"#);
     lory_cmd(&repo)
         .args(["commit", "--from-json", "-"])
         .write_stdin(payload)
@@ -567,7 +564,11 @@ fn lifecycle_rejected_empty_result_json_format() {
         .args(["rejected", "--format", "json", "nonexistent/path/file.rs"])
         .output()
         .expect("spawn lory");
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let stdout = String::from_utf8_lossy(&output.stdout);
     // JSON output should be parseable — at minimum, non-empty and valid UTF-8.
     assert!(!stdout.trim().is_empty(), "json output should not be empty");
@@ -579,6 +580,9 @@ fn lifecycle_no_index_with_since_flag() {
     // Use a raw tempdir + git init so we're sure no .lory/ exists yet.
     let tmp = TempDir::new().unwrap();
     run_git(tmp.path(), &["init"]);
+    // CI runners may not have a global git identity; set one locally.
+    run_git(tmp.path(), &["config", "user.email", "test@example.com"]);
+    run_git(tmp.path(), &["config", "user.name", "Test"]);
     // Need at least one commit so walk_all has something to scan.
     std::fs::write(tmp.path().join("README.md"), "readme").unwrap();
     run_git(tmp.path(), &["add", "README.md"]);

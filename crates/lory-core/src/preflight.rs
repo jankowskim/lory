@@ -372,14 +372,8 @@ mod tests {
         // walk_limited, which operates on HEAD regardless of whether HEAD
         // is a branch ref or a bare OID.
         let repo = TestRepo::new();
-        let h1 = repo.commit(
-            "c1\n\nConstraint: c1 must hold",
-            &[("a.txt", "a")],
-        );
-        repo.commit(
-            "c2\n\nConstraint: c2 must hold",
-            &[("b.txt", "b")],
-        );
+        let h1 = repo.commit("c1\n\nConstraint: c1 must hold", &[("a.txt", "a")]);
+        repo.commit("c2\n\nConstraint: c2 must hold", &[("b.txt", "b")]);
         repo.detach_head(&h1);
 
         let (engine, parser) = engine_and_parser(&repo);
