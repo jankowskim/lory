@@ -407,7 +407,63 @@ fn lifecycle_no_index_flag_works() {
 fn lifecycle_doctor_runs_successfully() {
     let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
 
-    lory_cmd(&repo).args(["doctor"]).assert().success();
+    // Assert on the actual report shape, not just exit code — the
+    // previous exit-code-only assertion would have silently passed if
+    // doctor regressed to reporting all-OK for a broken repo or to
+    // skipping entire checks.
+    lory_cmd(&repo)
+        .args(["doctor"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Git repository"))
+        .stdout(predicate::str::contains(".lory/ directory"))
+        .stdout(predicate::str::contains("manifest.json"))
+        .stdout(predicate::str::contains("Index"))
+        .stdout(predicate::str::contains("MCP server"))
+        .stdout(predicate::str::contains(".gitignore"));
+}
+
+#[test]
+fn lifecycle_doctor_reports_missing_lory_dir() {
+    // A bare git repo with no `.lory/` should get a Fail on the
+    // .lory directory check and a next-step pointing at `lory init`.
+    // Previously nothing asserted that doctor actually surfaces this.
+    let tmp = TempDir::new().unwrap();
+    run_git(tmp.path(), &["init"]);
+    run_git(tmp.path(), &["config", "user.email", "test@example.com"]);
+    run_git(tmp.path(), &["config", "user.name", "Test"]);
+    std::fs::write(tmp.path().join("README.md"), "readme").unwrap();
+    run_git(tmp.path(), &["add", "README.md"]);
+    run_git(tmp.path(), &["commit", "-m", "initial"]);
+
+    Command::cargo_bin("lory")
+        .unwrap()
+        .current_dir(tmp.path())
+        .args(["doctor"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(".lory/ directory"))
+        .stdout(predicate::str::contains("missing"))
+        .stdout(predicate::str::contains("lory init"));
+}
+
+#[test]
+fn lifecycle_doctor_reports_corrupt_manifest() {
+    // A repo with a malformed manifest.json must report a FAIL on the
+    // manifest.json check rather than silently skipping it.
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+    lory_cmd(&repo).args(["init"]).assert().success();
+
+    // Overwrite manifest.json with invalid JSON.
+    let manifest = repo.path().join(".lory/manifest.json");
+    std::fs::write(&manifest, "{ not json }").unwrap();
+
+    lory_cmd(&repo)
+        .args(["doctor"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("manifest.json"))
+        .stdout(predicate::str::contains("invalid JSON"));
 }
 
 // ---------------------------------------------------------------------------
