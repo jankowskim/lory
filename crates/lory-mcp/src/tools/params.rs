@@ -231,7 +231,7 @@ pub struct ExportParams {
     pub path: Option<String>,
     /// Only include atoms after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')
     pub since: Option<String>,
-    /// Output format: "json" for JSONL (default), "human" for readable text
+    /// Output format: "json" for JSONL (default), "human" for readable text, "compact" for token-efficient output
     pub format: Option<String>,
     /// Filter by trailer type: "constraint", "rejection", "directive" (default: all)
     pub trailer_type: Option<String>,

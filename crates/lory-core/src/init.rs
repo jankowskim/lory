@@ -81,7 +81,7 @@ pub fn command_descriptions() -> BTreeMap<String, String> {
     );
     m.insert(
         "stale".into(),
-        "lory stale [--older-than <days>] — flag outdated assumptions".into(),
+        "lory stale [--older-than-days <days>] — flag outdated assumptions".into(),
     );
     m.insert(
         "commit".into(),

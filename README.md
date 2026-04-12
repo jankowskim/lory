@@ -160,7 +160,7 @@ cargo test --workspace
 
 # Check formatting and lints
 cargo fmt --check
-cargo clippy -- -D warnings
+cargo clippy --workspace -- -D warnings
 
 # Release build (with LTO and stripping)
 cargo build --release --workspace

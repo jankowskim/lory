@@ -167,6 +167,7 @@ lory/
 │
 └── docs/
     ├── lory-spec.md         # This document
+    ├── lory-usage-guide.md  # Usage scenarios, benefits, evaluation framework
     ├── PROTOCOL.md          # Trailer format reference
     └── AGENT_GUIDE.md       # Guide for agent developers
 ```
@@ -577,7 +578,9 @@ When a Lory-enabled repo is entered, agents can discover the tool through:
     "stale": "lory stale [--older-than-days <days>] — flag outdated assumptions",
     "commit": "lory commit --from-json <json> — create lory-enriched commit",
     "validate": "lory validate [--count <n>] — check recent commits",
-    "review": "lory review [--base <ref>|--staged] — check changes against decision context"
+    "review": "lory review [--base <ref>|--staged] — check changes against decision context",
+    "export": "lory export [paths] [--since <date>] [--trailer-type <type>] — export decision context",
+    "preflight": "lory preflight [--strict] — combined pre-PR check (validate+stale+coverage+review)"
   },
   "trailer_vocabulary": {
     "Constraint": "Rules that shaped a decision",
@@ -588,7 +591,10 @@ When a Lory-enabled repo is entered, agents can discover the tool through:
     "Directive": "Instructions for future modifiers",
     "Tested": "What was verified",
     "Not-tested": "What was not verified",
-    "Related": "Related commit hash"
+    "Related": "Related commit hash",
+    "Supersedes": "Commit hash this decision replaces",
+    "Contradicts": "Commit hash this decision intentionally contradicts",
+    "Duplicates": "Commit hash this decision duplicates"
   },
   "custom_trailers": {}
 }
@@ -926,7 +932,7 @@ lory-mcp --transport stdio     # for Claude Code, Cursor, etc.
       "properties": {
         "path": { "type": "string", "description": "File or directory path relative to repo root (default: entire repo)" },
         "since": { "type": "string", "description": "Only include atoms after this date (e.g. 2024-01-15, yesterday, '2 weeks ago')" },
-        "format": { "type": "string", "enum": ["json", "human"], "description": "Output format: 'json' for JSONL (default), 'human' for readable text" }
+        "format": { "type": "string", "enum": ["json", "human", "compact"], "description": "Output format: 'json' for JSONL (default), 'human' for readable text, 'compact' for token-efficient output" }
       }
     }
   }
