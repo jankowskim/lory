@@ -1610,4 +1610,188 @@ mod tests {
             "atom 2 should not be penalized by short prefix match"
         );
     }
+
+    // ── from_repo() ──────────────────────────────────────────────────
+
+    #[test]
+    fn from_repo_fails_on_non_git_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let result = QueryEngine::from_repo(dir.path(), false);
+        assert!(result.is_err(), "from_repo on plain directory should error");
+    }
+
+    #[test]
+    fn from_repo_in_memory_with_no_lory_dir_uses_defaults() {
+        let test_repo = crate::test_fixtures::TestRepo::new();
+        test_repo.commit("Initial", &[("README.md", "hi")]);
+
+        let (engine, root) = QueryEngine::from_repo(test_repo.path(), true)
+            .expect("in-memory bootstrap should succeed without .lory");
+        assert_eq!(root, test_repo.path());
+        // Default config should be used when .lory is absent.
+        let defaults = LoryConfig::default();
+        assert_eq!(
+            engine.config().query.default_max_tokens,
+            defaults.query.default_max_tokens
+        );
+    }
+
+    // ── context() — since filter boundary ───────────────────────────
+
+    #[test]
+    fn context_since_includes_atom_at_exact_boundary() {
+        let (mut engine, _dir) = test_engine_with_store();
+        // Fix a precise timestamp and query using exactly that value.
+        let boundary = Utc::now() - chrono::Duration::days(7);
+        let atom = TestAtomBuilder::new()
+            .commit_hash("aaa1111aaa1111")
+            .author("Alice", "alice@example.com")
+            .files(&["src/auth/mod.rs"])
+            .timestamp(boundary)
+            .intent("Boundary atom")
+            .build();
+        engine.store.insert_atom(&atom).unwrap();
+
+        let opts = QueryOpts {
+            since: Some(boundary),
+            ..Default::default()
+        };
+        let result = engine.context("src/auth/", &opts).unwrap();
+        assert_eq!(
+            result.total_matched, 1,
+            "atom at exact since boundary should be included (>= semantics)"
+        );
+    }
+
+    #[test]
+    fn context_since_excludes_atom_one_second_before_boundary() {
+        let (mut engine, _dir) = test_engine_with_store();
+        let boundary = Utc::now() - chrono::Duration::days(7);
+        let just_before = boundary - chrono::Duration::seconds(1);
+        let atom = TestAtomBuilder::new()
+            .commit_hash("aaa1111aaa1111")
+            .author("Alice", "alice@example.com")
+            .files(&["src/auth/mod.rs"])
+            .timestamp(just_before)
+            .intent("Just-before atom")
+            .build();
+        engine.store.insert_atom(&atom).unwrap();
+
+        let opts = QueryOpts {
+            since: Some(boundary),
+            ..Default::default()
+        };
+        let result = engine.context("src/auth/", &opts).unwrap();
+        assert_eq!(result.total_matched, 0);
+    }
+
+    // ── supersession — circular and transitive edge cases ──────────
+
+    #[test]
+    fn circular_supersession_does_not_panic_or_loop() {
+        // A supersedes B and B supersedes A — both atoms should still be
+        // returned, and the penalty logic (single-hop) should terminate.
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let hash_a = "aaa1111aaa1111aaa1111aaa1111aaa1111aaa1";
+        let hash_b = "bbb2222bbb2222bbb2222bbb2222bbb2222bbb2";
+
+        let atom_a = TestAtomBuilder::new()
+            .commit_hash(hash_a)
+            .author("Alice", "alice@example.com")
+            .files(&["src/mod.rs"])
+            .days_ago(3)
+            .intent("A supersedes B")
+            .related(hash_b, RelationshipKind::Supersedes)
+            .build();
+        let atom_b = TestAtomBuilder::new()
+            .commit_hash(hash_b)
+            .author("Alice", "alice@example.com")
+            .files(&["src/mod.rs"])
+            .days_ago(2)
+            .intent("B supersedes A")
+            .related(hash_a, RelationshipKind::Supersedes)
+            .build();
+        engine.store.insert_atom(&atom_a).unwrap();
+        engine.store.insert_atom(&atom_b).unwrap();
+
+        let result = engine.context("src/", &QueryOpts::default()).unwrap();
+        assert_eq!(result.total_matched, 2);
+        // Both atoms remain in results; the query must not hang or drop them.
+        let hashes: Vec<&str> = result
+            .atoms
+            .iter()
+            .map(|sa| sa.atom.commit_hash.as_str())
+            .collect();
+        assert!(hashes.contains(&hash_a));
+        assert!(hashes.contains(&hash_b));
+    }
+
+    // ── Budget trimming — mixed atom sizes ─────────────────────────
+
+    #[test]
+    fn context_budget_prefers_smaller_atoms_when_mixed() {
+        // Insert one very large atom (huge body/constraints) and several
+        // small atoms for the same path. With a tight budget, the small
+        // atoms should fit where the large one is dropped or trimmed.
+        let (mut engine, _dir) = test_engine_with_store();
+
+        // Large atom: many long constraints.
+        let long_constraint = "x".repeat(2000);
+        let mut large = make_atom("aaa0000aaa0000", &["src/auth/mod.rs"], 1);
+        large.constraints = vec![long_constraint.clone(); 5];
+        large.intent = long_constraint;
+        engine.store.insert_atom(&large).unwrap();
+
+        // Small atoms — short intents, no extras.
+        for i in 0..5 {
+            let hash = format!("bbb{i:08}bbb");
+            let small = make_atom(&hash, &["src/auth/mod.rs"], 2 + i);
+            engine.store.insert_atom(&small).unwrap();
+        }
+
+        let opts = QueryOpts {
+            max_tokens: Some(80),
+            ..Default::default()
+        };
+        let result = engine.context("src/auth/", &opts).unwrap();
+        assert_eq!(result.total_matched, 6);
+        // Budget should exclude at least one atom (the large one dominates tokens).
+        assert!(
+            result.omitted_count + result.atoms.iter().filter(|sa| sa.compacted).count() > 0,
+            "tight budget with a huge atom should drop or compact something"
+        );
+        assert_eq!(
+            result.atoms.len() + result.omitted_count,
+            result.total_matched
+        );
+    }
+
+    // ── coverage_multi — dedup edge cases ──────────────────────────
+
+    #[test]
+    fn coverage_multi_empty_paths_has_zero_pct() {
+        let (engine, _dir) = test_engine_with_store();
+        let report = engine.coverage_multi(&[]).unwrap();
+        assert_eq!(report.total_files, 0);
+        assert_eq!(report.coverage_pct, 0.0);
+        assert!(report.covered.is_empty());
+    }
+
+    #[test]
+    fn coverage_multi_dedups_files_shared_across_paths() {
+        let (mut engine, _dir) = test_engine_with_store();
+        // Same file appears under both "src/" and "src/auth/" queries.
+        let atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 1);
+        engine.store.insert_atom(&atom).unwrap();
+
+        let report = engine.coverage_multi(&["src/", "src/auth/"]).unwrap();
+        // The file should only appear once after dedup.
+        let count = report
+            .covered
+            .iter()
+            .filter(|fc| fc.path == "src/auth/mod.rs")
+            .count();
+        assert_eq!(count, 1, "shared file should be deduped");
+    }
 }

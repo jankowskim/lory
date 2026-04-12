@@ -1075,4 +1075,348 @@ mod tests {
             "commit with existing note should be skipped"
         );
     }
+
+    // ── New tests: malformed / empty LLM responses ─────────────────────
+
+    #[tokio::test]
+    async fn backfill_handles_empty_llm_response() {
+        let test_repo = TestRepo::new();
+        let _h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&_h1, "");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        // Empty responses yield no trailers — commit is skipped, not a hard error.
+        assert_eq!(result.atoms.len(), 0);
+        assert!(result.skipped >= 1);
+    }
+
+    #[tokio::test]
+    async fn backfill_handles_whitespace_only_llm_response() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&h1, "   \n\n\t\n  ");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 0);
+    }
+
+    // ── New tests: retryable Llm errors (not rate-limited) ─────────────
+
+    /// Mock provider that returns a retryable Llm error for the first N calls.
+    struct RetryableLlmErrorProvider {
+        calls: Mutex<HashMap<String, u32>>,
+        fail_count: u32,
+    }
+
+    impl LlmProvider for RetryableLlmErrorProvider {
+        async fn analyze_commit(
+            &self,
+            commit_hash: &str,
+            message: &str,
+            _diff: &str,
+            timestamp: &str,
+            author: &str,
+        ) -> Result<LoryAtom, super::super::BackfillError> {
+            let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+            let count = calls.entry(commit_hash.to_string()).or_insert(0);
+            *count += 1;
+            let n = *count;
+            drop(calls);
+            if n <= self.fail_count {
+                return Err(super::super::BackfillError::Llm {
+                    provider: "mock".to_string(),
+                    status: 503,
+                    message: "temporary upstream failure".to_string(),
+                    retryable: true,
+                });
+            }
+            let trailers = prompt::parse_llm_response("Constraint: OK\nConfidence: low");
+            let ts = chrono::DateTime::parse_from_rfc3339(timestamp)
+                .map(|dt| dt.with_timezone(&chrono::Utc))
+                .unwrap_or_else(|_| chrono::Utc::now());
+            let author_struct = Author {
+                name: author.split(" <").next().unwrap_or("").to_string(),
+                email: String::new(),
+            };
+            prompt::trailers_to_atom(commit_hash, ts, author_struct, vec![], message, &trailers)
+        }
+    }
+
+    #[tokio::test]
+    async fn backfill_retries_on_retryable_llm_error() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+
+        let mock = RetryableLlmErrorProvider {
+            calls: Mutex::new(HashMap::new()),
+            fail_count: 1,
+        };
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 1);
+        let calls = mock.calls.lock().unwrap();
+        assert_eq!(calls[&h1], 2, "retryable error should trigger one retry");
+    }
+
+    #[tokio::test]
+    async fn backfill_gives_up_on_non_retryable_llm_error_immediately() {
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
+
+        // Count invocations via MockLlmProvider's error path (non-retryable).
+        let mock = MockLlmProvider::new();
+        mock.add_error(
+            &h1,
+            super::super::BackfillError::Llm {
+                provider: "mock".to_string(),
+                status: 400,
+                message: "bad request".to_string(),
+                retryable: false,
+            },
+        );
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 0);
+        assert!(result.skipped >= 1);
+    }
+
+    // ── New tests: batch / limit enforcement ───────────────────────────
+
+    #[tokio::test]
+    async fn backfill_limit_zero_processes_nothing() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("First", &[("a.txt", "aaa")]);
+        test_repo.commit("Second", &[("b.txt", "bbb")]);
+
+        let mock = MockLlmProvider::new();
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 0,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        assert_eq!(result.atoms.len(), 0);
+        assert_eq!(result.processed, 0);
+    }
+
+    #[test]
+    fn dry_run_limit_zero_returns_no_candidates() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("First", &[("a.txt", "aaa")]);
+        test_repo.commit("Second", &[("b.txt", "bbb")]);
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 0,
+                ..Default::default()
+            },
+        );
+        let candidates = engine.dry_run().unwrap();
+        assert!(candidates.is_empty());
+    }
+
+    #[tokio::test]
+    async fn backfill_batch_much_larger_than_limit() {
+        let test_repo = TestRepo::new();
+        for i in 0..20 {
+            test_repo.commit(&format!("c{i}"), &[(&format!("f{i}.txt"), "x")]);
+        }
+
+        let mock = MockLlmProvider::new();
+        // Don't pre-register responses — unknown hashes will return parse errors.
+        // Point is to verify we never process more than `limit`.
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 4,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        let result = engine.run(&mock, None, None).await.unwrap();
+        assert_eq!(result.processed, 4);
+    }
+
+    // ── New tests: pre-candidates path / progress callback ────────────
+
+    #[tokio::test]
+    async fn backfill_uses_pre_candidates_short_circuit() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let test_repo = TestRepo::new();
+        let h1 = test_repo.commit("First", &[("a.txt", "aaa")]);
+        let _h2 = test_repo.commit("Second", &[("b.txt", "bbb")]);
+        // Third commit exists in history but should NOT be processed because
+        // we pass pre_candidates containing only h1.
+        let _h3 = test_repo.commit("Third", &[("c.txt", "ccc")]);
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&h1, "Constraint: a\nConfidence: low");
+
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+
+        // Use dry_run then narrow the list to a single commit.
+        let all = engine.dry_run().unwrap();
+        let pre: Vec<BackfillCandidate> = all.into_iter().filter(|c| c.commit_hash == h1).collect();
+        assert_eq!(pre.len(), 1);
+
+        let counter = AtomicUsize::new(0);
+        let cb = |_: usize, _: &BackfillCandidate, _: Option<&LoryAtom>| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        };
+
+        let result = engine.run(&mock, Some(&cb), Some(pre)).await.unwrap();
+        assert_eq!(
+            result.processed, 1,
+            "only the supplied pre-candidate should be processed"
+        );
+        assert_eq!(result.atoms.len(), 1);
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
+    }
+
+    // ── New tests: format_note_content edge cases ─────────────────────
+
+    #[test]
+    fn format_note_content_includes_all_fields() {
+        let atom = TestAtomBuilder::new()
+            .commit_hash("f0c123")
+            .files(&[])
+            .constraints(&["C1", "C2"])
+            .rejected(&[("Alt1", "reason1"), ("Alt2", "")])
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .reversibility(crate::atom::Reversibility::Clean)
+            .directives(&["D1", "D2"])
+            .tested(&["T1"])
+            .not_tested(&["NT1"])
+            .source(AtomSource::Backfilled)
+            .build();
+
+        let content = format_note_content(&atom);
+        assert!(content.contains("Constraint: C1"));
+        assert!(content.contains("Constraint: C2"));
+        assert!(content.contains("Rejected: Alt1 | reason1"));
+        assert!(content.contains("Rejected: Alt2\n") || content.ends_with("Rejected: Alt2"));
+        assert!(content.contains("Confidence: high"));
+        assert!(content.contains("Scope-risk: narrow"));
+        assert!(content.contains("Reversibility: clean"));
+        assert!(content.contains("Directive: D1"));
+        assert!(content.contains("Directive: D2"));
+        assert!(content.contains("Tested: T1"));
+        assert!(content.contains("Not-tested: NT1"));
+        assert!(content.contains("Backfilled-by: lory "));
+    }
+
+    #[test]
+    fn format_note_content_only_backfilled_marker_when_empty() {
+        let atom = TestAtomBuilder::new()
+            .commit_hash("empty1")
+            .files(&[])
+            .source(AtomSource::Backfilled)
+            .build();
+        let content = format_note_content(&atom);
+        assert!(content.starts_with("Backfilled-by: lory "));
+    }
+
+    // ── New tests: check_skip_reason coverage ─────────────────────────
+
+    #[test]
+    fn check_skip_reason_skips_on_rejected_trailer() {
+        let atom = TestAtomBuilder::new()
+            .rejected(&[("Alt", "reason")])
+            .build();
+        assert!(BackfillEngine::check_skip_reason(&atom).is_some());
+    }
+
+    #[test]
+    fn check_skip_reason_skips_on_directives() {
+        let atom = TestAtomBuilder::new().directives(&["watch perf"]).build();
+        assert!(BackfillEngine::check_skip_reason(&atom).is_some());
+    }
+
+    #[test]
+    fn check_skip_reason_skips_on_scope_risk() {
+        let atom = TestAtomBuilder::new().scope_risk(ScopeRisk::Narrow).build();
+        assert!(BackfillEngine::check_skip_reason(&atom).is_some());
+    }
+
+    #[test]
+    fn check_skip_reason_skips_on_reversibility() {
+        let atom = TestAtomBuilder::new()
+            .reversibility(crate::atom::Reversibility::Clean)
+            .build();
+        assert!(BackfillEngine::check_skip_reason(&atom).is_some());
+    }
+
+    // ── New tests: BackfillConfig::default sanity ─────────────────────
+
+    #[test]
+    fn backfill_config_default_values_are_sane() {
+        let c = BackfillConfig::default();
+        assert!(c.limit > 0);
+        assert!(c.max_diff_lines > 0);
+        assert!(c.range.is_none());
+        assert!(!c.model.is_empty());
+    }
 }
