@@ -63,6 +63,12 @@ pub(crate) fn parse_since(
 /// Sort and deduplicate a Vec by a key function.
 ///
 /// Sorts by the key, then removes adjacent duplicates with the same key.
+///
+/// The CLI query commands (`constraints`, `rejected`, `directives`) went
+/// through [`run_query_command`] — not this helper — specifically so they
+/// could compare by borrowed `&str` keys without cloning (lory-czb0). This
+/// helper remains for commands whose key type is cheap-to-clone (e.g.
+/// [`stale`](self::stale), which keys by a single commit hash).
 pub(crate) fn sort_dedup_by_key<T, K: Ord>(items: &mut Vec<T>, key_fn: impl Fn(&T) -> K) {
     items.sort_by_key(|item| key_fn(item));
     items.dedup_by(|a, b| key_fn(a) == key_fn(b));
@@ -99,23 +105,31 @@ pub(crate) fn normalize_query_paths(
 ///
 /// Each of those commands followed the same 20-line recipe: normalize paths,
 /// run a batch query, sort/dedup, print the "no results" message or format and
-/// budget-trim the output. This helper captures the recipe behind three
-/// closures so each command file only specifies what actually differs.
+/// budget-trim the output. This helper captures the recipe behind closures
+/// so each command file only specifies what actually differs.
+///
+/// The sort/dedup pair takes two closures (`cmp`, `eq`) rather than a single
+/// `key_fn: Fn(&T) -> K`. That lets callers compare by borrowed `&str` fields
+/// without per-comparison `String` clones (lory-czb0). A `Fn(&T) -> K` closure
+/// cannot return data borrowed from its argument because the return type `K`
+/// is a single, unconstrained lifetime — expressing the HRTB cleanly is not
+/// worth the ergonomics cost.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_query_command<T, K, Q, D, F>(
+pub(crate) fn run_query_command<T, Q, C, E, F>(
     paths: &[String],
     max_tokens: u32,
     format: Format,
     no_index: bool,
     label: &str,
     query: Q,
-    dedup_key: D,
+    cmp: C,
+    eq: E,
     format_results: F,
 ) -> Result<(), lory_core::LoryError>
 where
-    K: Ord,
     Q: FnOnce(&QueryEngine, &[&str]) -> Result<Vec<T>, lory_core::index::IndexError>,
-    D: Fn(&T) -> K,
+    C: Fn(&T, &T) -> std::cmp::Ordering,
+    E: Fn(&T, &T) -> bool,
     F: FnOnce(&[T], &[String], Format) -> String,
 {
     let (engine, repo_root) = ensure_lory_ready(no_index)?;
@@ -123,7 +137,8 @@ where
     let path_refs: Vec<&str> = query_paths.iter().map(String::as_str).collect();
 
     let mut results = query(&engine, &path_refs)?;
-    sort_dedup_by_key(&mut results, dedup_key);
+    results.sort_by(&cmp);
+    results.dedup_by(|a, b| eq(a, b));
 
     if results.is_empty() {
         let paths_display = paths.join(", ");

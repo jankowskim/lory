@@ -38,7 +38,13 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         no_index,
         "constraints",
         |engine, path_refs| engine.constraints_batch(path_refs, args.include_stale, since_dt),
-        |r| (r.record.commit_hash.clone(), r.record.content.clone()),
+        |a, b| {
+            a.record
+                .commit_hash
+                .cmp(&b.record.commit_hash)
+                .then_with(|| a.record.content.cmp(&b.record.content))
+        },
+        |a, b| a.record.commit_hash == b.record.commit_hash && a.record.content == b.record.content,
         format_constraints,
     )
 }

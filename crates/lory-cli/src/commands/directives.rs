@@ -35,7 +35,13 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         no_index,
         "directives",
         |engine, path_refs| engine.directives_batch(path_refs, since_dt),
-        |r| (r.record.commit_hash.clone(), r.record.content.clone()),
+        |a, b| {
+            a.record
+                .commit_hash
+                .cmp(&b.record.commit_hash)
+                .then_with(|| a.record.content.cmp(&b.record.content))
+        },
+        |a, b| a.record.commit_hash == b.record.commit_hash && a.record.content == b.record.content,
         format_directives,
     )
 }

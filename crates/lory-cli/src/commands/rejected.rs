@@ -39,7 +39,16 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         no_index,
         "rejected alternatives",
         |engine, path_refs| engine.rejected_batch(path_refs, args.keyword.as_deref(), since_dt),
-        |r| (r.record.commit_hash.clone(), r.record.alternative.clone()),
+        |a, b| {
+            a.record
+                .commit_hash
+                .cmp(&b.record.commit_hash)
+                .then_with(|| a.record.alternative.cmp(&b.record.alternative))
+        },
+        |a, b| {
+            a.record.commit_hash == b.record.commit_hash
+                && a.record.alternative == b.record.alternative
+        },
         format_rejections,
     )
 }
