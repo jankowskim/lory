@@ -285,7 +285,11 @@ fn lifecycle_validate_json_format() {
 fn lifecycle_stale_on_fresh_commit() {
     let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
 
-    lory_cmd(&repo).args(["stale"]).assert().success();
+    lory_cmd(&repo)
+        .args(["stale"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No stale").or(predicate::str::is_empty()));
 }
 
 // ---------------------------------------------------------------------------
@@ -570,8 +574,18 @@ fn lifecycle_rejected_empty_result_json_format() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // JSON output should be parseable — at minimum, non-empty and valid UTF-8.
-    assert!(!stdout.trim().is_empty(), "json output should not be empty");
+    // JSON output should actually parse as JSON, not merely be non-empty.
+    let parsed: serde_json::Value =
+        serde_json::from_str(stdout.trim()).expect("rejected --format json should emit valid JSON");
+    assert!(
+        parsed.is_array(),
+        "rejected --format json should emit a JSON array, got {parsed:?}"
+    );
+    assert_eq!(
+        parsed.as_array().map(Vec::len),
+        Some(0),
+        "empty-result output should be an empty array"
+    );
 }
 
 /// `--no-index --since` together should work against a plain git repo.

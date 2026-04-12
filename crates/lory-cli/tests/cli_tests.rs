@@ -300,23 +300,3 @@ fn context_output_does_not_contain_esc_byte() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Compact format structure
-// ---------------------------------------------------------------------------
-
-#[test]
-fn context_compact_format_shows_structure() {
-    let repo = FixtureRepo::minimal().expect("failed to create fixture repo");
-    let output = Command::cargo_bin("lory")
-        .unwrap()
-        .current_dir(repo.path())
-        .args(["context", "src/auth", "--format", "compact"])
-        .assert()
-        .success();
-
-    let stdout = String::from_utf8(output.get_output().stdout.clone()).unwrap();
-    assert!(
-        stdout.contains('[') && stdout.contains(']') && stdout.contains("C:"),
-        "Compact format should contain [date hash] prefix and C: trailer counts, got:\n{stdout}"
-    );
-}

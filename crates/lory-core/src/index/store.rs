@@ -935,6 +935,7 @@ impl IndexStore {
                 .ok()
         });
         let source = match row.source.as_str() {
+            "trailer" => AtomSource::Trailer,
             "git_note" => AtomSource::GitNote,
             "backfilled" => AtomSource::Backfilled,
             other => {

@@ -103,24 +103,22 @@ proptest! {
     }
 
     /// `parse_trailers(format_trailers(t)) == t` for any vec of valid trailers.
-    /// Generates only trailer keys and values that the formatter produces and
-    /// the parser accepts (no colons, no newlines, non-empty).
+    /// The value regex explicitly excludes leading/trailing whitespace so
+    /// every generated input reaches the round-trip assertion — the previous
+    /// `.filter()` silently discarded whitespace-edged cases, leaving them
+    /// untested. Whitespace-edge behavior is exercised separately below.
     #[test]
     fn parse_format_trailers_round_trip(
         trailers in proptest::collection::vec(
             (
                 "[A-Za-z][A-Za-z-]{0,20}",
-                "[^\\n\\r]{1,60}",
+                "\\S([^\\n\\r]{0,58}\\S)?",
             ),
             0..5,
         )
     ) {
-        // Filter out values that start/end with whitespace — the parser
-        // preserves them, but we want to assert exact equality, and some
-        // trailer values trimmed by the formatter would drift.
         let trailers: Vec<lory_core::trailer::Trailer> = trailers
             .into_iter()
-            .filter(|(_, v)| !v.trim().is_empty())
             .map(|(k, v)| lory_core::trailer::Trailer { key: k, value: v })
             .collect();
 
@@ -129,5 +127,25 @@ proptest! {
         let msg = format!("Subject\n\nBody line\n\n{formatted}");
         let parsed = lory_core::trailer::parse_trailers(&msg);
         prop_assert_eq!(parsed, trailers);
+    }
+
+    /// Whitespace-edged values must round-trip through format+parse without
+    /// being trimmed or dropped. The formatter inserts `": "` after the key,
+    /// so leading whitespace in the value must survive across that boundary.
+    #[test]
+    fn parse_format_trailers_round_trip_whitespace_edges(
+        // At least one non-whitespace char so the value is not effectively empty,
+        // surrounded by arbitrary spaces on either side.
+        key in "[A-Za-z][A-Za-z-]{0,20}",
+        leading in " {0,5}",
+        core in "\\S([^\\n\\r]{0,20}\\S)?",
+        trailing in " {0,5}",
+    ) {
+        let value = format!("{leading}{core}{trailing}");
+        let trailer = lory_core::trailer::Trailer { key: key.clone(), value: value.clone() };
+        let formatted = lory_core::trailer::format_trailers(std::slice::from_ref(&trailer));
+        let msg = format!("Subject\n\nBody line\n\n{formatted}");
+        let parsed = lory_core::trailer::parse_trailers(&msg);
+        prop_assert_eq!(parsed, vec![trailer]);
     }
 }
