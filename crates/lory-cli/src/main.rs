@@ -75,43 +75,57 @@ fn main() {
 
     let cli = Cli::parse();
 
-    if let Err(e) = run(&cli) {
-        // ReviewViolation is an expected validation outcome, not a crash —
-        // print without the generic "error:" prefix.
-        if matches!(e, lory_core::LoryError::ReviewViolation(_)) {
-            eprintln!("{e}");
-            std::process::exit(1);
+    match run(&cli) {
+        Ok(commands::CommandOutcome::Success) => {}
+        Ok(commands::CommandOutcome::Findings) => std::process::exit(1),
+        Err(e) => {
+            eprintln!("error: {e}");
+            let mut source = std::error::Error::source(&e);
+            while let Some(cause) = source {
+                eprintln!("  caused by: {cause}");
+                source = cause.source();
+            }
+            std::process::exit(2);
         }
-
-        eprintln!("error: {e}");
-        let mut source = std::error::Error::source(&e);
-        while let Some(cause) = source {
-            eprintln!("  caused by: {cause}");
-            source = cause.source();
-        }
-        std::process::exit(2);
     }
 }
 
-fn run(cli: &Cli) -> Result<(), lory_core::LoryError> {
+fn run(cli: &Cli) -> Result<commands::CommandOutcome, lory_core::LoryError> {
+    use commands::CommandOutcome;
     match cli.command {
-        Commands::Context(ref args) => commands::context::run(args, cli.no_index),
-        Commands::Constraints(ref args) => commands::constraints::run(args, cli.no_index),
-        Commands::Rejected(ref args) => commands::rejected::run(args, cli.no_index),
-        Commands::Directives(ref args) => commands::directives::run(args, cli.no_index),
-        Commands::Coverage(ref args) => commands::coverage::run(args, cli.no_index),
-        Commands::Stale(ref args) => commands::stale::run(args, cli.no_index),
+        Commands::Context(ref args) => {
+            commands::context::run(args, cli.no_index).map(|()| CommandOutcome::Success)
+        }
+        Commands::Constraints(ref args) => {
+            commands::constraints::run(args, cli.no_index).map(|()| CommandOutcome::Success)
+        }
+        Commands::Rejected(ref args) => {
+            commands::rejected::run(args, cli.no_index).map(|()| CommandOutcome::Success)
+        }
+        Commands::Directives(ref args) => {
+            commands::directives::run(args, cli.no_index).map(|()| CommandOutcome::Success)
+        }
+        Commands::Coverage(ref args) => {
+            commands::coverage::run(args, cli.no_index).map(|()| CommandOutcome::Success)
+        }
+        Commands::Stale(ref args) => {
+            commands::stale::run(args, cli.no_index).map(|()| CommandOutcome::Success)
+        }
         Commands::Review(ref args) => commands::review::run(args, cli.no_index),
-        Commands::Commit(ref args) => commands::commit::run(args),
+        Commands::Commit(ref args) => commands::commit::run(args).map(|()| CommandOutcome::Success),
         Commands::Validate(ref args) => commands::validate::run(args),
-        Commands::Backfill(ref args) => commands::backfill::run(args),
-        Commands::Export(ref args) => commands::export::run(args, cli.no_index),
+        Commands::Backfill(ref args) => {
+            commands::backfill::run(args).map(|()| CommandOutcome::Success)
+        }
+        Commands::Export(ref args) => {
+            commands::export::run(args, cli.no_index).map(|()| CommandOutcome::Success)
+        }
         Commands::Preflight(ref args) => commands::preflight::run(args, cli.no_index),
-        Commands::Init(ref args) => commands::init::run(args, cli.quiet),
-        Commands::Doctor(ref args) => commands::doctor::run(args),
+        Commands::Init(ref args) => commands::init::run(args, cli.quiet).map(|()| CommandOutcome::Success),
+        Commands::Doctor(ref args) => commands::doctor::run(args).map(|()| CommandOutcome::Success),
         Commands::Completions(ref args) => {
             commands::completions::run(args);
-            Ok(())
+            Ok(CommandOutcome::Success)
         }
     }
 }

@@ -7,7 +7,7 @@
 use lory_core::git::parser::GitParser;
 use lory_core::review::ReviewReport;
 
-use super::Format;
+use super::{CommandOutcome, Format};
 use crate::commands::format::{apply_token_budget, format_review_report};
 
 #[derive(Debug, clap::Args)]
@@ -33,7 +33,7 @@ pub struct Args {
     pub max_tokens: u32,
 }
 
-pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
+pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::LoryError> {
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
     let parser = GitParser::open(&repo_root)?;
 
@@ -60,7 +60,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             }
             _ => println!("No changes to review."),
         }
-        return Ok(());
+        return Ok(CommandOutcome::Success);
     }
 
     // Run the review.
@@ -71,20 +71,20 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     let budgeted = apply_token_budget(output, args.max_tokens);
     println!("{budgeted}");
 
-    // Return error for violations (or warnings in strict mode) so main()
-    // prints the error and exits with code 1.
+    // Findings are data, not errors — the review ran fine and reported
+    // what it found. Signal the caller via CommandOutcome::Findings so
+    // main() can exit 1 without wrapping the message in "error:".
     if report.violation_count > 0 {
-        return Err(lory_core::LoryError::ReviewViolation(format!(
-            "review found {} violation(s)",
-            report.violation_count
-        )));
+        eprintln!("review found {} violation(s)", report.violation_count);
+        return Ok(CommandOutcome::Findings);
     }
     if args.strict && report.warning_count > 0 {
-        return Err(lory_core::LoryError::ReviewViolation(format!(
+        eprintln!(
             "review found {} warning(s) (strict mode)",
             report.warning_count
-        )));
+        );
+        return Ok(CommandOutcome::Findings);
     }
 
-    Ok(())
+    Ok(CommandOutcome::Success)
 }

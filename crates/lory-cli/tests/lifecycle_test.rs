@@ -218,6 +218,41 @@ fn lifecycle_directives_filters_correctly() {
 // 10. lory validate passes enriched commit
 // ---------------------------------------------------------------------------
 
+/// Regression for AUD-ARCHITECTURE-TG9yeUVy: validate findings must exit 1
+/// via CommandOutcome::Findings, NOT via LoryError::ReviewViolation. The
+/// observable difference is the absence of the generic "error:" prefix on
+/// the stderr summary line — main()'s error-prefix branch should only
+/// fire for true errors, not for "command ran and found issues."
+#[test]
+fn lifecycle_validate_findings_exit_code_is_findings_not_error() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+
+    // Minimal fixture has plain commits that fail validate's quality
+    // checks, so we expect a non-zero exit with a summary.
+    let output = lory_cmd(&repo)
+        .args(["validate", "--count", "2"])
+        .assert()
+        .failure()
+        .get_output()
+        .clone();
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "findings must exit 1, not 2 (reserved for true errors)"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        !stderr.starts_with("error:"),
+        "findings summary must not be prefixed with 'error:' — that's for true errors only. \
+         stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("validation failed"),
+        "expected findings summary on stderr, got:\n{stderr}"
+    );
+}
+
 #[test]
 fn lifecycle_validate_reports_on_commits() {
     let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");

@@ -77,10 +77,6 @@ pub enum LoryError {
     #[error(transparent)]
     Date(#[from] date::DateError),
 
-    /// Review found constraint violations (or warnings in strict mode).
-    #[error("{0}")]
-    ReviewViolation(String),
-
     /// Generic error for CLI/adapter-level failures that don't fit a
     /// specific core category (e.g., date parsing, serialization).
     #[error("{0}")]

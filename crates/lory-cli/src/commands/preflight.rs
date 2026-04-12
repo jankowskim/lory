@@ -7,7 +7,7 @@
 use lory_core::git::parser::GitParser;
 use lory_core::preflight::{CheckStatus, run_preflight};
 
-use super::Format;
+use super::{CommandOutcome, Format};
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -20,7 +20,7 @@ pub struct Args {
     pub format: Format,
 }
 
-pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
+pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::LoryError> {
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
     let parser = GitParser::open(&repo_root)?;
 
@@ -56,11 +56,9 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
     }
 
     if args.strict && !report.passed() {
-        return Err(lory_core::LoryError::ReviewViolation(format!(
-            "preflight failed: {} issue(s) found",
-            report.total_issues
-        )));
+        eprintln!("preflight failed: {} issue(s) found", report.total_issues);
+        return Ok(CommandOutcome::Findings);
     }
 
-    Ok(())
+    Ok(CommandOutcome::Success)
 }

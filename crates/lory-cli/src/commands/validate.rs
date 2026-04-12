@@ -11,7 +11,7 @@ use lory_core::author::validator::{
 };
 use lory_core::git::parser::GitParser;
 
-use super::Format;
+use super::{CommandOutcome, Format};
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -37,7 +37,7 @@ fn parse_count(s: &str) -> Result<usize, String> {
     Ok(val)
 }
 
-pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
+pub fn run(args: &Args) -> Result<CommandOutcome, lory_core::LoryError> {
     let cwd = std::env::current_dir().map_err(lory_core::git::GitError::Io)?;
     let parser = GitParser::open(&cwd)?;
 
@@ -46,7 +46,7 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
 
     if atoms.is_empty() {
         eprintln!("No commits found (searched last {} commits).", args.count);
-        return Ok(());
+        return Ok(CommandOutcome::Success);
     }
 
     // Validate each commit
@@ -64,22 +64,20 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         Format::Human | Format::Compact => print_human(&validations, &summary, args.strict),
     }
 
-    // Exit code: 1 if any failures (or warnings in strict mode)
-    let has_failures = validations
+    // Exit code: 1 if any failures (or warnings in strict mode). Findings
+    // are data, not errors — print the summary to stderr and signal
+    // CommandOutcome::Findings rather than stuffing it into LoryError.
+    let failed_count = validations
         .iter()
-        .any(|v| v.status(args.strict) == ValidationStatus::Fail);
+        .filter(|v| v.status(args.strict) == ValidationStatus::Fail)
+        .count();
 
-    if has_failures {
-        return Err(lory_core::LoryError::ReviewViolation(format!(
-            "validation failed: {} commit(s) have issues",
-            validations
-                .iter()
-                .filter(|v| v.status(args.strict) == ValidationStatus::Fail)
-                .count()
-        )));
+    if failed_count > 0 {
+        eprintln!("validation failed: {failed_count} commit(s) have issues");
+        return Ok(CommandOutcome::Findings);
     }
 
-    Ok(())
+    Ok(CommandOutcome::Success)
 }
 
 fn print_human(validations: &[CommitValidation], summary: &ValidationSummary, strict: bool) {

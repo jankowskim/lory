@@ -24,6 +24,35 @@ use std::path::{Component, Path, PathBuf};
 
 use lory_core::query::engine::QueryEngine;
 
+/// The outcome of a CLI subcommand that ran successfully from the
+/// library's point of view. Commands that merely *compute and print*
+/// always return `Success`; commands that *gate CI on findings*
+/// (review, preflight, validate) return `Findings` when they produced
+/// a non-empty issue list but did not otherwise fail.
+///
+/// Previously these commands abused `LoryError::ReviewViolation` as a
+/// back-channel signal for "non-zero exit without an error prefix",
+/// which forced `main()` to pattern-match on a success outcome inside
+/// an `Err` arm. With this enum, `main()`'s top-level match reads
+/// directly: `Ok(Success)` → 0, `Ok(Findings)` → 1, `Err(_)` → 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandOutcome {
+    /// Command ran and everything checked out. Process should exit 0.
+    Success,
+    /// Command ran successfully but found issues the user cares about
+    /// (review violations, failed commit validations, preflight
+    /// failures). Any user-facing message has already been printed to
+    /// stdout/stderr by the command itself; `main()` just needs to
+    /// exit with status 1.
+    Findings,
+}
+
+impl From<()> for CommandOutcome {
+    fn from((): ()) -> Self {
+        Self::Success
+    }
+}
+
 /// Output format for CLI commands.
 #[derive(Debug, Clone, Copy, Default, clap::ValueEnum)]
 pub enum Format {
