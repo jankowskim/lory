@@ -305,6 +305,29 @@ fn prompt_enum<T: FromStr, R: BufRead, W: Write>(
 /// - Collapses sequences of 2+ blank lines into a single blank line
 ///   (prevents trailer injection via body field — a blank line before
 ///   trailer-like lines would cause the parser to treat them as trailers)
+///
+/// # Sanitization ownership (lory-i0fb)
+///
+/// Sanitization is **always done by the boundary adapter** closest to
+/// the untrusted input — never by the internal builder. Concretely:
+///
+/// - **CLI flag path**: `lory-cli` passes raw argv strings into
+///   `CommitBuilder` methods. The CLI commit command calls
+///   [`sanitize_line`]/[`sanitize_text`] at the boundary before
+///   constructing the builder.
+/// - **CLI JSON path**: [`json_input_to_builder`] sanitizes all
+///   deserialized fields before calling builder methods.
+/// - **MCP path**: `lory-mcp::tools::author::lory_commit` sanitizes
+///   each field before calling `CommitBuilder`. It does **not** delegate
+///   to `json_input_to_builder`, so the builder sees each field once.
+///
+/// The builder and the internal `create_commit` path assume their
+/// inputs are already clean. Because `sanitize_text`/`sanitize_line`
+/// are idempotent (property-tested in `tests/property_tests.rs`), a
+/// caller that accidentally sanitizes twice is correct but wastes work.
+/// Do not add a `debug_assert` on "already clean" — it would fire on
+/// legitimate inputs that happen to look sanitized, e.g. a one-line
+/// constraint with no nulls.
 pub fn sanitize_text(s: &str) -> String {
     let without_nulls = s.replace('\0', "");
     // Collapse 2+ consecutive blank lines into exactly one blank line.

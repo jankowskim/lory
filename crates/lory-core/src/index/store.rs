@@ -249,11 +249,38 @@ macro_rules! record_query_methods {
 impl IndexStore {
     /// Open (or create) the SQLite index database at `lory_dir/index.db`.
     ///
-    /// Note: There is a minor TOCTOU between `create_dir_all` and
-    /// `Connection::open`. This is acceptable for single-user CLI/MCP use.
-    ///
     /// Creates the `.lory/` directory if it doesn't exist. Runs schema
     /// creation with `CREATE TABLE IF NOT EXISTS` on every open (idempotent).
+    ///
+    /// # TOCTOU (lory-kctp)
+    ///
+    /// There is a minor time-of-check / time-of-use window between the
+    /// `create_dir_all` call and the subsequent `Connection::open`. A
+    /// concurrent actor could, between those two syscalls:
+    ///
+    /// - Remove `.lory/` and replace it with a symlink pointing elsewhere,
+    ///   causing `index.db` to be created at an attacker-chosen location.
+    /// - Pre-create `index.db` as a symlink to `/etc/passwd` or similar,
+    ///   causing SQLite to write into a privileged file (only exploitable
+    ///   if the lory process runs with higher privileges than the attacker).
+    ///
+    /// This is **acceptable for single-user CLI/MCP use** where the
+    /// process runs as the same user that owns the repository working
+    /// tree. If lory is ever deployed in a multi-user or privilege-
+    /// separated context (e.g. a shared CI runner, a privileged daemon),
+    /// the mitigation path is:
+    ///
+    /// 1. Use `open_file` with `O_CREAT | O_EXCL | O_NOFOLLOW` flags to
+    ///    atomically create `index.db` and refuse to follow symlinks
+    ///    (`std::os::unix::fs::OpenOptionsExt::custom_flags`).
+    /// 2. Verify the parent directory's ownership and permissions
+    ///    (`std::fs::metadata(lory_dir).permissions()`) match the current
+    ///    user before touching its contents.
+    /// 3. Lock the parent directory with an advisory `flock` during
+    ///    open to serialize concurrent opens from the same process group.
+    ///
+    /// None of those mitigations are implemented today — if you need
+    /// them, file a bead and cite this comment.
     ///
     /// The connection is configured with:
     /// - `PRAGMA journal_mode = WAL` (concurrent readers)

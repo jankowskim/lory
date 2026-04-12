@@ -379,6 +379,25 @@ mod tests {
     }
 
     // ── Time-based staleness ──────────────────────────────────────────
+    //
+    // FLAKINESS WINDOW NOTE (lory-smyv)
+    //
+    // These tests call `Utc::now()` directly rather than injecting a clock.
+    // That is intentional — the risk window is narrow because
+    // `TestAtomBuilder::days_ago(N)` constructs timestamps relative to the
+    // same wall clock each test will read, and the tests never compare
+    // against a constant timestamp. A test is flaky only if the monotonic
+    // clock crosses an assertion boundary *between* the
+    // `make_atom(N).build()` call (which captures `now - N days`) and the
+    // `time_based_score(atom, threshold, Utc::now())` call immediately
+    // below it. That gap is microseconds, well under the one-day
+    // resolution of the staleness score. We accept the sub-second window
+    // rather than add clock-injection plumbing for negligible benefit.
+    //
+    // If these tests ever flake, the fix is to capture `let now =
+    // Utc::now();` once and pass it to both `days_ago(...)` (via a new
+    // `at(now)` helper) and `time_based_score(...)` — not to add a full
+    // clock trait. Filing a new bead is preferred to piecemeal changes.
 
     #[test]
     fn time_based_old_constraint_flagged() {

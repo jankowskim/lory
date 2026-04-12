@@ -239,6 +239,12 @@ impl TestRepo {
     }
 
     /// Return the `.lory` subdirectory path (for backfill/index state).
+    ///
+    /// Only the backfill engine tests consume this today, so under the
+    /// default (no-backfill) feature set it is reachable from cfg-gated
+    /// code only. The allow keeps clippy quiet when compiling without
+    /// `--features backfill`.
+    #[cfg_attr(not(feature = "backfill"), allow(dead_code))]
     pub fn lory_dir(&self) -> PathBuf {
         self.path().join(".lory")
     }
@@ -409,6 +415,99 @@ impl TestRepo {
         oid.to_string()
     }
 
+    /// Write an untracked file to the working tree — never staged, never committed.
+    ///
+    /// Use for tests that need "working tree has untracked files" as a state,
+    /// e.g. preflight edge cases or diff_staged filtering checks (lory-vuxn).
+    pub fn add_untracked_file(&self, rel_path: &str, contents: &str) {
+        self.write_file(rel_path, contents);
+        // Explicitly do NOT stage — the point of the helper is that the
+        // file does not appear in the index.
+    }
+
+    /// Detach HEAD at the given commit hash.
+    ///
+    /// Sets `HEAD` to the raw OID rather than a branch ref, putting the
+    /// repo in the same "detached HEAD" state `git checkout <sha>` creates.
+    /// Use for preflight edge case tests that must exercise the no-current-
+    /// branch path (lory-vuxn, blocks lory-w1b2).
+    pub fn detach_head(&self, commit_hash: &str) {
+        let oid = git2::Oid::from_str(commit_hash).expect("invalid commit hash");
+        self.repo
+            .set_head_detached(oid)
+            .expect("failed to detach HEAD");
+    }
+
+    /// Put the working tree into a conflicted merge state.
+    ///
+    /// Creates two divergent commits on two branches (each modifying the
+    /// same `rel_path` with conflicting content) then attempts to merge
+    /// `other` into the current branch. The index is left with conflict
+    /// entries; the caller is responsible for resolving or asserting.
+    /// Returns the conflicted branch name. (lory-vuxn, blocks lory-c38u)
+    pub fn with_conflict(&self, rel_path: &str) -> String {
+        // Ensure there is at least one commit so branches have a base.
+        if self.repo.head().is_err() {
+            self.commit("base", &[("__base__.txt", "base")]);
+        }
+        // Record the current branch so we can return to it after building
+        // the conflicting side.
+        let base_branch = self
+            .repo
+            .head()
+            .ok()
+            .and_then(|h| h.shorthand().map(str::to_string))
+            .unwrap_or_else(|| "main".to_string());
+
+        // Side A: modify rel_path on the current branch.
+        self.commit(
+            &format!("side A: {rel_path}"),
+            &[(rel_path, "conflicting content from side A\n")],
+        );
+
+        // Side B: create a branch from the base (one commit back) and
+        // modify the same file with different content.
+        let a_head = self
+            .repo
+            .head()
+            .expect("no HEAD")
+            .peel_to_commit()
+            .expect("not a commit");
+        let b_parent = a_head
+            .parent(0)
+            .expect("need at least 2 commits for conflict");
+        self.repo
+            .branch("conflict-side-b", &b_parent, false)
+            .expect("failed to create branch");
+        self.checkout_branch("conflict-side-b");
+        self.commit(
+            &format!("side B: {rel_path}"),
+            &[(rel_path, "conflicting content from side B\n")],
+        );
+        let b_hash = self
+            .repo
+            .head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .id()
+            .to_string();
+
+        // Return to the base branch and merge B — producing a conflict.
+        self.checkout_branch(&base_branch);
+        let b_oid = git2::Oid::from_str(&b_hash).unwrap();
+        let annotated = self
+            .repo
+            .find_annotated_commit(b_oid)
+            .expect("failed to find annotated commit");
+        self.repo
+            .merge(&[&annotated], None, None)
+            .expect("merge failed to start");
+        // The index is now conflicted — caller can inspect state via
+        // self.repo.index()?.has_conflicts() etc.
+        base_branch
+    }
+
     /// Create a commit directly, returning the OID (for low-level test setup).
     pub fn seed_commit(&self, message: &str, files: &[(&str, &str)]) -> git2::Oid {
         let mut index = self.repo.index().expect("failed to get index");
@@ -453,5 +552,45 @@ mod tests {
         repo.checkout_branch("feature");
         let head = repo.repo.head().unwrap();
         assert!(head.shorthand() == Some("feature"));
+    }
+
+    #[test]
+    fn add_untracked_file_is_not_staged() {
+        let repo = TestRepo::new();
+        repo.commit("initial", &[("init.txt", "init")]);
+        repo.add_untracked_file("untracked.txt", "hello");
+        let statuses = repo.repo.statuses(None).unwrap();
+        let entry = statuses
+            .iter()
+            .find(|s| s.path() == Some("untracked.txt"))
+            .expect("untracked file should appear in status");
+        assert!(
+            entry.status().is_wt_new(),
+            "file should be marked as worktree-new (untracked)"
+        );
+    }
+
+    #[test]
+    fn detach_head_puts_repo_in_detached_state() {
+        let repo = TestRepo::new();
+        let h1 = repo.commit("c1", &[("a.txt", "1")]);
+        repo.commit("c2", &[("b.txt", "2")]);
+        repo.detach_head(&h1);
+        assert!(
+            repo.repo.head_detached().expect("head_detached failed"),
+            "HEAD should be detached after detach_head()",
+        );
+    }
+
+    #[test]
+    fn with_conflict_leaves_index_with_conflicts() {
+        let repo = TestRepo::new();
+        repo.commit("base", &[("src/main.rs", "fn main() {}\n")]);
+        repo.with_conflict("src/main.rs");
+        let index = repo.repo.index().unwrap();
+        assert!(
+            index.has_conflicts(),
+            "index should be in a conflicted state after with_conflict"
+        );
     }
 }

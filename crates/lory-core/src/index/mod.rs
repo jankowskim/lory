@@ -74,11 +74,7 @@ pub enum IndexError {
 impl IndexError {
     /// Shorthand for building an [`IndexError::Io`] with a path, operation label,
     /// and underlying [`std::io::Error`].
-    pub fn io(
-        path: impl Into<PathBuf>,
-        operation: &'static str,
-        source: std::io::Error,
-    ) -> Self {
+    pub fn io(path: impl Into<PathBuf>, operation: &'static str, source: std::io::Error) -> Self {
         Self::Io {
             path: path.into(),
             operation,

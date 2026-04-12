@@ -684,7 +684,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(hashes.len(), 2, "each constraint should get its own finding");
+        assert_eq!(
+            hashes.len(),
+            2,
+            "each constraint should get its own finding"
+        );
     }
 
     #[test]
@@ -715,8 +719,11 @@ mod tests {
                     !matched_keywords.is_empty(),
                     "matched_keywords should not be empty when threshold crossed"
                 );
-                assert!(matched_keywords.iter().any(|k| k.contains("token")
-                    || k.contains("introspection")));
+                assert!(
+                    matched_keywords
+                        .iter()
+                        .any(|k| k.contains("token") || k.contains("introspection"))
+                );
             }
             _ => panic!("expected ConstraintViolation"),
         }
@@ -735,10 +742,7 @@ mod tests {
             30,
         );
         let engine = engine_with_atoms(&[atom]);
-        let diff = diff_with(&[(
-            "src/retry/handler.rs",
-            "fn with_jitter() { sleep_a_bit() }",
-        )]);
+        let diff = diff_with(&[("src/retry/handler.rs", "fn with_jitter() { sleep_a_bit() }")]);
 
         let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
         assert_eq!(
@@ -762,10 +766,7 @@ mod tests {
         );
         let engine = engine_with_atoms(&[atom]);
         // Corpus has "poll" but not "polling".
-        let diff = diff_with(&[(
-            "src/net/mod.rs",
-            "fn poll_once() { check_status(); }",
-        )]);
+        let diff = diff_with(&[("src/net/mod.rs", "fn poll_once() { check_status(); }")]);
 
         let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
         // "polling" ≠ "poll", so that keyword should not match; other keywords

@@ -413,3 +413,47 @@ fn git_commit(
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Shared test helpers (lory-hmzs)
+//
+// Most CLI integration tests shell out to `git` at least once to stage
+// files or read commit metadata. The pattern `Command::new("git").args(...).
+// current_dir(...).output().expect("git add failed")` repeats throughout
+// lifecycle_test.rs. These helpers centralize the pattern and give
+// consistent panic messages.
+// ---------------------------------------------------------------------------
+
+/// Run `git` in `dir` with the given args, panicking with a helpful message
+/// on failure. Use for integration tests that don't care about the output.
+#[allow(dead_code)] // used by individual test files, not every file
+pub fn run_git(dir: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to spawn git {args:?}: {e}"));
+    assert!(
+        output.status.success(),
+        "git {args:?} failed in {}: stderr=\n{}",
+        dir.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Run `git` in `dir` and return stdout as a UTF-8 string, panicking on failure.
+#[allow(dead_code)]
+pub fn git_stdout(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap_or_else(|e| panic!("failed to spawn git {args:?}: {e}"));
+    assert!(
+        output.status.success(),
+        "git {args:?} failed in {}: stderr=\n{}",
+        dir.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}

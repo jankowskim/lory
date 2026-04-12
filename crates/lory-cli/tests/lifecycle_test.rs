@@ -4,7 +4,7 @@ use std::path::Path;
 use tempfile::TempDir;
 
 mod common;
-use common::FixtureRepo;
+use common::{FixtureRepo, git_stdout, run_git};
 
 // ---------------------------------------------------------------------------
 // Helper
@@ -33,11 +33,7 @@ fn lifecycle_init_creates_dotlory() {
     let tmp = TempDir::new().unwrap();
 
     // Set up a bare git repo (no fixture, just `git init`).
-    std::process::Command::new("git")
-        .args(["init"])
-        .current_dir(tmp.path())
-        .output()
-        .expect("git init failed");
+    run_git(tmp.path(), &["init"]);
 
     lory_cmd_at(tmp.path()).arg("init").assert().success();
 
@@ -59,11 +55,7 @@ fn lifecycle_init_creates_dotlory() {
 fn lifecycle_init_idempotent() {
     let tmp = TempDir::new().unwrap();
 
-    std::process::Command::new("git")
-        .args(["init"])
-        .current_dir(tmp.path())
-        .output()
-        .expect("git init failed");
+    run_git(tmp.path(), &["init"]);
 
     // First init
     lory_cmd_at(tmp.path()).arg("init").assert().success();
@@ -84,11 +76,7 @@ fn lifecycle_commit_with_trailers() {
     let new_file = repo.path().join("rate_limiter.rs");
     std::fs::write(&new_file, "// rate limiter placeholder\n").unwrap();
 
-    std::process::Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(repo.path())
-        .output()
-        .expect("git add failed");
+    run_git(repo.path(), &["add", "-A"]);
 
     let json_payload = r#"{"intent":"Add rate limiting","constraints":["Max 100 req/s per client"],"rejected":[{"alternative":"Token bucket","reason":"Too complex"}],"directives":["Review limits quarterly"],"confidence":"high","scope_risk":"narrow","reversibility":"clean"}"#;
 
@@ -98,13 +86,7 @@ fn lifecycle_commit_with_trailers() {
         .success();
 
     // Verify trailers in the latest commit message.
-    let output = std::process::Command::new("git")
-        .args(["log", "-1", "--format=%B"])
-        .current_dir(repo.path())
-        .output()
-        .expect("git log failed");
-
-    let message = String::from_utf8_lossy(&output.stdout);
+    let message = git_stdout(repo.path(), &["log", "-1", "--format=%B"]);
 
     assert!(
         message.contains("Constraint:"),
@@ -434,11 +416,7 @@ fn lifecycle_commit_from_json_stdin() {
 
     // Stage a change
     std::fs::write(repo.path().join("src/new_file.rs"), "// new").unwrap();
-    std::process::Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(repo.path())
-        .output()
-        .expect("git add failed");
+    run_git(repo.path(), &["add", "-A"]);
 
     let json = r#"{"intent":"Add new file via stdin","confidence":"medium"}"#;
     lory_cmd(&repo)
@@ -454,11 +432,7 @@ fn lifecycle_commit_stdin_rejects_oversized_input() {
 
     // Stage a change
     std::fs::write(repo.path().join("src/new_file.rs"), "// new").unwrap();
-    std::process::Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(repo.path())
-        .output()
-        .expect("git add failed");
+    run_git(repo.path(), &["add", "-A"]);
 
     // Create >1MB input
     let big_input = "x".repeat(1_100_000);
