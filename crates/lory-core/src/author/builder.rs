@@ -58,6 +58,12 @@ fn sanitize_trailer_value(value: impl Into<String>) -> String {
 /// removed so they cannot be parsed as real trailers. Lines with unknown keys
 /// (e.g. "See:", "Note:", "Ref:") are left in place.
 ///
+/// Blank lines *between* trailer groups are skipped so the stripper matches
+/// `parse_trailers`' tolerant behavior — otherwise an attacker could split
+/// their injected trailers with a blank line and only the final group would
+/// be removed, letting every earlier group survive into the commit message
+/// where the real parser would still pick them up.
+///
 /// Returns `(stripped_body, was_stripped)` where `was_stripped` is `true` if
 /// any lines were removed.
 fn strip_trailing_trailers(body: &str) -> (String, bool) {
@@ -69,16 +75,27 @@ fn strip_trailing_trailers(body: &str) -> (String, bool) {
         end -= 1;
     }
     let end_before_strip = end;
-    // Walk backwards past any lines whose key is a known Lory trailer
-    while end > 0 {
+    // Walk backwards past any lines whose key is a known Lory trailer,
+    // tolerating blank lines between trailer groups. We only commit to a
+    // blank-line skip if we then find another known-trailer line past it —
+    // otherwise we leave the blank line untouched and stop there.
+    loop {
+        if end == 0 {
+            break;
+        }
         let line = lines[end - 1];
-        if let Some(colon) = line.find(": ") {
-            let key = &line[..colon];
-            if KNOWN_TRAILER_KEYS
-                .iter()
-                .any(|k| k.eq_ignore_ascii_case(key))
-            {
-                end -= 1;
+        if is_known_trailer_line(line) {
+            end -= 1;
+            continue;
+        }
+        if line.trim().is_empty() {
+            // Look back past any run of blank lines for another trailer.
+            let mut probe = end - 1;
+            while probe > 0 && lines[probe - 1].trim().is_empty() {
+                probe -= 1;
+            }
+            if probe > 0 && is_known_trailer_line(lines[probe - 1]) {
+                end = probe; // skip the blank run; outer loop consumes the trailer
                 continue;
             }
         }
@@ -90,6 +107,16 @@ fn strip_trailing_trailers(body: &str) -> (String, bool) {
         end -= 1;
     }
     (lines[..end].join("\n"), was_stripped)
+}
+
+fn is_known_trailer_line(line: &str) -> bool {
+    let Some(colon) = line.find(": ") else {
+        return false;
+    };
+    let key = &line[..colon];
+    KNOWN_TRAILER_KEYS
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(key))
 }
 
 /// Builder for constructing Lory-enriched commit messages.
@@ -540,6 +567,42 @@ mod tests {
             strip_trailing_trailers("Note: remember this\nRef: some-ref\nSee: link");
         assert_eq!(body, "Note: remember this\nRef: some-ref\nSee: link");
         assert!(!was_stripped);
+    }
+
+    #[test]
+    fn build_strips_blank_line_separated_injected_trailers() {
+        // Regression for AUD-BUGS-VHJhaWxl: strip_trailing_trailers used to
+        // stop at the first blank line walking backwards, so a body ending
+        // with "Constraint: Evil\n\nConfidence: low" had only "Confidence:
+        // low" stripped; "Constraint: Evil" survived and was parsed as a
+        // real trailer by parse_trailers (which DOES tolerate blank lines
+        // between trailer groups).
+        let msg = CommitBuilder::new()
+            .intent("Test blank-line injection")
+            .body("Real body text\n\nConstraint: Evil\n\nConfidence: low")
+            .confidence(Confidence::High)
+            .build()
+            .unwrap();
+
+        let atom = crate::trailer::message_to_atom(
+            &msg,
+            "abc123",
+            chrono::Utc::now(),
+            crate::atom::Author {
+                name: "Test".to_string(),
+                email: "test@test.com".to_string(),
+            },
+            vec![],
+            crate::atom::AtomSource::Trailer,
+        );
+
+        assert_eq!(atom.confidence, Some(Confidence::High));
+        assert!(
+            atom.constraints.is_empty(),
+            "blank-line-separated injected constraint must not appear, got: {:?}",
+            atom.constraints
+        );
+        assert!(msg.contains("Real body text"));
     }
 
     #[test]

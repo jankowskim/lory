@@ -257,6 +257,60 @@ pub fn load_config(lory_dir: &Path) -> Result<LoryConfig, ConfigError> {
     Ok(config)
 }
 
+/// Validate an LLM `base_url` against SSRF / credential-theft patterns.
+///
+/// Accepts `https://...` URLs unconditionally, and `http://...` only when
+/// the host is `localhost` or `127.0.0.1` (loopback). Rejects any URL whose
+/// authority section contains userinfo (`user@host` form) because an LLM
+/// endpoint never needs userinfo and allowing it lets an attacker set
+/// `http://localhost:8080@evil.com` — a form that the old prefix check
+/// accepted but which actually resolves to host `evil.com`.
+pub(crate) fn validate_llm_base_url(url: &str) -> Result<(), ConfigError> {
+    const MSG: &str = "llm.base_url must start with https:// \
+        (or http://localhost / http://127.0.0.1 for local dev) \
+        and must not contain userinfo";
+
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err(ConfigError::Validation(MSG.to_string()));
+    };
+
+    // Authority = everything up to the first '/', '?', or '#'.
+    let authority_end = rest
+        .find(['/', '?', '#'])
+        .unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+
+    // Reject userinfo outright.
+    if authority.contains('@') {
+        return Err(ConfigError::Validation(MSG.to_string()));
+    }
+
+    // Host = authority minus optional :port. Note: bracketed IPv6 would
+    // contain ':' inside [], but an LLM endpoint is never IPv6-literal in
+    // practice, so a rightmost-':' split is sufficient here.
+    let host = match authority.rsplit_once(':') {
+        Some((h, _port)) => h,
+        None => authority,
+    };
+
+    match scheme {
+        "https" => {
+            if host.is_empty() {
+                return Err(ConfigError::Validation(MSG.to_string()));
+            }
+            Ok(())
+        }
+        "http" => {
+            if host == "localhost" || host == "127.0.0.1" {
+                Ok(())
+            } else {
+                Err(ConfigError::Validation(MSG.to_string()))
+            }
+        }
+        _ => Err(ConfigError::Validation(MSG.to_string())),
+    }
+}
+
 /// Validate configuration values are within acceptable ranges.
 fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
     let w = &config.scoring;
@@ -347,16 +401,17 @@ fn validate_config(config: &LoryConfig) -> Result<(), ConfigError> {
         )));
     }
 
-    // Validate base_url scheme to prevent SSRF / credential theft via config.
-    if let Some(ref url) = config.llm.base_url
-        && !(url.starts_with("https://")
-            || url == "http://localhost"
-            || url.starts_with("http://localhost/")
-            || url.starts_with("http://localhost:"))
-    {
-        return Err(ConfigError::Validation(
-            "llm.base_url must start with https:// (or http://localhost for local dev)".to_string(),
-        ));
+    // Validate base_url to prevent SSRF / credential theft via config.
+    //
+    // The previous implementation used a pure string prefix match, which
+    // `http://localhost:8080@evil.com` slipped past: the url-crate parse
+    // sees host=evil.com with userinfo=localhost:8080, so reqwest would
+    // connect to evil.com and send the API key there.  We don't depend on
+    // the url crate in lory-core, so parse the authority by hand, reject
+    // anything containing '@' (userinfo is not a valid shape for an LLM
+    // endpoint anyway), and check the host component directly.
+    if let Some(ref url) = config.llm.base_url {
+        validate_llm_base_url(url)?;
     }
 
     // Validate api_version contains only safe header characters.
@@ -567,6 +622,36 @@ staleness_threshold_days = 90
             validate_config(&config).is_ok(),
             "http://localhost with port should be accepted"
         );
+    }
+
+    #[test]
+    fn base_url_rejects_userinfo_pointing_at_external_host() {
+        // Regression for AUD-SECURITY-U1NSRiB2: `http://localhost:8080@evil.com`
+        // used to slip past the `starts_with("http://localhost:")` check, but
+        // actually resolves (in reqwest / the url crate) to host=evil.com
+        // with userinfo=localhost:8080 — sending the x-api-key header to
+        // an attacker-controlled server.
+        let err = validate_llm_base_url("http://localhost:8080@evil.com").unwrap_err();
+        assert!(
+            matches!(err, ConfigError::Validation(_)),
+            "userinfo URL must be rejected, got: {err:?}"
+        );
+    }
+
+    #[test]
+    fn base_url_rejects_userinfo_on_https_too() {
+        let err = validate_llm_base_url("https://user:pass@api.example.com").unwrap_err();
+        assert!(matches!(err, ConfigError::Validation(_)));
+    }
+
+    #[test]
+    fn base_url_accepts_loopback_ipv4() {
+        assert!(validate_llm_base_url("http://127.0.0.1:8080").is_ok());
+    }
+
+    #[test]
+    fn base_url_rejects_missing_scheme() {
+        assert!(validate_llm_base_url("api.example.com").is_err());
     }
 
     // ── model string validation ──────────────────────────────────────

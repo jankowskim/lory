@@ -118,6 +118,22 @@ fn validate_model(model: &str, provider: &str) -> Result<(), super::BackfillErro
     Ok(())
 }
 
+/// Validate an LLM base URL at the client construction boundary.
+///
+/// The SSRF check in `config::validate_llm_base_url` only runs when the
+/// URL comes from `config.toml`. Code paths that construct an LLM client
+/// directly (other internal callers, and future library consumers)
+/// otherwise bypass that validation entirely. Defense-in-depth means
+/// running the same validator here too.
+fn validate_base_url(url: &str, provider: &str) -> Result<(), super::BackfillError> {
+    crate::config::validate_llm_base_url(url).map_err(|e| super::BackfillError::Llm {
+        provider: provider.to_string(),
+        status: 0,
+        message: format!("invalid base_url: {e}"),
+        retryable: false,
+    })
+}
+
 /// Anthropic Messages API client (primary provider).
 ///
 /// Uses the `https://api.anthropic.com/v1/messages` endpoint.
@@ -155,6 +171,9 @@ impl AnthropicClient {
         base_url: Option<&str>,
     ) -> Result<Self, super::BackfillError> {
         validate_model(model, "anthropic")?;
+        if let Some(u) = base_url {
+            validate_base_url(u, "anthropic")?;
+        }
 
         let api_key =
             std::env::var("ANTHROPIC_API_KEY").map_err(|_| super::BackfillError::Llm {
@@ -249,6 +268,9 @@ impl OpenAIClient {
     /// `base_url` overrides the default API base URL (lory-6rlf).
     pub fn from_env(model: &str, base_url: Option<&str>) -> Result<Self, super::BackfillError> {
         validate_model(model, "openai")?;
+        if let Some(u) = base_url {
+            validate_base_url(u, "openai")?;
+        }
 
         let api_key = std::env::var("OPENAI_API_KEY").map_err(|_| super::BackfillError::Llm {
             provider: "openai".to_string(),
