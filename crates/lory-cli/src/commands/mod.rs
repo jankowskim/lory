@@ -94,6 +94,51 @@ pub(crate) fn normalize_query_paths(
         .collect())
 }
 
+/// Shared run-loop for batch query CLI commands (`constraints`, `rejected`,
+/// `directives`).
+///
+/// Each of those commands followed the same 20-line recipe: normalize paths,
+/// run a batch query, sort/dedup, print the "no results" message or format and
+/// budget-trim the output. This helper captures the recipe behind three
+/// closures so each command file only specifies what actually differs.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_query_command<T, K, Q, D, F>(
+    paths: &[String],
+    max_tokens: u32,
+    format: Format,
+    no_index: bool,
+    label: &str,
+    query: Q,
+    dedup_key: D,
+    format_results: F,
+) -> Result<(), lory_core::LoryError>
+where
+    K: Ord,
+    Q: FnOnce(&QueryEngine, &[&str]) -> Result<Vec<T>, lory_core::index::IndexError>,
+    D: Fn(&T) -> K,
+    F: FnOnce(&[T], &[String], Format) -> String,
+{
+    let (engine, repo_root) = ensure_lory_ready(no_index)?;
+    let query_paths = normalize_query_paths(paths, &repo_root)?;
+    let path_refs: Vec<&str> = query_paths.iter().map(String::as_str).collect();
+
+    let mut results = query(&engine, &path_refs)?;
+    sort_dedup_by_key(&mut results, dedup_key);
+
+    if results.is_empty() {
+        let paths_display = paths.join(", ");
+        println!(
+            "{}",
+            format::format_no_results_named(label, &paths_display, format)
+        );
+        return Ok(());
+    }
+
+    let output = format_results(&results, paths, format);
+    println!("{}", format::apply_token_budget(output, max_tokens));
+    Ok(())
+}
+
 /// Normalize a path by resolving `.` and `..` components without touching the filesystem.
 fn normalize_path(path: &Path) -> PathBuf {
     let mut components = Vec::new();

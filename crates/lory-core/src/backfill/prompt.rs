@@ -15,9 +15,35 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
+use tracing::warn;
 
 use crate::atom::{AtomSource, Author, Confidence, LoryAtom, Reversibility, ScopeRisk};
 use crate::trailer::parse_rejection;
+
+/// Parse a trailer value into an enum `T`, logging a warning (with commit
+/// hash and field name) if the value is not a valid variant.
+///
+/// Replaces the previous `.ok()` pattern that silently dropped invalid LLM
+/// output, making LLM integration failures debuggable (lory-vgbs, lory-vy0m).
+fn parse_enum_field<T>(commit_hash: &str, field: &'static str, value: &str) -> Option<T>
+where
+    T: FromStr,
+    T::Err: std::fmt::Display,
+{
+    match T::from_str(value) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            warn!(
+                commit = commit_hash,
+                field,
+                value,
+                error = %e,
+                "LLM returned invalid enum value for trailer field, dropping",
+            );
+            None
+        }
+    }
+}
 
 /// The system prompt for LLM backfill analysis.
 ///
@@ -212,9 +238,16 @@ pub fn trailers_to_atom(
         match key.as_str() {
             "Constraint" => constraints.push(value.clone()),
             "Rejected" => rejected.push(parse_rejection(value)),
-            "Confidence" => confidence = Confidence::from_str(value).ok(),
-            "Scope-risk" => scope_risk = ScopeRisk::from_str(value).ok(),
-            "Reversibility" => reversibility = Reversibility::from_str(value).ok(),
+            "Confidence" => {
+                confidence = parse_enum_field::<Confidence>(commit_hash, "Confidence", value);
+            }
+            "Scope-risk" => {
+                scope_risk = parse_enum_field::<ScopeRisk>(commit_hash, "Scope-risk", value);
+            }
+            "Reversibility" => {
+                reversibility =
+                    parse_enum_field::<Reversibility>(commit_hash, "Reversibility", value);
+            }
             "Directive" => directives.push(value.clone()),
             "Tested" => tested.push(value.clone()),
             "Not-tested" => not_tested.push(value.clone()),
