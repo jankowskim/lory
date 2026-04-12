@@ -100,9 +100,8 @@ impl QueryEngine {
         }
 
         let lory_dir = repo_root.join(".lory");
-        std::fs::create_dir_all(&lory_dir).map_err(|e| {
-            crate::index::IndexError::Io(format!("cannot create {}: {e}", lory_dir.display()))
-        })?;
+        std::fs::create_dir_all(&lory_dir)
+            .map_err(|e| crate::index::IndexError::io(&lory_dir, "create_dir_all", e))?;
 
         let store = IndexStore::open_or_create(&lory_dir)?;
         let mut sync = IndexSync::new(parser, store);

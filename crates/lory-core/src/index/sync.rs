@@ -123,7 +123,10 @@ impl IndexSync {
     /// Requires a prior `full_scan` (sync state must exist).
     pub fn incremental_sync(&mut self) -> Result<SyncReport, super::IndexError> {
         let state = self.store.get_sync_state()?.ok_or_else(|| {
-            super::IndexError::SyncError("no sync state found — run a full scan first".to_string())
+            super::IndexError::sync(
+                "incremental_sync",
+                "no sync state found — run a full scan first",
+            )
         })?;
 
         let Some(head_commit) = self.parser.head_commit_hash()? else {
@@ -398,7 +401,7 @@ Related: b2c3d4e";
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
-            matches!(err, super::super::IndexError::SyncError(_)),
+            matches!(err, super::super::IndexError::SyncError { .. }),
             "expected SyncError, got {err:?}"
         );
     }

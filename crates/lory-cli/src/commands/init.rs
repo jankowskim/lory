@@ -107,9 +107,8 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
     // Write default config.toml if it doesn't exist
     let config_path = lory_dir.join("config.toml");
     if !config_path.exists() {
-        std::fs::write(&config_path, DEFAULT_CONFIG_TOML).map_err(|e| {
-            lory_core::index::IndexError::Io(format!("cannot write {}: {e}", config_path.display()))
-        })?;
+        std::fs::write(&config_path, DEFAULT_CONFIG_TOML)
+            .map_err(|e| lory_core::index::IndexError::io(&config_path, "write_config", e))?;
         if !quiet {
             println!("Created .lory/config.toml with default settings.");
         }
@@ -118,9 +117,8 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
     // Write manifest.json
     let manifest_path = lory_dir.join("manifest.json");
     let manifest_content = build_manifest_json(&custom_trailers);
-    std::fs::write(&manifest_path, &manifest_content).map_err(|e| {
-        lory_core::index::IndexError::Io(format!("cannot write {}: {e}", manifest_path.display()))
-    })?;
+    std::fs::write(&manifest_path, &manifest_content)
+        .map_err(|e| lory_core::index::IndexError::io(&manifest_path, "write_manifest", e))?;
 
     // Add .lory/index.db to .gitignore
     add_to_gitignore(&repo_root, ".lory/index.db", quiet)?;
@@ -154,10 +152,7 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
             }
         };
         let write_err = |e: std::io::Error| {
-            lory_core::index::IndexError::Io(format!(
-                "cannot write {}: {e}",
-                cursorrules_path.display()
-            ))
+            lory_core::index::IndexError::io(&cursorrules_path, "write_cursorrules", e)
         };
         if existing.contains("# lory:begin") {
             // Replace existing marker-delimited section in place (idempotent).
@@ -378,9 +373,8 @@ fn generate_claude_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
         content
     };
 
-    std::fs::write(&claude_path, &content).map_err(|e| {
-        lory_core::index::IndexError::Io(format!("cannot write {}: {e}", claude_path.display()))
-    })?;
+    std::fs::write(&claude_path, &content)
+        .map_err(|e| lory_core::index::IndexError::io(&claude_path, "write_claude_md", e))?;
 
     if !quiet {
         if was_empty {
@@ -424,9 +418,8 @@ fn generate_agents_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
         )
     };
 
-    std::fs::write(&agents_path, &content).map_err(|e| {
-        lory_core::index::IndexError::Io(format!("cannot write {}: {e}", agents_path.display()))
-    })?;
+    std::fs::write(&agents_path, &content)
+        .map_err(|e| lory_core::index::IndexError::io(&agents_path, "write_agents_md", e))?;
 
     if !quiet {
         if was_empty {
@@ -482,9 +475,8 @@ fn add_to_gitignore(
     content.push_str(entry);
     content.push('\n');
 
-    std::fs::write(&gitignore_path, content).map_err(|e| {
-        lory_core::index::IndexError::Io(format!("cannot write {}: {e}", gitignore_path.display()))
-    })?;
+    std::fs::write(&gitignore_path, content)
+        .map_err(|e| lory_core::index::IndexError::io(&gitignore_path, "write_gitignore", e))?;
 
     if !quiet {
         println!("Added {entry} to .gitignore.");

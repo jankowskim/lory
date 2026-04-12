@@ -261,9 +261,8 @@ impl IndexStore {
     /// - `PRAGMA synchronous = NORMAL` (faster writes, safe with WAL)
     /// - `PRAGMA busy_timeout = 5000` (5s retry on lock contention)
     pub fn open_or_create(lory_dir: &Path) -> Result<Self, super::IndexError> {
-        std::fs::create_dir_all(lory_dir).map_err(|e| {
-            super::IndexError::Io(format!("cannot create {}: {e}", lory_dir.display()))
-        })?;
+        std::fs::create_dir_all(lory_dir)
+            .map_err(|e| super::IndexError::io(lory_dir, "create_dir_all", e))?;
 
         let db_path = lory_dir.join("index.db");
         let conn = rusqlite::Connection::open(&db_path)?;
@@ -559,11 +558,14 @@ impl IndexStore {
             return Ok(Vec::new());
         }
         if paths.len() > MAX_BATCH_PATHS {
-            return Err(super::IndexError::SyncError(format!(
-                "batch query limited to {} paths, got {}",
-                MAX_BATCH_PATHS,
-                paths.len()
-            )));
+            return Err(super::IndexError::sync(
+                "batch_query",
+                format!(
+                    "batch query limited to {} paths, got {}",
+                    MAX_BATCH_PATHS,
+                    paths.len()
+                ),
+            ));
         }
         let alias = from_table.split_whitespace().last().unwrap_or(from_table);
         let (where_clause, params) = path_where_clause_batch(paths);
@@ -603,11 +605,14 @@ impl IndexStore {
             return Ok(Vec::new());
         }
         if paths.len() > MAX_BATCH_PATHS {
-            return Err(super::IndexError::SyncError(format!(
-                "batch query limited to {} paths, got {}",
-                MAX_BATCH_PATHS,
-                paths.len()
-            )));
+            return Err(super::IndexError::sync(
+                "batch_query_grouped",
+                format!(
+                    "batch query limited to {} paths, got {}",
+                    MAX_BATCH_PATHS,
+                    paths.len()
+                ),
+            ));
         }
         let alias = from_table.split_whitespace().last().unwrap_or(from_table);
         let (where_clause, params) = path_where_clause_batch(paths);

@@ -40,18 +40,57 @@
 pub mod store;
 pub mod sync;
 
+use std::path::PathBuf;
+
 /// Errors that can occur during index operations.
+///
+/// Structured variants — each carries enough context for programmatic
+/// handling and precise diagnostics (lory-wy2q). The `operation` field is
+/// a static identifier for the failing step; `details` / `source` carry
+/// the specific cause.
 #[derive(Debug, thiserror::Error)]
 pub enum IndexError {
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
-    #[error("index sync error: {0}")]
-    SyncError(String),
+    #[error("index sync error ({operation}): {details}")]
+    SyncError {
+        operation: &'static str,
+        details: String,
+    },
 
     #[error("git error during index sync: {0}")]
     Git(#[from] crate::git::GitError),
 
-    #[error("index I/O error: {0}")]
-    Io(String),
+    #[error("index I/O error during {operation} on {path}: {source}", path = path.display())]
+    Io {
+        path: PathBuf,
+        operation: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+impl IndexError {
+    /// Shorthand for building an [`IndexError::Io`] with a path, operation label,
+    /// and underlying [`std::io::Error`].
+    pub fn io(
+        path: impl Into<PathBuf>,
+        operation: &'static str,
+        source: std::io::Error,
+    ) -> Self {
+        Self::Io {
+            path: path.into(),
+            operation,
+            source,
+        }
+    }
+
+    /// Shorthand for building an [`IndexError::SyncError`].
+    pub fn sync(operation: &'static str, details: impl Into<String>) -> Self {
+        Self::SyncError {
+            operation,
+            details: details.into(),
+        }
+    }
 }
