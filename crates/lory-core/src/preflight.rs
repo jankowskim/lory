@@ -353,6 +353,89 @@ mod tests {
         );
     }
 
+    // ── Edge case tests (lory-w1b2) ───────────────────────────────────
+
+    #[test]
+    fn preflight_on_empty_repo_does_not_panic() {
+        // A freshly-initialized repo with no commits should not panic —
+        // each check either passes vacuously or produces an Err(git error).
+        let repo = TestRepo::new();
+        let (engine, parser) = engine_and_parser(&repo);
+        let report = run_preflight(&engine, &parser);
+        // Four checks always — structure invariant holds even with zero commits.
+        assert_eq!(report.checks.len(), 4);
+    }
+
+    #[test]
+    fn preflight_with_detached_head_still_produces_report() {
+        // Detached HEAD must not break preflight. The validate walk uses
+        // walk_limited, which operates on HEAD regardless of whether HEAD
+        // is a branch ref or a bare OID.
+        let repo = TestRepo::new();
+        let h1 = repo.commit(
+            "c1\n\nConstraint: c1 must hold",
+            &[("a.txt", "a")],
+        );
+        repo.commit(
+            "c2\n\nConstraint: c2 must hold",
+            &[("b.txt", "b")],
+        );
+        repo.detach_head(&h1);
+
+        let (engine, parser) = engine_and_parser(&repo);
+        let report = run_preflight(&engine, &parser);
+        assert_eq!(report.checks.len(), 4);
+        // Validate should still succeed — we can walk from detached HEAD.
+        let validate = report.checks.iter().find(|c| c.name == "validate").unwrap();
+        assert!(
+            !matches!(validate.status, CheckStatus::Err(_)),
+            "validate should not Err on detached HEAD, got {:?}",
+            validate.status
+        );
+    }
+
+    #[test]
+    fn preflight_with_untracked_files_reports_review_skip_or_pass() {
+        // Untracked (unstaged) files must not appear in the staged diff,
+        // so review should either Skip (no changes) or Pass (no violations).
+        // Explicitly regression-guards a path where untracked files used to
+        // leak into the staged diff via a path-prefix error.
+        let repo = TestRepo::new();
+        repo.commit(
+            "base\n\nConstraint: initial setup",
+            &[("src/mod.rs", "fn main() {}")],
+        );
+        repo.add_untracked_file("scratch.txt", "wip local notes");
+
+        let (engine, parser) = engine_and_parser(&repo);
+        let report = run_preflight(&engine, &parser);
+        let review = report.checks.iter().find(|c| c.name == "review").unwrap();
+        // Either Skip ("no staged or branch changes") or Pass (0 findings).
+        match &review.status {
+            CheckStatus::Skip(_) | CheckStatus::Pass => {}
+            other => panic!("expected review Skip/Pass, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn preflight_with_conflicted_index_reports_review_check_cleanly() {
+        // Conflicted merge state leaves the index in a half-merged state.
+        // diff_staged may include both conflict sides, so review must run
+        // without panicking; an Err status is acceptable as long as it's
+        // a string, not a crash.
+        let repo = TestRepo::new();
+        repo.commit(
+            "base\n\nConstraint: base constraint",
+            &[("src/main.rs", "fn main() {}")],
+        );
+        repo.with_conflict("src/main.rs");
+
+        let (engine, parser) = engine_and_parser(&repo);
+        // The function must not panic even if git returns an error for
+        // diff operations during merge.
+        let _report = run_preflight(&engine, &parser);
+    }
+
     #[test]
     fn preflight_report_passed_true_when_clean() {
         let report = PreflightReport {

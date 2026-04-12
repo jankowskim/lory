@@ -178,6 +178,7 @@ impl TestAtomBuilder {
         self
     }
 
+    #[cfg_attr(not(feature = "backfill"), allow(dead_code))]
     pub fn source(mut self, source: AtomSource) -> Self {
         self.source = source;
         self

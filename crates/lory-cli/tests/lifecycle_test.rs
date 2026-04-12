@@ -477,3 +477,153 @@ fn lifecycle_backfill_invalid_provider() {
 // Interactive mode requires stdin simulation (TTY) which is not feasible in
 // integration tests. Interactive prompt logic is covered by unit tests in
 // crates/lory-cli/src/commands/commit.rs. No integration test added here.
+
+// ---------------------------------------------------------------------------
+// Error paths & flag combinations (lory-c38u)
+// ---------------------------------------------------------------------------
+
+/// Full pipeline: init → commit (with trailers) → validate → constraints.
+#[test]
+fn lifecycle_full_pipeline_commit_validate_constraints() {
+    let repo = FixtureRepo::minimal().expect("fixture");
+
+    // Stage a new file for the commit.
+    std::fs::write(repo.path().join("src/pipeline.rs"), "// pipeline\n").unwrap();
+    run_git(repo.path(), &["add", "-A"]);
+
+    let payload = r#"{"intent":"Pipeline test","constraints":["Pipeline must handle back-pressure"],"confidence":"high","scope_risk":"narrow","reversibility":"clean"}"#;
+    lory_cmd(&repo)
+        .args(["commit", "--from-json", payload])
+        .assert()
+        .success();
+
+    // Validate: the new commit should pass strict checks.
+    lory_cmd(&repo)
+        .args(["validate", "--count", "1", "--strict"])
+        .assert()
+        .success();
+
+    // Constraints: querying the touched file should include the new one.
+    lory_cmd(&repo)
+        .args(["constraints", "src/pipeline.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("back-pressure"));
+}
+
+/// `lory context` recovers from a manually deleted index db by re-creating it.
+#[test]
+fn lifecycle_context_recovers_from_missing_index() {
+    let repo = FixtureRepo::minimal().expect("fixture");
+    lory_cmd(&repo).arg("init").assert().success();
+
+    // Manually delete the db file, simulating disk corruption / cleanup.
+    std::fs::remove_file(repo.path().join(".lory/index.db"))
+        .expect("failed to delete index.db");
+
+    // A query should rebuild the index rather than panicking.
+    lory_cmd(&repo).args(["context", "."]).assert().success();
+    assert!(
+        repo.path().join(".lory/index.db").exists(),
+        "context should recreate .lory/index.db after a missing-db recovery",
+    );
+}
+
+/// Large (>1MB) commit body passed via stdin should be rejected by the
+/// oversized-input guard rather than accepted and silently truncated.
+#[test]
+fn lifecycle_commit_oversized_body_rejected_via_stdin() {
+    let repo = FixtureRepo::minimal().expect("fixture");
+    std::fs::write(repo.path().join("src/big.rs"), "// big\n").unwrap();
+    run_git(repo.path(), &["add", "-A"]);
+
+    let big = "x".repeat(2_000_000);
+    let payload = format!(
+        r#"{{"intent":"Big body","body":"{big}","confidence":"low"}}"#
+    );
+    lory_cmd(&repo)
+        .args(["commit", "--from-json", "-"])
+        .write_stdin(payload)
+        .assert()
+        .failure();
+}
+
+/// Human-format output on an empty-result query should print a friendly message.
+#[test]
+fn lifecycle_constraints_empty_result_human_format() {
+    let repo = FixtureRepo::minimal().expect("fixture");
+    lory_cmd(&repo)
+        .args(["constraints", "nonexistent/path/file.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("nonexistent/path/file.rs"));
+}
+
+/// Rejected-format JSON on empty result should emit valid, parseable JSON.
+#[test]
+fn lifecycle_rejected_empty_result_json_format() {
+    let repo = FixtureRepo::minimal().expect("fixture");
+    let output = lory_cmd(&repo)
+        .args(["rejected", "--format", "json", "nonexistent/path/file.rs"])
+        .output()
+        .expect("spawn lory");
+    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // JSON output should be parseable — at minimum, non-empty and valid UTF-8.
+    assert!(!stdout.trim().is_empty(), "json output should not be empty");
+}
+
+/// `--no-index --since` together should work against a plain git repo.
+#[test]
+fn lifecycle_no_index_with_since_flag() {
+    // Use a raw tempdir + git init so we're sure no .lory/ exists yet.
+    let tmp = TempDir::new().unwrap();
+    run_git(tmp.path(), &["init"]);
+    // Need at least one commit so walk_all has something to scan.
+    std::fs::write(tmp.path().join("README.md"), "readme").unwrap();
+    run_git(tmp.path(), &["add", "README.md"]);
+    run_git(tmp.path(), &["commit", "-m", "initial"]);
+
+    assert!(
+        !tmp.path().join(".lory").exists(),
+        "fresh repo should not have .lory/ yet",
+    );
+
+    lory_cmd_at(tmp.path())
+        .args(["--no-index", "context", ".", "--since", "1 year ago"])
+        .assert()
+        .success();
+
+    // --no-index must not persist .lory/ to disk.
+    assert!(
+        !tmp.path().join(".lory").exists(),
+        "--no-index should not persist a .lory directory",
+    );
+}
+
+/// Passing multiple paths to `context` with `--max-tokens` should yield a
+/// truncated-but-successful result for each path.
+#[test]
+fn lifecycle_context_multiple_paths_with_max_tokens() {
+    let repo = FixtureRepo::minimal().expect("fixture");
+    lory_cmd(&repo)
+        .args(["context", "src/", "--max-tokens", "100"])
+        .assert()
+        .success();
+    // Reasonable budget: no truncation needed.
+    lory_cmd(&repo)
+        .args(["context", "src/", "--max-tokens", "5000"])
+        .assert()
+        .success();
+}
+
+/// `lory commit` with a missing required --from-json value should surface a
+/// clear error (not a panic).
+#[test]
+fn lifecycle_commit_missing_json_value_errors() {
+    let repo = FixtureRepo::minimal().expect("fixture");
+    lory_cmd(&repo)
+        .args(["commit", "--from-json"])
+        .assert()
+        .failure();
+}

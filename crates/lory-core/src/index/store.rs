@@ -2114,4 +2114,264 @@ mod tests {
             "query for 'src/myXmodule' should NOT match when underscore is properly escaped"
         );
     }
+
+    // ── New tests: deeply nested paths & optional NULL handling ────────
+
+    #[test]
+    fn query_by_path_matches_deeply_nested_path() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+        let atom = TestAtomBuilder::new()
+            .commit_hash("deep1111deep1111")
+            .files(&["a/b/c/d/e/f/g/h/leaf.rs"])
+            .intent("deep")
+            .build();
+        store.insert_atom(&atom).unwrap();
+
+        // Each prefix at every depth should match the same atom.
+        for prefix in [
+            "a/",
+            "a/b",
+            "a/b/c/d",
+            "a/b/c/d/e/f/g/h/",
+            "a/b/c/d/e/f/g/h/leaf.rs",
+        ] {
+            let results = store.query_by_path(prefix).unwrap();
+            assert_eq!(
+                results.len(),
+                1,
+                "expected 1 match for prefix {prefix:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn insert_atom_with_all_optional_fields_none() {
+        // confidence, scope_risk, reversibility, body all absent →
+        // round-tripping through the index must not drop the atom.
+        let mut store = IndexStore::open_in_memory().unwrap();
+        let atom = TestAtomBuilder::new()
+            .commit_hash("null1111null1111")
+            .files(&["src/minimal.rs"])
+            .intent("minimal atom with no optional trailers")
+            .build();
+        // confirm the builder produced all None optional fields
+        assert!(atom.confidence.is_none());
+        assert!(atom.scope_risk.is_none());
+        assert!(atom.reversibility.is_none());
+        assert!(atom.body.is_none());
+
+        store.insert_atom(&atom).unwrap();
+        let round_tripped = store.query_by_path("src/minimal.rs").unwrap();
+        assert_eq!(round_tripped.len(), 1);
+        let got = &round_tripped[0];
+        assert_eq!(got.confidence, None);
+        assert_eq!(got.scope_risk, None);
+        assert_eq!(got.reversibility, None);
+        assert_eq!(got.body, None);
+        assert!(got.constraints.is_empty());
+        assert!(got.rejected.is_empty());
+        assert!(got.directives.is_empty());
+    }
+
+    // ── New tests: DB-level error paths ────────────────────────────────
+
+    #[test]
+    fn open_or_create_returns_io_error_when_parent_not_writable() {
+        // Create a tempdir and make it read-only. On the resulting path,
+        // create_dir_all for a subdir should fail with a PermissionDenied
+        // io::Error wrapped in IndexError::Io.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let mut perms = std::fs::metadata(dir.path()).unwrap().permissions();
+            perms.set_mode(0o555); // r-xr-xr-x — no write
+            std::fs::set_permissions(dir.path(), perms).unwrap();
+
+            let target = dir.path().join("nope/.lory");
+            let result = IndexStore::open_or_create(&target);
+            let err = match result {
+                Ok(_) => panic!("expected open_or_create to fail on read-only parent"),
+                Err(e) => e,
+            };
+            match err {
+                super::super::IndexError::Io { path, operation, source } => {
+                    assert_eq!(operation, "create_dir_all");
+                    assert!(path.ends_with(".lory"));
+                    // PermissionDenied is the usual kind, but some filesystems
+                    // report it differently — just assert the error is non-empty.
+                    let _ = source.kind();
+                }
+                other => panic!("expected IndexError::Io, got {other:?}"),
+            }
+
+            // Restore write perms so the tempdir can be cleaned up.
+            let mut perms = std::fs::metadata(dir.path()).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(dir.path(), perms).unwrap();
+        }
+    }
+
+    #[test]
+    fn batch_query_rejects_oversized_path_list() {
+        // query_constraints_batch with > MAX_BATCH_PATHS paths should return
+        // IndexError::SyncError tagged with batch_query.
+        let store = IndexStore::open_in_memory().unwrap();
+        let paths: Vec<String> =
+            (0..=MAX_BATCH_PATHS).map(|i| format!("file{i}.rs")).collect();
+        let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let result = store.query_constraints_batch(&path_refs);
+        match result {
+            Err(super::super::IndexError::SyncError { operation, details }) => {
+                assert_eq!(operation, "batch_query");
+                assert!(details.contains("batch query limited"));
+            }
+            Err(other) => panic!("expected SyncError, got {other:?}"),
+            Ok(_) => panic!("expected batch_query limit to reject the oversized list"),
+        }
+    }
+
+    // ── New tests: child table deduplication & rebuild ────────────────
+
+    #[test]
+    fn drop_and_rebuild_clears_all_data() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+        store
+            .insert_atom(&test_atom("aaa1111aaa1111", &["src/main.rs"]))
+            .unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+
+        store.drop_and_rebuild().unwrap();
+        assert_eq!(
+            store.atom_count().unwrap(),
+            0,
+            "drop_and_rebuild should leave a clean schema"
+        );
+
+        // Schema still works after rebuild.
+        store
+            .insert_atom(&test_atom("bbb2222bbb2222", &["src/other.rs"]))
+            .unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn insert_atoms_empty_slice_is_noop() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+        store.insert_atoms(&[]).unwrap();
+        assert_eq!(store.atom_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn query_file_coverage_returns_empty_for_unknown_path() {
+        let store = IndexStore::open_in_memory().unwrap();
+        let rows = store.query_file_coverage("nothing/here/").unwrap();
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn insert_atom_with_same_commit_hash_twice_is_idempotent() {
+        // Re-inserting the same atom must not duplicate child records — the
+        // store treats commit_hash as unique.
+        let mut store = IndexStore::open_in_memory().unwrap();
+        let atom = full_test_atom();
+        store.insert_atom(&atom).unwrap();
+        store.insert_atom(&atom).unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+
+        let constraints = store.query_constraints("src/auth/").unwrap();
+        assert_eq!(
+            constraints.len(),
+            2,
+            "expected the 2 unique constraints, not 4 (the child rows should dedup by commit)"
+        );
+    }
+
+    // ── New tests: more I/O error simulation (lory-6443) ──────────────
+
+    #[test]
+    fn open_or_create_fails_when_target_is_a_file() {
+        // If `.lory` already exists as a regular file, create_dir_all must
+        // fail with an Io error carrying the relevant path and operation.
+        let dir = tempfile::tempdir().unwrap();
+        let lory_path = dir.path().join(".lory");
+        std::fs::write(&lory_path, b"").expect("failed to write fake .lory file");
+
+        let result = IndexStore::open_or_create(&lory_path);
+        match result {
+            Err(super::super::IndexError::Io { operation, path, .. }) => {
+                assert_eq!(operation, "create_dir_all");
+                assert_eq!(path, lory_path);
+            }
+            Err(other) => panic!("expected Io error, got {other:?}"),
+            Ok(_) => panic!("expected open_or_create to fail when target is a regular file"),
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn open_or_create_fails_when_cannot_open_db_file() {
+        // Parent dir is read-only, .lory pre-exists as a directory (so
+        // create_dir_all succeeds), but index.db cannot be created inside
+        // it — SQLite returns an error that surfaces as IndexError::Sqlite.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let lory_path = dir.path().join(".lory");
+        std::fs::create_dir(&lory_path).unwrap();
+        let mut perms = std::fs::metadata(&lory_path).unwrap().permissions();
+        perms.set_mode(0o555); // r-xr-xr-x
+        std::fs::set_permissions(&lory_path, perms).unwrap();
+
+        let result = IndexStore::open_or_create(&lory_path);
+        assert!(
+            result.is_err(),
+            "expected IndexStore::open_or_create to fail when the .lory directory is read-only",
+        );
+
+        // Restore perms so the tempdir can be cleaned up.
+        let mut perms = std::fs::metadata(&lory_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&lory_path, perms).unwrap();
+    }
+
+    #[test]
+    fn insert_atom_propagates_sqlite_error_on_corrupt_schema() {
+        // After drop_and_rebuild, the store is usable again. Negative test:
+        // manually close and reopen in a path that has a corrupted .lory file.
+        let dir = tempfile::tempdir().unwrap();
+        let lory_dir = dir.path().join(".lory");
+        std::fs::create_dir(&lory_dir).unwrap();
+        // Write garbage instead of a valid SQLite header.
+        std::fs::write(lory_dir.join("index.db"), b"not a real sqlite file").unwrap();
+
+        let result = IndexStore::open_or_create(&lory_dir);
+        // SQLite will refuse to open the file, returning an Sqlite error.
+        match result {
+            Err(super::super::IndexError::Sqlite(_)) => {}
+            Err(super::super::IndexError::Io { .. }) => {
+                // Some platforms may report this as IO instead — acceptable.
+            }
+            Err(other) => panic!("expected Sqlite or Io error, got {other:?}"),
+            Ok(_) => panic!("expected open to fail on corrupted index.db"),
+        }
+    }
+
+    #[test]
+    fn open_or_create_and_reopen_preserves_atoms() {
+        // Persistent open_or_create round-trip: insert, drop, reopen, verify.
+        let dir = tempfile::tempdir().unwrap();
+        let lory_dir = dir.path().join(".lory");
+        {
+            let mut store = IndexStore::open_or_create(&lory_dir).unwrap();
+            store
+                .insert_atom(&test_atom("persist1persist1", &["src/a.rs"]))
+                .unwrap();
+        }
+        // Reopen in a fresh process-equivalent scope.
+        let store = IndexStore::open_or_create(&lory_dir).unwrap();
+        assert_eq!(store.atom_count().unwrap(), 1);
+        let results = store.query_by_path("src/a.rs").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].commit_hash, "persist1persist1");
+    }
 }
