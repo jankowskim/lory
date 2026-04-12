@@ -617,6 +617,198 @@ mod tests {
         );
     }
 
+    // ── New edge cases ──────────────────────────────────────────────
+
+    #[test]
+    fn directive_surfaced_even_when_constraint_not_triggered() {
+        // Touched file has both a constraint (not triggered) and a directive.
+        // The directive should still surface even though no constraint fires.
+        let atom = make_atom(
+            "aaa1111aaa1111",
+            &["src/auth/mod.rs"],
+            &["Token introspection is not supported"],
+            &[],
+            &["Error handling is intentionally broad"],
+            30,
+        );
+        let engine = engine_with_atoms(&[atom]);
+        let diff = diff_with(&[(
+            "src/auth/mod.rs",
+            "fn validate_input(data: &str) { check(data) }",
+        )]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert_eq!(report.violation_count, 0);
+        assert_eq!(report.warning_count, 1);
+        assert!(matches!(
+            report.findings[0].kind,
+            FindingKind::DirectiveRelevant { .. }
+        ));
+    }
+
+    #[test]
+    fn multiple_constraints_produce_separate_findings() {
+        // Two distinct constraints on the same file — both should fire
+        // independently and each produce its own finding.
+        let atom1 = make_atom(
+            "aaa1111aaa1111",
+            &["src/auth/mod.rs"],
+            &["Token introspection is not supported"],
+            &[],
+            &[],
+            10,
+        );
+        let atom2 = make_atom(
+            "bbb2222bbb2222",
+            &["src/auth/mod.rs"],
+            &["Refresh tokens must expire after thirty days"],
+            &[],
+            &[],
+            10,
+        );
+        let engine = engine_with_atoms(&[atom1, atom2]);
+        let diff = diff_with(&[(
+            "src/auth/mod.rs",
+            "fn token_introspection_refresh_expire_thirty() { introspection_enabled = true; \
+             refresh_token_expire = 30; }",
+        )]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        // Both constraints should fire.
+        assert_eq!(report.violation_count, 2);
+        let hashes: std::collections::HashSet<_> = report
+            .findings
+            .iter()
+            .filter_map(|f| match &f.kind {
+                FindingKind::ConstraintViolation { commit_hash, .. } => Some(commit_hash.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hashes.len(), 2, "each constraint should get its own finding");
+    }
+
+    #[test]
+    fn constraint_violation_captures_matched_keywords() {
+        // Verify matched_keywords is populated with the keywords that matched,
+        // not empty. Regression guard for FindingKind plumbing.
+        let atom = make_atom(
+            "aaa1111aaa1111",
+            &["src/auth/mod.rs"],
+            &["Token introspection is not supported"],
+            &[],
+            &[],
+            30,
+        );
+        let engine = engine_with_atoms(&[atom]);
+        let diff = diff_with(&[(
+            "src/auth/mod.rs",
+            "fn token_introspection_handler() { introspection_enabled = true }",
+        )]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert_eq!(report.violation_count, 1);
+        match &report.findings[0].kind {
+            FindingKind::ConstraintViolation {
+                matched_keywords, ..
+            } => {
+                assert!(
+                    !matched_keywords.is_empty(),
+                    "matched_keywords should not be empty when threshold crossed"
+                );
+                assert!(matched_keywords.iter().any(|k| k.contains("token")
+                    || k.contains("introspection")));
+            }
+            _ => panic!("expected ConstraintViolation"),
+        }
+    }
+
+    #[test]
+    fn rejection_below_threshold_not_flagged() {
+        // Alternative keywords: ["exponential", "backoff", "jitter"]
+        // Diff matches only "jitter" → 1/3 ≈ 0.33 < REJECTION_THRESHOLD (0.5).
+        let atom = make_atom(
+            "bbb2222bbb2222",
+            &["src/retry/handler.rs"],
+            &[],
+            &[("Exponential backoff with jitter", "rate-limits")],
+            &[],
+            30,
+        );
+        let engine = engine_with_atoms(&[atom]);
+        let diff = diff_with(&[(
+            "src/retry/handler.rs",
+            "fn with_jitter() { sleep_a_bit() }",
+        )]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert_eq!(
+            report.violation_count, 0,
+            "match ratio below threshold should not flag"
+        );
+    }
+
+    #[test]
+    fn substring_keyword_does_not_fuzzy_match() {
+        // "polling" in constraint should NOT match just "poll" in the corpus —
+        // keyword_matches is exact-token equality, not substring fuzzy matching.
+        // This locks in the current behavior as a regression guard.
+        let atom = make_atom(
+            "ccc3333ccc3333",
+            &["src/net/mod.rs"],
+            &["Long polling connections must respect timeout"],
+            &[],
+            &[],
+            30,
+        );
+        let engine = engine_with_atoms(&[atom]);
+        // Corpus has "poll" but not "polling".
+        let diff = diff_with(&[(
+            "src/net/mod.rs",
+            "fn poll_once() { check_status(); }",
+        )]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        // "polling" ≠ "poll", so that keyword should not match; other keywords
+        // ("connections", "respect", "timeout") aren't in the corpus either.
+        assert_eq!(
+            report.violation_count, 0,
+            "polling ≠ poll: no fuzzy match expected"
+        );
+    }
+
+    #[test]
+    fn same_constraint_across_two_files_reuses_keyword_cache() {
+        // The review checker caches keyword extraction by content string so
+        // the same constraint on two files runs extract_keywords only once.
+        // This test verifies both files flag — implicitly checking the cache
+        // doesn't corrupt subsequent lookups.
+        let atom = make_atom(
+            "aaa1111aaa1111",
+            &["src/a.rs", "src/b.rs"],
+            &["Token introspection is not supported"],
+            &[],
+            &[],
+            30,
+        );
+        let engine = engine_with_atoms(&[atom]);
+        let diff = diff_with(&[
+            (
+                "src/a.rs",
+                "fn token_introspection_a() { introspection_enabled = true }",
+            ),
+            (
+                "src/b.rs",
+                "fn token_introspection_b() { introspection_enabled = true }",
+            ),
+        ]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert_eq!(
+            report.violation_count, 2,
+            "both files should fire the same constraint"
+        );
+    }
+
     #[test]
     fn stale_constraint_annotated() {
         let atom = make_atom(

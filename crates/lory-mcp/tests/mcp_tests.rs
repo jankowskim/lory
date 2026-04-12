@@ -681,9 +681,11 @@ fn lory_commit_rejects_invalid_enum() {
         "expected error for invalid enum: {response}"
     );
     let err_msg = response["error"]["message"].as_str().unwrap_or("");
+    // The error is raised at JSON deserialization time now (lory-245l). The
+    // message includes the invalid value and the list of accepted values.
     assert!(
-        err_msg.contains("invalid confidence"),
-        "expected confidence error message: {err_msg}"
+        err_msg.contains("super-high") && err_msg.contains("low"),
+        "expected deserialize error naming the bad value and the allowed set: {err_msg}"
     );
 
     drop(stdin);

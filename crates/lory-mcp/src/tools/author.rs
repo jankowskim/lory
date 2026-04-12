@@ -31,9 +31,9 @@ pub fn lory_commit(
     body: Option<&str>,
     constraints: Option<&[String]>,
     rejected: Option<&[RejectedInput]>,
-    confidence: Option<&str>,
-    scope_risk: Option<&str>,
-    reversibility: Option<&str>,
+    confidence: Option<Confidence>,
+    scope_risk: Option<ScopeRisk>,
+    reversibility: Option<Reversibility>,
     directives: Option<&[String]>,
     tested: Option<&[String]>,
     not_tested: Option<&[String]>,
@@ -106,24 +106,15 @@ pub fn lory_commit(
     }
 
     if let Some(c) = confidence {
-        let parsed: Confidence = c
-            .parse()
-            .map_err(|e| McpError::invalid_params(format!("invalid confidence: {e}"), None))?;
-        builder = builder.confidence(parsed);
+        builder = builder.confidence(c);
     }
 
     if let Some(s) = scope_risk {
-        let parsed: ScopeRisk = s
-            .parse()
-            .map_err(|e| McpError::invalid_params(format!("invalid scope_risk: {e}"), None))?;
-        builder = builder.scope_risk(parsed);
+        builder = builder.scope_risk(s);
     }
 
     if let Some(r) = reversibility {
-        let parsed: Reversibility = r
-            .parse()
-            .map_err(|e| McpError::invalid_params(format!("invalid reversibility: {e}"), None))?;
-        builder = builder.reversibility(parsed);
+        builder = builder.reversibility(r);
     }
 
     if let Some(ds) = directives {

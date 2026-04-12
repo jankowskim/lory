@@ -4,8 +4,96 @@
 //! corresponding tool. All structs use `#[serde(deny_unknown_fields)]` to
 //! reject unexpected keys at the protocol level.
 
+use std::str::FromStr;
+
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+
+use lory_core::{Confidence, Reversibility, ScopeRisk};
+
+/// Newtype wrapper around [`Confidence`] that validates case-insensitively
+/// during JSON parsing and carries a schemars schema listing allowed values.
+///
+/// Clients sending invalid values like `"very-high"` now fail at JSON parse
+/// time (reported as `invalid params`) rather than later when the commit is
+/// being built.
+#[derive(Debug, Clone, Copy)]
+pub struct ConfidenceParam(pub Confidence);
+
+impl<'de> Deserialize<'de> for ConfidenceParam {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(de)?;
+        Confidence::from_str(&s)
+            .map(ConfidenceParam)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl JsonSchema for ConfidenceParam {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Confidence".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "enum": ["low", "medium", "high"],
+            "description": "Confidence level"
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ScopeRiskParam(pub ScopeRisk);
+
+impl<'de> Deserialize<'de> for ScopeRiskParam {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(de)?;
+        ScopeRisk::from_str(&s)
+            .map(ScopeRiskParam)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl JsonSchema for ScopeRiskParam {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ScopeRisk".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "enum": ["narrow", "moderate", "wide"],
+            "description": "Blast radius of the change"
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ReversibilityParam(pub Reversibility);
+
+impl<'de> Deserialize<'de> for ReversibilityParam {
+    fn deserialize<D: Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(de)?;
+        Reversibility::from_str(&s)
+            .map(ReversibilityParam)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl JsonSchema for ReversibilityParam {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Reversibility".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "enum": ["clean", "migration-needed", "irreversible"],
+            "description": "How easily the change can be reversed"
+        })
+    }
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -94,11 +182,11 @@ pub struct CommitParams {
     /// Alternatives considered and rejected
     pub rejected: Option<Vec<RejectedInput>>,
     /// Confidence level: low, medium, or high
-    pub confidence: Option<String>,
+    pub confidence: Option<ConfidenceParam>,
     /// Scope risk: narrow, moderate, or wide
-    pub scope_risk: Option<String>,
+    pub scope_risk: Option<ScopeRiskParam>,
     /// Reversibility: clean, migration-needed, or irreversible
-    pub reversibility: Option<String>,
+    pub reversibility: Option<ReversibilityParam>,
     /// Forward-looking warnings for future maintainers
     pub directives: Option<Vec<String>>,
     /// What was tested

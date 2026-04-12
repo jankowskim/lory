@@ -64,3 +64,70 @@ proptest! {
         let _ = lory_core::output::extract_date(&s);
     }
 }
+
+// ── Round-trip and invariant properties ────────────────────────────
+
+proptest! {
+    /// `sanitize` must be idempotent: sanitize(sanitize(x)) == sanitize(x).
+    /// If the output of sanitize still contained characters that sanitize
+    /// would strip or rewrite, a second pass would change it — and a caller
+    /// that double-sanitizes would see surprising diffs.
+    #[test]
+    fn sanitize_is_idempotent(s in ".*") {
+        let once = lory_core::output::sanitize(&s).into_owned();
+        let twice = lory_core::output::sanitize(&once).into_owned();
+        prop_assert_eq!(once, twice);
+    }
+
+    /// `short_hash(hash, len).len() <= len` for any input.
+    /// Also: when input is ASCII (byte len == char len), it's <= min(len, input.len()).
+    #[test]
+    fn short_hash_respects_len_bound(s in "[a-f0-9]{0,64}", len in 0usize..100) {
+        let result = lory_core::output::short_hash(&s, len);
+        prop_assert!(result.len() <= len, "short_hash exceeded len: {} > {}", result.len(), len);
+        prop_assert!(result.len() <= s.len(), "short_hash exceeded input length");
+    }
+
+    /// Every valid RFC3339 date-only string produced by chrono parses successfully.
+    #[test]
+    fn rfc3339_dates_round_trip(
+        year in 1970i32..=2100,
+        month in 1u32..=12,
+        day in 1u32..=28,
+    ) {
+        let date = chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        let s = date.format("%Y-%m-%d").to_string();
+        let parsed = lory_core::date::parse_date(&s);
+        prop_assert!(parsed.is_ok(), "failed to parse {s}");
+        prop_assert_eq!(parsed.unwrap(), date);
+    }
+
+    /// `parse_trailers(format_trailers(t)) == t` for any vec of valid trailers.
+    /// Generates only trailer keys and values that the formatter produces and
+    /// the parser accepts (no colons, no newlines, non-empty).
+    #[test]
+    fn parse_format_trailers_round_trip(
+        trailers in proptest::collection::vec(
+            (
+                "[A-Za-z][A-Za-z-]{0,20}",
+                "[^\\n\\r]{1,60}",
+            ),
+            0..5,
+        )
+    ) {
+        // Filter out values that start/end with whitespace — the parser
+        // preserves them, but we want to assert exact equality, and some
+        // trailer values trimmed by the formatter would drift.
+        let trailers: Vec<lory_core::trailer::Trailer> = trailers
+            .into_iter()
+            .filter(|(_, v)| !v.trim().is_empty())
+            .map(|(k, v)| lory_core::trailer::Trailer { key: k, value: v })
+            .collect();
+
+        // Wrap in a minimal commit message so parse_trailers finds them.
+        let formatted = lory_core::trailer::format_trailers(&trailers);
+        let msg = format!("Subject\n\nBody line\n\n{formatted}");
+        let parsed = lory_core::trailer::parse_trailers(&msg);
+        prop_assert_eq!(parsed, trailers);
+    }
+}
