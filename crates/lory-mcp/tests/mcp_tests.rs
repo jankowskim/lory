@@ -3,9 +3,68 @@
 //! Tests MCP tool call handling via the stdio transport.
 //! See spec Section 9 (MCP Server Interface) for expected behavior.
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::io::{self, BufRead, BufReader, Write};
+// `BufRead` is used by `read_line` inside the reader thread.
+use std::process::{ChildStdout, Command, Stdio};
+use std::sync::mpsc;
 use std::time::Duration;
+
+/// Wall-clock ceiling on how long a single `recv_line` call will wait for
+/// the lory-mcp child to produce a newline-terminated response before the
+/// test panics. Hit during development when the server hangs, crashes,
+/// or the JSON-RPC framing gets out of sync — previously `read_line`
+/// blocked indefinitely and a single server bug could freeze the entire
+/// MCP test suite with no indication of which test was stuck.
+const MCP_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Reader-side wrapper around a child process's stdout that provides a
+/// timeout for line reads. The wrapper spawns a background thread that
+/// owns the `BufReader` and pushes each line through an mpsc channel; the
+/// test thread then does `recv_timeout` on the channel so a hung server
+/// surfaces as a panic in the test that triggered it rather than a hang
+/// of the whole `cargo test` invocation.
+struct MessageReader {
+    rx: mpsc::Receiver<io::Result<String>>,
+}
+
+impl MessageReader {
+    fn new(stdout: ChildStdout) -> Self {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break, // EOF
+                    Ok(_) => {
+                        if tx.send(Ok(line)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
+        Self { rx }
+    }
+
+    fn recv_line(&self) -> String {
+        match self.rx.recv_timeout(MCP_READ_TIMEOUT) {
+            Ok(Ok(line)) => line,
+            Ok(Err(e)) => panic!("MCP stdout read error: {e}"),
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!(
+                "MCP server did not respond within {MCP_READ_TIMEOUT:?} — likely hung; \
+                 check for a server-side panic or JSON-RPC framing mismatch"
+            ),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("MCP server stdout closed before sending a response")
+            }
+        }
+    }
+}
 
 // ── Security edge case tests (lory-57ap) ────────────────────────────────
 
@@ -15,13 +74,13 @@ fn lory_stale_older_than_days_exceeds_max_returns_error() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // older_than_days = 5000 exceeds the 3650 cap
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_stale","arguments":{"older_than_days":5000}},"id":10}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["error"].is_object(),
@@ -43,9 +102,9 @@ fn lory_commit_path_traversal_in_files_returns_error() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // Stage a change so there is something to commit
     std::fs::write(dir.path().join("src/auth.rs"), "fn auth() { /* v3 */ }").unwrap();
@@ -57,7 +116,7 @@ fn lory_commit_path_traversal_in_files_returns_error() {
 
     // Attempt to commit with a path-traversal file path
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Sneaky commit","files":["../../etc/passwd"]}},"id":11}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     // Should return an error due to path traversal rejection
     assert!(
@@ -78,12 +137,12 @@ fn lory_context_path_traversal_returns_empty() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_context","arguments":{"path":"../../etc/passwd"}},"id":50}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     // Should return a protocol error rejecting the traversal path
     assert!(
@@ -109,12 +168,12 @@ fn lory_constraints_absolute_path_returns_empty() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_constraints","arguments":{"path":"/etc/passwd"}},"id":51}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     // Should return a protocol error rejecting the absolute path
     assert!(
@@ -141,16 +200,16 @@ fn lory_commit_oversized_intent_returns_error() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // intent with > 5000 chars should return invalid_params error
     let big_intent = "x".repeat(5001);
     let call_msg = format!(
         r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"name":"lory_commit","arguments":{{"intent":"{big_intent}"}}}},"id":52}}"#
     );
-    let response = send_and_receive(&mut stdin, &mut stdout, &call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, &call_msg);
 
     assert!(
         response["error"].is_object(),
@@ -172,16 +231,16 @@ fn lory_commit_oversized_body_returns_error() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // body with > 50000 chars should return invalid_params error
     let big_body = "y".repeat(50001);
     let call_msg = format!(
         r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"name":"lory_commit","arguments":{{"intent":"Valid intent","body":"{big_body}"}}}},"id":53}}"#
     );
-    let response = send_and_receive(&mut stdin, &mut stdout, &call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, &call_msg);
 
     assert!(
         response["error"].is_object(),
@@ -203,16 +262,16 @@ fn lory_rejected_oversized_keyword_returns_error() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // keyword with > 256 chars should return invalid_params error
     let big_keyword = "z".repeat(257);
     let call_msg = format!(
         r#"{{"jsonrpc":"2.0","method":"tools/call","params":{{"name":"lory_rejected","arguments":{{"path":"src/","keyword":"{big_keyword}"}}}},"id":54}}"#
     );
-    let response = send_and_receive(&mut stdin, &mut stdout, &call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, &call_msg);
 
     assert!(
         response["error"].is_object(),
@@ -244,14 +303,13 @@ fn start_server(repo_dir: &std::path::Path) -> std::process::Child {
 /// Helper: send a JSON-RPC message and read the response.
 fn send_and_receive(
     stdin: &mut impl Write,
-    stdout: &mut impl BufRead,
+    stdout: &MessageReader,
     msg: &str,
 ) -> serde_json::Value {
     writeln!(stdin, "{msg}").expect("write failed");
     stdin.flush().expect("flush failed");
 
-    let mut line = String::new();
-    stdout.read_line(&mut line).expect("read failed");
+    let line = stdout.recv_line();
     serde_json::from_str(&line).expect("invalid JSON response")
 }
 
@@ -266,7 +324,7 @@ fn send_notification(stdin: &mut impl Write, msg: &str) {
 }
 
 /// Helper: initialize the MCP session (required before any tool calls).
-fn initialize_session(stdin: &mut impl Write, stdout: &mut impl BufRead) -> serde_json::Value {
+fn initialize_session(stdin: &mut impl Write, stdout: &MessageReader) -> serde_json::Value {
     let init_msg = r#"{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"0.1"}},"id":1}"#;
     let response = send_and_receive(stdin, stdout, init_msg);
 
@@ -337,9 +395,9 @@ fn server_starts_and_responds_to_initialize() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    let response = initialize_session(&mut stdin, &mut stdout);
+    let response = initialize_session(&mut stdin, &stdout);
 
     // Check response structure
     assert_eq!(response["jsonrpc"], "2.0");
@@ -357,12 +415,12 @@ fn server_lists_all_eleven_tools() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let list_msg = r#"{"jsonrpc":"2.0","method":"tools/list","id":2}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, list_msg);
+    let response = send_and_receive(&mut stdin, &stdout, list_msg);
 
     let tools = response["result"]["tools"]
         .as_array()
@@ -405,12 +463,12 @@ fn lory_context_returns_results_for_enriched_repo() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_context","arguments":{"path":"src/"}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -438,12 +496,12 @@ fn lory_context_nonexistent_path_returns_empty() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_context","arguments":{"path":"nonexistent/"}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -463,12 +521,12 @@ fn lory_constraints_returns_constraints() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_constraints","arguments":{"path":"src/"}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -488,12 +546,12 @@ fn lory_validate_reports_on_commits() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_validate","arguments":{"count":1}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -515,12 +573,12 @@ fn lory_coverage_returns_report() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_coverage","arguments":{}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -540,12 +598,12 @@ fn lory_rejected_returns_rejections() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_rejected","arguments":{"path":"src/"}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -565,12 +623,12 @@ fn lory_directives_returns_directives() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_directives","arguments":{"path":"src/"}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -590,12 +648,12 @@ fn lory_review_returns_report() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_review","arguments":{"staged":false}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     // The test repo has no staged changes, so review should succeed with a
     // "no changes" message rather than returning an error.
@@ -617,9 +675,9 @@ fn lory_commit_with_uppercase_enums() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // Stage a change for the commit
     std::fs::write(dir.path().join("src/auth.rs"), "fn auth() { /* v2 */ }").unwrap();
@@ -631,7 +689,7 @@ fn lory_commit_with_uppercase_enums() {
 
     // Call lory_commit with uppercase enum values (should be normalized via to_lowercase)
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Improve auth module","confidence":"High","scope_risk":"Narrow","reversibility":"Clean"}},"id":4}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -668,12 +726,12 @@ fn lory_commit_rejects_invalid_enum() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Test","confidence":"super-high"}},"id":5}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     // Should return an error, not a result
     assert!(
@@ -698,12 +756,12 @@ fn lory_stale_returns_results() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_stale","arguments":{"path":"src/"}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     // Should return a successful result (text content), even if no stale constraints found
     assert!(
@@ -729,12 +787,12 @@ fn lory_validate_strict_mode() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_validate","arguments":{"count":1,"strict":true}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -755,12 +813,12 @@ fn lory_context_with_since_parameter() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_context","arguments":{"path":"src/","since":"2020-01-01"}},"id":3}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     // Should return a successful result with text content
     assert!(
@@ -790,12 +848,12 @@ fn lory_preflight_returns_report() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_preflight","arguments":{}},"id":20}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),
@@ -827,12 +885,12 @@ fn lory_preflight_strict_mode_returns_tool_error() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_preflight","arguments":{"strict":true}},"id":21}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     // Strict mode should return a result (not a protocol error), containing
     // the structured JSON report. If there are issues, is_error will be true.
@@ -878,12 +936,12 @@ fn lory_export_returns_jsonl() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_export","arguments":{"format":"json"}},"id":30}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),
@@ -916,12 +974,12 @@ fn lory_export_human_format() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_export","arguments":{"format":"human"}},"id":31}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),
@@ -952,12 +1010,12 @@ fn lory_export_invalid_format_returns_error() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_export","arguments":{"format":"xml"}},"id":32}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["error"].is_object(),
@@ -981,13 +1039,13 @@ fn lory_constraints_with_since_future_filters_all() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // A far-future date should filter out all results
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_constraints","arguments":{"path":"src/","since":"2099-01-01"}},"id":40}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),
@@ -1012,13 +1070,13 @@ fn lory_constraints_with_since_past_includes_all() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // A far-past date should include all results
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_constraints","arguments":{"path":"src/","since":"2005-01-01"}},"id":41}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),
@@ -1042,13 +1100,13 @@ fn lory_rejected_with_since_future_filters_all() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // A far-future date should filter out all results
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_rejected","arguments":{"path":"src/","since":"2099-01-01"}},"id":42}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),
@@ -1073,13 +1131,13 @@ fn lory_rejected_with_since_past_includes_all() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // A far-past date should include all results
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_rejected","arguments":{"path":"src/","since":"2005-01-01"}},"id":43}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),
@@ -1103,13 +1161,13 @@ fn lory_directives_with_since_future_filters_all() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // A far-future date should filter out all results
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_directives","arguments":{"path":"src/","since":"2099-01-01"}},"id":44}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),
@@ -1134,13 +1192,13 @@ fn lory_directives_with_since_past_includes_all() {
     let mut child = start_server(dir.path());
 
     let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
 
-    initialize_session(&mut stdin, &mut stdout);
+    initialize_session(&mut stdin, &stdout);
 
     // A far-past date should include all results
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_directives","arguments":{"path":"src/","since":"2005-01-01"}},"id":45}"#;
-    let response = send_and_receive(&mut stdin, &mut stdout, call_msg);
+    let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
     assert!(
         response["result"].is_object(),

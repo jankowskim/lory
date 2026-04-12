@@ -187,6 +187,15 @@ impl BackfillEngine {
             .map(|c| c.commit_hash.clone())
             .collect();
 
+        // Commits whose diff cannot be retrieved are skipped entirely rather
+        // than analyzed with an empty diff — analysing without a diff
+        // produces low-quality LLM output (lory-06ac) that is permanently
+        // written as a git note. `dry_run` already enforces this policy
+        // (engine.rs:120-125); `run` used to diverge by falling back to an
+        // empty string here, so the two methods had contradictory
+        // error-handling for the same failure mode. The HashMap now only
+        // contains entries for commits whose diff succeeded — commits
+        // missing from the map are filtered out of eligible below.
         let batch_diffs: std::collections::HashMap<String, String> = if needs_diff.is_empty() {
             std::collections::HashMap::new()
         } else {
@@ -196,11 +205,18 @@ impl BackfillEngine {
                 let parser = GitParser::open(&repo_path)?;
                 let mut map = std::collections::HashMap::new();
                 for hash in &needs_diff {
-                    let raw = parser.diff_text_for_commit(hash).unwrap_or_else(|e| {
-                        tracing::warn!("diff failed for {hash}: {e} (proceeding with empty diff)");
-                        String::new()
-                    });
-                    map.insert(hash.clone(), prompt::truncate_diff(&raw, max_lines));
+                    match parser.diff_text_for_commit(hash) {
+                        Ok(raw) => {
+                            map.insert(hash.clone(), prompt::truncate_diff(&raw, max_lines));
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                commit = %hash,
+                                error = %e,
+                                "backfill: diff retrieval failed; skipping commit",
+                            );
+                        }
+                    }
                 }
                 Ok::<_, super::BackfillError>(map)
             })
@@ -217,19 +233,27 @@ impl BackfillEngine {
         for (i, candidate) in eligible.iter().enumerate() {
             result.processed += 1;
 
-            // Use cached diff from dry_run, or fall back to batch-computed diff.
-            let diff = candidate
+            // Use cached diff from dry_run, or look up batch-computed diff.
+            // If neither is present the diff retrieval failed earlier and
+            // we skip the commit (matching dry_run's policy) rather than
+            // sending an empty-diff prompt to the LLM.
+            let Some(diff) = candidate
                 .diff_text
                 .as_deref()
                 .map(String::from)
                 .or_else(|| batch_diffs.get(&candidate.commit_hash).cloned())
-                .unwrap_or_else(|| {
-                    warn!(
-                        commit = %candidate.commit_hash,
-                        "no diff text available, falling back to empty string"
-                    );
-                    String::new()
-                });
+            else {
+                warn!(
+                    commit = %candidate.commit_hash,
+                    "no diff text available, skipping commit to avoid empty-diff LLM analysis"
+                );
+                result.skipped += 1;
+                result.processed -= 1;
+                if let Some(cb) = on_progress {
+                    cb(i, candidate, None);
+                }
+                continue;
+            };
 
             // Call LLM with retry on rate limit / retryable errors
             let llm_result = call_with_retry(provider, candidate, &diff).await;

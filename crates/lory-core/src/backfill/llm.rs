@@ -365,8 +365,26 @@ fn parse_response_to_atom(
 ) -> Result<LoryAtom, super::BackfillError> {
     let trailers = prompt::parse_llm_response(response_text);
 
+    // Returning BackfillError::Parse here is the loud fix for the UNIX_EPOCH /
+    // Utc::now() fallback: Utc::now() looks plausible for fresh commits but
+    // is silently wrong for historical backfill runs — the atom would get
+    // today's timestamp instead of the commit's, permanently corrupting
+    // recency scoring and stale detection for every backfilled commit.
+    // Fail the candidate instead of writing a plausible-but-wrong git note.
     let ts = chrono::DateTime::parse_from_rfc3339(timestamp)
-        .map_or_else(|_| chrono::Utc::now(), |dt| dt.with_timezone(&chrono::Utc));
+        .map_err(|e| {
+            tracing::warn!(
+                commit = %commit_hash,
+                timestamp = %timestamp,
+                error = %e,
+                "backfill: commit timestamp is not valid RFC 3339; skipping candidate",
+            );
+            super::BackfillError::Parse {
+                context: commit_hash.to_string(),
+                message: format!("invalid RFC 3339 timestamp {timestamp:?}: {e}"),
+            }
+        })?
+        .with_timezone(&chrono::Utc);
 
     let author_parts: Vec<&str> = author.splitn(2, " <").collect();
     let author_struct = crate::atom::Author {

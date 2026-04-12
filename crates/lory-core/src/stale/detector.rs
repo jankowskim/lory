@@ -53,12 +53,30 @@ pub fn detect_stale<'a>(
     let mut sorted_atoms: Vec<&LoryAtom> = atoms.iter().collect();
     sorted_atoms.sort_by_key(|a| a.timestamp);
 
-    // Resolve HEAD tree once before the loop to avoid redundant lookups (lory-m5hr)
+    // Resolve HEAD tree once before the loop to avoid redundant lookups (lory-m5hr).
+    // Each failure point logs via tracing::warn! (mirroring resolve_commit_tree)
+    // so that when HEAD is detached at an invalid ref or the repo is corrupted,
+    // the user sees a clear signal — previously the code silently skipped the
+    // code-drift heuristic for every atom and only time/contradiction scoring
+    // was applied.
     let head_tree = repo
         .head()
+        .map_err(|e| warn!(error = %e, "stale: cannot resolve HEAD — code-drift analysis disabled"))
         .ok()
-        .and_then(|r| r.peel_to_commit().ok())
-        .and_then(|c| c.tree().ok());
+        .and_then(|r| {
+            r.peel_to_commit()
+                .map_err(|e| {
+                    warn!(error = %e, "stale: cannot peel HEAD to commit — code-drift analysis disabled")
+                })
+                .ok()
+        })
+        .and_then(|c| {
+            c.tree()
+                .map_err(|e| {
+                    warn!(error = %e, "stale: cannot read HEAD tree — code-drift analysis disabled")
+                })
+                .ok()
+        });
 
     for (i, &atom) in sorted_atoms.iter().enumerate() {
         // Skip atoms with no decision content — there's nothing to go stale.

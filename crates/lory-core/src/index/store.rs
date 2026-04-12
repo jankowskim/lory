@@ -895,7 +895,16 @@ impl IndexStore {
     }
 
     /// Assemble a `LoryAtom` from an `AtomRow` and its pre-loaded child data.
-    fn atom_row_to_atom(row: &AtomRow, children: AtomRowChildren) -> LoryAtom {
+    ///
+    /// Returns `None` when the stored `row.timestamp` is not valid RFC 3339.
+    /// Callers must use `filter_map` and drop corrupted rows rather than
+    /// surfacing them with a sentinel time — the previous implementation
+    /// substituted `UNIX_EPOCH`, which silently corrupted recency scoring
+    /// (a 1970 atom has the maximum staleness signal in every heuristic),
+    /// stale detection, and result ordering, with no user-visible signal
+    /// beyond a tracing::warn. Logging at error level so operators see the
+    /// corruption even under default log filters.
+    fn atom_row_to_atom(row: &AtomRow, children: AtomRowChildren) -> Option<LoryAtom> {
         let AtomRowChildren {
             files,
             constraints,
@@ -910,12 +919,13 @@ impl IndexStore {
         let timestamp = match chrono::DateTime::parse_from_rfc3339(&row.timestamp) {
             Ok(dt) => dt.with_timezone(&chrono::Utc),
             Err(e) => {
-                tracing::warn!(
-                    "invalid timestamp {:?} for commit {:?}: {e}; using epoch",
-                    row.timestamp,
-                    row.commit_hash
+                tracing::error!(
+                    timestamp = %row.timestamp,
+                    commit = %row.commit_hash,
+                    error = %e,
+                    "index contains invalid RFC 3339 timestamp; dropping atom from query results",
                 );
-                chrono::DateTime::UNIX_EPOCH
+                return None;
             }
         };
 
@@ -950,7 +960,7 @@ impl IndexStore {
             }
         };
 
-        LoryAtom {
+        Some(LoryAtom {
             commit_hash: row.commit_hash.clone(),
             timestamp,
             author: Author {
@@ -971,7 +981,7 @@ impl IndexStore {
             related,
             extensions,
             source,
-        }
+        })
     }
 
     /// Load full `LoryAtom`s for a batch of `AtomRow`s using only 8 queries total.
@@ -999,7 +1009,7 @@ impl IndexStore {
 
         let atoms = rows
             .iter()
-            .map(|row| {
+            .filter_map(|row| {
                 Self::atom_row_to_atom(
                     row,
                     AtomRowChildren {
