@@ -5,8 +5,9 @@
 
 use std::io::{self, BufRead, BufReader, Write};
 // `BufRead` is used by `read_line` inside the reader thread.
+use std::path::Path;
 use std::process::{ChildStdout, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
 /// Wall-clock ceiling on how long a single `recv_line` call will wait for
@@ -70,8 +71,7 @@ impl MessageReader {
 
 #[test]
 fn lory_stale_older_than_days_exceeds_max_returns_error() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -98,8 +98,11 @@ fn lory_stale_older_than_days_exceeds_max_returns_error() {
 
 #[test]
 fn lory_commit_path_traversal_in_files_returns_error() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    // Mutating test: writes src/auth.rs and stages it before the MCP
+    // server rejects the commit for path traversal. Must hold its own
+    // fresh fixture so parallel tests don't race on the working tree.
+    let fresh = setup_test_repo();
+    let mut child = start_server(fresh.path());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -107,10 +110,10 @@ fn lory_commit_path_traversal_in_files_returns_error() {
     initialize_session(&mut stdin, &stdout);
 
     // Stage a change so there is something to commit
-    std::fs::write(dir.path().join("src/auth.rs"), "fn auth() { /* v3 */ }").unwrap();
+    std::fs::write(fresh.path().join("src/auth.rs"), "fn auth() { /* v3 */ }").unwrap();
     Command::new("git")
         .args(["add", "-A"])
-        .current_dir(dir.path())
+        .current_dir(fresh.path())
         .output()
         .expect("git add failed");
 
@@ -133,8 +136,7 @@ fn lory_commit_path_traversal_in_files_returns_error() {
 #[test]
 fn lory_context_path_traversal_returns_empty() {
     // ../../etc/passwd should be rejected at the MCP boundary.
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -164,8 +166,7 @@ fn lory_context_path_traversal_returns_empty() {
 #[test]
 fn lory_constraints_absolute_path_returns_empty() {
     // /etc/passwd should be rejected at the MCP boundary.
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -196,8 +197,7 @@ fn lory_constraints_absolute_path_returns_empty() {
 
 #[test]
 fn lory_commit_oversized_intent_returns_error() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -227,8 +227,7 @@ fn lory_commit_oversized_intent_returns_error() {
 
 #[test]
 fn lory_commit_oversized_body_returns_error() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -258,8 +257,7 @@ fn lory_commit_oversized_body_returns_error() {
 
 #[test]
 fn lory_rejected_oversized_keyword_returns_error() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -334,12 +332,26 @@ fn initialize_session(stdin: &mut impl Write, stdout: &MessageReader) -> serde_j
     response
 }
 
-/// Create a temp git repo with a lory-enriched commit for testing.
+/// Build a fresh temp git repo with a single lory-enriched commit.
+///
+/// Each call spawns 5 git subprocesses (init, 2× config, add, commit). Use
+/// this for tests that *mutate* the working tree or the index — the
+/// per-test isolation lets those tests run in parallel without colliding
+/// on `src/auth.rs` or the repository state. Tests that are truly
+/// read-only should call `shared_read_only_repo()` instead so they pay
+/// the setup cost once for the whole suite.
 fn setup_test_repo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("failed to create temp dir");
-    let path = dir.path();
+    populate_fixture_repo(dir.path());
+    dir
+}
 
-    // Initialize git repo
+/// Populate `path` with a git repo + lory-enriched commit.
+///
+/// Split out of `setup_test_repo` so the shared-fixture initializer can
+/// reuse the same sequence without duplicating the subprocess calls and
+/// the commit message string.
+fn populate_fixture_repo(path: &Path) {
     Command::new("git")
         .args(["init"])
         .current_dir(path)
@@ -385,14 +397,63 @@ Reversibility: migration-needed";
         .current_dir(path)
         .output()
         .expect("git commit failed");
+}
 
-    dir
+/// Return the path to a single fixture repo shared across every
+/// read-only test in the suite.
+///
+/// The audit bead `lory-jyb.15` flagged the previous pattern of calling
+/// `setup_test_repo()` in each of 30+ MCP tests: each call spawned 5 git
+/// subprocesses (init, 2× config, add, commit) and then each test spawned
+/// its own lory-mcp server. Under cargo test's default parallelism that
+/// is ~200 subprocess spawns and 30+ independent temp git repos per
+/// test run, and MCP test wall-clock time dominated the workspace
+/// test suite.
+///
+/// Share one fixture via `OnceLock`. The fixture is built by the first
+/// test to call this function; subsequent calls (including concurrent
+/// calls from other test threads) block briefly inside `get_or_init`
+/// and then receive the same `&'static Path`. Each test still spawns
+/// its own `lory-mcp` child and its own stdin/stdout pipes against
+/// that path — what's shared is the on-disk git repo and its
+/// pre-warmed `.lory/index.db`.
+///
+/// **Only read-only tests may use this fixture.** The working tree is
+/// shared, so any test that writes `src/auth.rs`, stages a change, or
+/// successfully calls `lory_commit` *must* call `setup_test_repo()`
+/// instead — otherwise parallel tests race on filesystem state. The
+/// only two current mutators are `lory_commit_with_uppercase_enums`
+/// (which successfully creates a commit) and
+/// `lory_commit_path_traversal_in_files_returns_error` (which writes
+/// and stages a file before the server rejects the commit).
+///
+/// The fixture's `.lory/index.db` is pre-warmed by calling
+/// `QueryEngine::from_repo` once from the initializer thread. This
+/// serializes the initial index sync so the subsequent parallel
+/// lory-mcp spawns all find an already-populated, already-synced
+/// database and hit the `check_or_create_index_db` regular-file
+/// branch rather than racing on first-time creation.
+fn shared_read_only_repo() -> &'static Path {
+    static SHARED: OnceLock<tempfile::TempDir> = OnceLock::new();
+    SHARED
+        .get_or_init(|| {
+            let dir = tempfile::tempdir().expect("failed to create shared fixture tempdir");
+            populate_fixture_repo(dir.path());
+            // Pre-warm .lory/index.db by running the same initialization
+            // path that `lory-mcp --repo <path>` would run. This happens
+            // on a single thread inside OnceLock, so there are no races
+            // against concurrent test-owned lory-mcp spawns that come
+            // after this function returns.
+            let _ = lory_core::query::engine::QueryEngine::from_repo(dir.path(), false)
+                .expect("pre-warm lory index");
+            dir
+        })
+        .path()
 }
 
 #[test]
 fn server_starts_and_responds_to_initialize() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -411,8 +472,7 @@ fn server_starts_and_responds_to_initialize() {
 
 #[test]
 fn server_lists_all_eleven_tools() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -459,8 +519,7 @@ fn server_lists_all_eleven_tools() {
 
 #[test]
 fn lory_context_returns_results_for_enriched_repo() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -492,8 +551,7 @@ fn lory_context_returns_results_for_enriched_repo() {
 
 #[test]
 fn lory_context_nonexistent_path_returns_empty() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -517,8 +575,7 @@ fn lory_context_nonexistent_path_returns_empty() {
 
 #[test]
 fn lory_constraints_returns_constraints() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -542,8 +599,7 @@ fn lory_constraints_returns_constraints() {
 
 #[test]
 fn lory_validate_reports_on_commits() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -569,8 +625,7 @@ fn lory_validate_reports_on_commits() {
 
 #[test]
 fn lory_coverage_returns_report() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -594,8 +649,7 @@ fn lory_coverage_returns_report() {
 
 #[test]
 fn lory_rejected_returns_rejections() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -619,8 +673,7 @@ fn lory_rejected_returns_rejections() {
 
 #[test]
 fn lory_directives_returns_directives() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -644,8 +697,7 @@ fn lory_directives_returns_directives() {
 
 #[test]
 fn lory_review_returns_report() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -671,8 +723,12 @@ fn lory_review_returns_report() {
 
 #[test]
 fn lory_commit_with_uppercase_enums() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    // Mutating test: stages src/auth.rs and successfully creates a
+    // commit via the MCP server, then inspects `git log`. Must hold
+    // its own fresh fixture so the committed state doesn't bleed into
+    // other read-only tests running in parallel.
+    let fresh = setup_test_repo();
+    let mut child = start_server(fresh.path());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -680,10 +736,10 @@ fn lory_commit_with_uppercase_enums() {
     initialize_session(&mut stdin, &stdout);
 
     // Stage a change for the commit
-    std::fs::write(dir.path().join("src/auth.rs"), "fn auth() { /* v2 */ }").unwrap();
+    std::fs::write(fresh.path().join("src/auth.rs"), "fn auth() { /* v2 */ }").unwrap();
     Command::new("git")
         .args(["add", "-A"])
-        .current_dir(dir.path())
+        .current_dir(fresh.path())
         .output()
         .expect("git add failed");
 
@@ -706,7 +762,7 @@ fn lory_commit_with_uppercase_enums() {
     let log_output = Command::new("git")
         .args([
             "-C",
-            dir.path().to_str().unwrap(),
+            fresh.path().to_str().unwrap(),
             "log",
             "-1",
             "--format=%B",
@@ -722,8 +778,7 @@ fn lory_commit_with_uppercase_enums() {
 
 #[test]
 fn lory_commit_rejects_invalid_enum() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -752,8 +807,7 @@ fn lory_commit_rejects_invalid_enum() {
 
 #[test]
 fn lory_stale_returns_results() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -783,8 +837,7 @@ fn lory_stale_returns_results() {
 
 #[test]
 fn lory_validate_strict_mode() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -809,8 +862,7 @@ fn lory_validate_strict_mode() {
 
 #[test]
 fn lory_context_with_since_parameter() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -844,8 +896,7 @@ fn lory_context_with_since_parameter() {
 
 #[test]
 fn lory_preflight_returns_report() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -881,8 +932,7 @@ fn lory_preflight_returns_report() {
 
 #[test]
 fn lory_preflight_strict_mode_returns_tool_error() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -932,8 +982,7 @@ fn lory_preflight_strict_mode_returns_tool_error() {
 
 #[test]
 fn lory_export_returns_jsonl() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -970,8 +1019,7 @@ fn lory_export_returns_jsonl() {
 
 #[test]
 fn lory_export_human_format() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -1006,8 +1054,7 @@ fn lory_export_human_format() {
 
 #[test]
 fn lory_export_invalid_format_returns_error() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -1035,8 +1082,7 @@ fn lory_export_invalid_format_returns_error() {
 
 #[test]
 fn lory_constraints_with_since_future_filters_all() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -1066,8 +1112,7 @@ fn lory_constraints_with_since_future_filters_all() {
 
 #[test]
 fn lory_constraints_with_since_past_includes_all() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -1096,8 +1141,7 @@ fn lory_constraints_with_since_past_includes_all() {
 
 #[test]
 fn lory_rejected_with_since_future_filters_all() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -1127,8 +1171,7 @@ fn lory_rejected_with_since_future_filters_all() {
 
 #[test]
 fn lory_rejected_with_since_past_includes_all() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -1157,8 +1200,7 @@ fn lory_rejected_with_since_past_includes_all() {
 
 #[test]
 fn lory_directives_with_since_future_filters_all() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());
@@ -1188,8 +1230,7 @@ fn lory_directives_with_since_future_filters_all() {
 
 #[test]
 fn lory_directives_with_since_past_includes_all() {
-    let dir = setup_test_repo();
-    let mut child = start_server(dir.path());
+    let mut child = start_server(shared_read_only_repo());
 
     let mut stdin = child.stdin.take().unwrap();
     let stdout = MessageReader::new(child.stdout.take().unwrap());

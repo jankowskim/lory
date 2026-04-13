@@ -246,6 +246,84 @@ macro_rules! record_query_methods {
     };
 }
 
+/// Guard the path where index.db lives against symlink attacks without
+/// racing concurrent creators. Three outcomes:
+///
+/// 1. The file already exists and is a regular file → return Ok, caller
+///    opens it with rusqlite.
+/// 2. The file exists and is a symlink → return Err (refused).
+/// 3. The file does not exist → atomically create it with `create_new +
+///    O_NOFOLLOW` (on unix) so a racing symlink swap can't redirect the
+///    file we're about to hand to SQLite.
+///
+/// The `create_new` path can lose a race against another process also
+/// trying to create the same file — cargo test parallelism routinely
+/// triggers this when multiple test threads spawn lory-mcp against the
+/// same repository. If `create_new` returns `AlreadyExists`, re-run
+/// `symlink_metadata` and fall through to the regular-file branch
+/// instead of propagating the error. This keeps the symlink refusal
+/// semantics intact (the race winner's file is still subject to the
+/// regular-file check) while letting legitimate concurrent opens
+/// succeed.
+fn check_or_create_index_db(db_path: &Path) -> Result<(), super::IndexError> {
+    loop {
+        match std::fs::symlink_metadata(db_path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(super::IndexError::sync(
+                        "open_or_create",
+                        format!(
+                            "refusing to open index.db through a symlink at {}",
+                            db_path.display()
+                        ),
+                    ));
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // First-time creation — atomically create with
+                // O_CREAT|O_EXCL|O_NOFOLLOW on unix so a racing symlink
+                // cannot redirect the newly-created file.
+                #[cfg(unix)]
+                let create_result = {
+                    use std::os::unix::fs::OpenOptionsExt as _;
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create_new(true)
+                        .custom_flags(libc::O_NOFOLLOW)
+                        .open(db_path)
+                };
+                #[cfg(not(unix))]
+                let create_result = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create_new(true)
+                    .open(db_path);
+
+                match create_result {
+                    Ok(_) => return Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        // Another process won the race. Loop back and
+                        // re-stat — the next iteration hits the Ok(meta)
+                        // branch and verifies the winner's file is a
+                        // regular file.
+                        continue;
+                    }
+                    Err(e) => {
+                        return Err(super::IndexError::io(
+                            db_path,
+                            "create_index_db_exclusive",
+                            e,
+                        ));
+                    }
+                }
+            }
+            Err(e) => return Err(super::IndexError::io(db_path, "stat_index_db", e)),
+        }
+    }
+}
+
 impl IndexStore {
     /// Open (or create) the SQLite index database at `lory_dir/index.db`.
     ///
@@ -311,51 +389,7 @@ impl IndexStore {
         }
 
         let db_path = lory_dir.join("index.db");
-        match std::fs::symlink_metadata(&db_path) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() {
-                    return Err(super::IndexError::sync(
-                        "open_or_create",
-                        format!(
-                            "refusing to open index.db through a symlink at {}",
-                            db_path.display()
-                        ),
-                    ));
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // First-time creation — atomically create with
-                // O_CREAT|O_EXCL|O_NOFOLLOW on unix so a racing symlink
-                // cannot redirect the newly-created file. On non-unix
-                // targets we fall back to a plain File::create — Windows
-                // has its own CreateFile semantics that SQLite handles.
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt as _;
-                    std::fs::OpenOptions::new()
-                        .read(true)
-                        .write(true)
-                        .create_new(true)
-                        .custom_flags(libc::O_NOFOLLOW)
-                        .open(&db_path)
-                        .map_err(|e| {
-                            super::IndexError::io(&db_path, "create_index_db_exclusive", e)
-                        })?;
-                }
-                #[cfg(not(unix))]
-                {
-                    std::fs::OpenOptions::new()
-                        .read(true)
-                        .write(true)
-                        .create_new(true)
-                        .open(&db_path)
-                        .map_err(|e| {
-                            super::IndexError::io(&db_path, "create_index_db_exclusive", e)
-                        })?;
-                }
-            }
-            Err(e) => return Err(super::IndexError::io(&db_path, "stat_index_db", e)),
-        }
+        check_or_create_index_db(&db_path)?;
 
         let conn = rusqlite::Connection::open(&db_path)?;
 
@@ -375,6 +409,9 @@ impl IndexStore {
     }
 
     /// Open an in-memory index (no file on disk).
+    ///
+    /// Useful for `--no-index` mode where we scan git into a transient store
+    /// that is discarded when the process exits.
     ///
     /// Useful for `--no-index` mode where we scan git into a transient store
     /// that is discarded when the process exits.
