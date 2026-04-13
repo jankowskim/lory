@@ -78,8 +78,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             }
 
             let mut buf = String::new();
-            let emitted = format_atom(&mut buf, sa, export_format, trailer_filter)
-                .map_err(|e| lory_core::LoryError::Other(e.to_string()))?;
+            let emitted = format_atom(&mut buf, sa, export_format, trailer_filter)?;
             if !emitted {
                 continue;
             }
@@ -92,8 +91,9 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 
             // Json format always ends in a newline; human format does too.
             // Use write! to avoid println adding a second newline after Json.
-            write!(stdout, "{buf}").map_err(|e| {
-                lory_core::LoryError::Other(format!("failed to write export output: {e}"))
+            write!(stdout, "{buf}").map_err(|source| lory_core::LoryError::Io {
+                context: "write export output",
+                source,
             })?;
         }
     }

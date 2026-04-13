@@ -4,6 +4,41 @@
 //! so that both CLI and MCP consumers can share it.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// Structured errors produced by initialization-time helpers.
+///
+/// `LoryError::Other(String)` used to catch everything from init file
+/// reads to custom-trailer parsing to "neither --from-json nor
+/// --interactive was specified". `InitError` covers the first two
+/// categories with field-preserving variants; missing-argument errors
+/// have been pushed down to clap's `ArgGroup` and do not flow through
+/// any error type at all.
+///
+/// Converts into `LoryError` via `#[from]` so callers in lory-cli can
+/// `?`-propagate without manual wrapping.
+#[derive(Debug, thiserror::Error)]
+pub enum InitError {
+    /// A string passed to [`parse_custom_trailer`] did not satisfy the
+    /// custom-trailer grammar (missing `:`, lowercase key, reserved key,
+    /// etc.).
+    #[error("invalid custom trailer {input:?}: {reason}")]
+    InvalidCustomTrailer { input: String, reason: String },
+
+    /// A file read during `lory init` failed at the OS layer.
+    ///
+    /// `operation` is a short static label like `"read .cursorrules"` so
+    /// the error is both human-readable and machine-dispatchable.
+    /// `source` preserves the underlying `std::io::Error` so the error
+    /// chain (`source() -> source()`) walks cleanly.
+    #[error("cannot {operation} at {}: {source}", path.display())]
+    CannotReadFile {
+        path: PathBuf,
+        operation: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+}
 
 // ── Trailer vocabulary ──────────────────────────────────────────────
 
@@ -113,39 +148,44 @@ pub fn command_descriptions() -> BTreeMap<String, String> {
 ///
 /// Validates that the key starts with uppercase, contains only `[A-Za-z0-9-]`,
 /// and does not conflict with built-in trailer keys.
-pub fn parse_custom_trailer(input: &str) -> Result<(String, String), String> {
+pub fn parse_custom_trailer(input: &str) -> Result<(String, String), InitError> {
+    let mk_err = |reason: String| InitError::InvalidCustomTrailer {
+        input: input.to_string(),
+        reason,
+    };
+
     let Some((key, desc)) = input.split_once(':') else {
-        return Err(format!(
-            "invalid custom trailer format: {input:?} (expected \"Key: description\")"
+        return Err(mk_err(
+            "expected \"Key: description\" form (missing colon)".to_string(),
         ));
     };
     let key = key.trim().to_string();
     let desc = desc.trim().to_string();
 
     if key.is_empty() || desc.is_empty() {
-        return Err(format!(
-            "custom trailer key and description must not be empty: {input:?}"
+        return Err(mk_err(
+            "custom trailer key and description must not be empty".to_string(),
         ));
     }
 
     if !key.starts_with(|c: char| c.is_ascii_uppercase()) {
-        return Err(format!(
-            "custom trailer key must start with an uppercase letter: {key:?}"
-        ));
+        return Err(mk_err(format!(
+            "key must start with an uppercase letter: {key:?}"
+        )));
     }
     if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err(format!(
-            "custom trailer key must contain only letters, digits, and hyphens: {key:?}"
-        ));
+        return Err(mk_err(format!(
+            "key must contain only letters, digits, and hyphens: {key:?}"
+        )));
     }
 
     if BUILTIN_TRAILER_KEYS
         .iter()
         .any(|k| k.eq_ignore_ascii_case(&key))
     {
-        return Err(format!(
-            "custom trailer key {key:?} conflicts with a built-in trailer"
-        ));
+        return Err(mk_err(format!(
+            "key {key:?} conflicts with a built-in Lory trailer"
+        )));
     }
 
     Ok((key, desc))

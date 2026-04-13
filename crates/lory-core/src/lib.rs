@@ -77,8 +77,29 @@ pub enum LoryError {
     #[error(transparent)]
     Date(#[from] date::DateError),
 
-    /// Generic error for CLI/adapter-level failures that don't fit a
-    /// specific core category (e.g., date parsing, serialization).
-    #[error("{0}")]
-    Other(String),
+    /// Initialization-time failures (custom trailer parsing, reading
+    /// CLAUDE.md / AGENTS.md / .cursorrules / .gitignore during `lory
+    /// init`). Carries a structured [`init::InitError`] so callers can
+    /// match on the specific failure mode.
+    #[error(transparent)]
+    Init(#[from] init::InitError),
+
+    /// Export-time failures — currently a JSON serialization error
+    /// while formatting an atom for the JSONL output. Preserves the
+    /// offending commit hash via [`export::ExportFormatError`].
+    #[error(transparent)]
+    Export(#[from] export::ExportFormatError),
+
+    /// Ad-hoc I/O failure at the CLI/adapter boundary that isn't
+    /// covered by a richer sub-error type (e.g. writing to stdout for
+    /// the export command). `context` is a short static label
+    /// describing the operation; `source` is the underlying
+    /// `std::io::Error`. Prefer extending a sub-error type before
+    /// adding a new call site here.
+    #[error("{context}: {source}")]
+    Io {
+        context: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
 }

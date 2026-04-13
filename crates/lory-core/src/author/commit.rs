@@ -67,6 +67,13 @@ pub enum CommitError {
     #[error("invalid path: {0}")]
     InvalidPath(String),
 
+    /// Stdin input to `lory commit --from-json -` exceeded the
+    /// [`MAX_STDIN_SIZE`] byte limit before anything else had a chance
+    /// to validate it. Carries both the limit and the (truncated) size
+    /// so operators can see how far over they went.
+    #[error("stdin input exceeds {limit} byte limit")]
+    StdinTooLarge { limit: usize },
+
     #[error("{0}")]
     Other(String),
 }

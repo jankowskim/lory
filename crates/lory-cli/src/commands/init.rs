@@ -89,7 +89,7 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
 
     // Merge CLI --custom-trailer args (override existing on conflict)
     for input in &args.custom_trailers {
-        let (key, desc) = parse_custom_trailer(input).map_err(lory_core::LoryError::Other)?;
+        let (key, desc) = parse_custom_trailer(input)?;
         custom_trailers.insert(key, desc);
     }
 
@@ -144,11 +144,13 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
         let existing = match std::fs::read_to_string(&cursorrules_path) {
             Ok(content) => content,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => {
-                return Err(lory_core::LoryError::Other(format!(
-                    "cannot read {}: {e}",
-                    cursorrules_path.display()
-                )));
+            Err(source) => {
+                return Err(lory_core::init::InitError::CannotReadFile {
+                    path: cursorrules_path.clone(),
+                    operation: "read .cursorrules",
+                    source,
+                }
+                .into());
             }
         };
         let write_err = |e: std::io::Error| {
@@ -341,11 +343,13 @@ fn generate_claude_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
     let existing = match std::fs::read_to_string(&claude_path) {
         Ok(content) => content,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            return Err(lory_core::LoryError::Other(format!(
-                "cannot read {}: {e}",
-                claude_path.display()
-            )));
+        Err(source) => {
+            return Err(lory_core::init::InitError::CannotReadFile {
+                path: claude_path.clone(),
+                operation: "read CLAUDE.md",
+                source,
+            }
+            .into());
         }
     };
 
@@ -396,11 +400,13 @@ fn generate_agents_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
     let existing = match std::fs::read_to_string(&agents_path) {
         Ok(content) => content,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            return Err(lory_core::LoryError::Other(format!(
-                "cannot read {}: {e}",
-                agents_path.display()
-            )));
+        Err(source) => {
+            return Err(lory_core::init::InitError::CannotReadFile {
+                path: agents_path.clone(),
+                operation: "read AGENTS.md",
+                source,
+            }
+            .into());
         }
     };
 
@@ -455,11 +461,13 @@ fn add_to_gitignore(
     let existing = match std::fs::read_to_string(&gitignore_path) {
         Ok(content) => content,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            return Err(lory_core::LoryError::Other(format!(
-                "cannot read {}: {e}",
-                gitignore_path.display()
-            )));
+        Err(source) => {
+            return Err(lory_core::init::InitError::CannotReadFile {
+                path: gitignore_path.clone(),
+                operation: "read .gitignore",
+                source,
+            }
+            .into());
         }
     };
 

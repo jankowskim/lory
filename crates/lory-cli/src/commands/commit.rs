@@ -8,11 +8,21 @@ use std::io::{self, BufRead, Read};
 
 use lory_core::author::commit;
 
+/// clap's `ArgGroup` enforces that exactly one of `--from-json` and
+/// `--interactive` is present at argument-parse time, so the old
+/// runtime "neither specified" branch (which used to return
+/// `LoryError::Other("specify --from-json or --interactive")`) is no
+/// longer reachable. Missing-argument errors belong to clap, not to
+/// `LoryError`.
 #[derive(Debug, clap::Args)]
+#[command(group = clap::ArgGroup::new("commit_mode")
+    .args(["from_json", "interactive"])
+    .required(true)
+    .multiple(false))]
 pub struct Args {
     /// Accept a JSON LoryAtom and create a git commit.
     /// Use '-' to read JSON from stdin.
-    #[arg(long, conflicts_with = "interactive")]
+    #[arg(long)]
     pub from_json: Option<String>,
 
     /// Prompt interactively for each trailer field
@@ -35,10 +45,10 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
                 .read_to_end(&mut buf)
                 .map_err(commit::CommitError::Io)?;
             if buf.len() > commit::MAX_STDIN_SIZE {
-                return Err(lory_core::LoryError::Other(format!(
-                    "stdin input exceeds {} byte limit",
-                    commit::MAX_STDIN_SIZE
-                )));
+                return Err(commit::CommitError::StdinTooLarge {
+                    limit: commit::MAX_STDIN_SIZE,
+                }
+                .into());
             }
             String::from_utf8(buf).map_err(|e| {
                 commit::CommitError::Io(io::Error::new(io::ErrorKind::InvalidData, e))
@@ -54,12 +64,12 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         let mut writer = stdout.lock();
         commit::from_interactive(&mut reader, &mut writer)?
     } else {
-        return Err(lory_core::LoryError::Other(
-            "specify --from-json or --interactive\n  \
-             lory commit --from-json '{\"intent\": \"...\"}'\n  \
-             lory commit --interactive"
-                .to_string(),
-        ));
+        // clap's ArgGroup(required = true) makes this branch unreachable;
+        // it still exists in the match shape because the `else if` above
+        // is syntactically a refutable `if`. A panic here would trip
+        // immediately if the ArgGroup guard were ever accidentally
+        // removed — cheaper than silently re-adding an untyped error.
+        unreachable!("clap ArgGroup should enforce exactly one of --from-json / --interactive");
     };
 
     // Build the commit message
@@ -124,12 +134,17 @@ mod tests {
     }
 
     #[test]
-    fn no_flags_parses_successfully() {
-        // clap allows no flags — the run() function enforces the requirement.
-        // This test verifies the error is a runtime check, not a clap constraint.
-        let cli = TestCli::try_parse_from(["test"]).unwrap();
-        assert!(cli.args.from_json.is_none());
-        assert!(!cli.args.interactive);
+    fn no_flags_rejected_at_parse_level() {
+        // Regression for AUD-ARCHITECTURE-TG9yeUVy: the missing-argument
+        // check used to be a runtime branch inside `run()` that returned
+        // `LoryError::Other("specify --from-json or --interactive")`.
+        // clap's `ArgGroup(required = true)` now enforces it at parse
+        // time, so the error never reaches LoryError at all. This test
+        // pins the new boundary: `lory commit` with no flags must fail
+        // at parse time with MissingRequiredArgument.
+        let result = TestCli::try_parse_from(["test"]);
+        let err = result.expect_err("no-flags invocation must fail at parse time");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
     }
 
     #[test]
