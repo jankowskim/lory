@@ -567,9 +567,7 @@ fn lifecycle_backfill_invalid_provider() {
         .args(["backfill", "--provider", "nonexistent"])
         .assert()
         .failure()
-        .stderr(
-            predicate::str::contains("nonexistent").or(predicate::str::contains("provider")),
-        );
+        .stderr(predicate::str::contains("nonexistent").or(predicate::str::contains("provider")));
 }
 
 // ---------------------------------------------------------------------------

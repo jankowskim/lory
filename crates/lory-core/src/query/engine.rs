@@ -531,10 +531,7 @@ impl QueryEngine {
 /// previously inlined the same closure three times, which meant any
 /// change to the fallback policy had to be replicated everywhere and the
 /// compiler could not warn on drift.
-fn passes_since_filter(
-    timestamp: &str,
-    since: Option<chrono::DateTime<chrono::Utc>>,
-) -> bool {
+fn passes_since_filter(timestamp: &str, since: Option<chrono::DateTime<chrono::Utc>>) -> bool {
     let Some(since) = since else {
         return true;
     };

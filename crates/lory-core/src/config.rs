@@ -312,9 +312,7 @@ pub(crate) fn validate_llm_base_url(url: &str) -> Result<(), ConfigError> {
     };
 
     // Authority = everything up to the first '/', '?', or '#'.
-    let authority_end = rest
-        .find(['/', '?', '#'])
-        .unwrap_or(rest.len());
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let authority = &rest[..authority_end];
 
     // Reject userinfo outright.

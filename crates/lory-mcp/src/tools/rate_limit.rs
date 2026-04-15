@@ -122,7 +122,8 @@ mod tests {
         let t0 = Instant::now();
         for i in 0..10_000 {
             assert!(
-                rl.check_and_record_at(t0 + Duration::from_millis(i)).is_ok(),
+                rl.check_and_record_at(t0 + Duration::from_millis(i))
+                    .is_ok(),
                 "zero limit must never reject"
             );
         }
@@ -134,8 +135,14 @@ mod tests {
         let t0 = Instant::now();
 
         assert!(rl.check_and_record_at(t0).is_ok());
-        assert!(rl.check_and_record_at(t0 + Duration::from_millis(100)).is_ok());
-        assert!(rl.check_and_record_at(t0 + Duration::from_millis(200)).is_ok());
+        assert!(
+            rl.check_and_record_at(t0 + Duration::from_millis(100))
+                .is_ok()
+        );
+        assert!(
+            rl.check_and_record_at(t0 + Duration::from_millis(200))
+                .is_ok()
+        );
 
         let err = rl
             .check_and_record_at(t0 + Duration::from_millis(300))
@@ -155,16 +162,14 @@ mod tests {
 
         // Over limit immediately after.
         assert!(
-            rl.check_and_record_at(t0 + Duration::from_secs(2))
-                .is_err(),
+            rl.check_and_record_at(t0 + Duration::from_secs(2)).is_err(),
             "third call within the window must reject"
         );
 
         // After the window has fully elapsed since the oldest entry, the
         // oldest entry evicts and we have capacity again.
         assert!(
-            rl.check_and_record_at(t0 + Duration::from_secs(61))
-                .is_ok(),
+            rl.check_and_record_at(t0 + Duration::from_secs(61)).is_ok(),
             "call past the window boundary must succeed"
         );
     }
@@ -174,7 +179,8 @@ mod tests {
         let mut rl = CommitRateLimiter::new(2);
         let t0 = Instant::now();
         rl.check_and_record_at(t0).unwrap();
-        rl.check_and_record_at(t0 + Duration::from_secs(10)).unwrap();
+        rl.check_and_record_at(t0 + Duration::from_secs(10))
+            .unwrap();
 
         // Overshoot at t = t0 + 15s. Oldest entry is at t0, ages out at
         // t0 + 60s, so retry_after should be ~45s.
@@ -193,7 +199,10 @@ mod tests {
         let mut rl = CommitRateLimiter::new(1);
         let t0 = Instant::now();
         assert!(rl.check_and_record_at(t0).is_ok());
-        assert!(rl.check_and_record_at(t0 + Duration::from_millis(500)).is_err());
+        assert!(
+            rl.check_and_record_at(t0 + Duration::from_millis(500))
+                .is_err()
+        );
         // After the window passes, the single slot refills.
         assert!(rl.check_and_record_at(t0 + Duration::from_secs(61)).is_ok());
     }

@@ -114,7 +114,10 @@ fn internal_error(context: &'static str, err: impl std::fmt::Display) -> McpErro
 /// structs, or `PoisonError` from an internal mutex.
 fn internal_error_with_detail(context: &'static str, err: impl std::fmt::Display) -> McpError {
     tracing::error!(error = %err, context, "mcp tool internal error");
-    McpError::internal_error(context, Some(serde_json::json!({ "detail": err.to_string() })))
+    McpError::internal_error(
+        context,
+        Some(serde_json::json!({ "detail": err.to_string() })),
+    )
 }
 
 /// Reject `max_tokens == 0` and `max_tokens > 32_000` with a consistent
@@ -178,9 +181,9 @@ impl LoryServer {
         eprintln!("lory-mcp: index sync complete, server ready");
 
         let commit_rate_limit = engine.config().mcp.commit_rate_limit_per_minute;
-        let commit_rate_limiter = Arc::new(Mutex::new(
-            rate_limit::CommitRateLimiter::new(commit_rate_limit),
-        ));
+        let commit_rate_limiter = Arc::new(Mutex::new(rate_limit::CommitRateLimiter::new(
+            commit_rate_limit,
+        )));
 
         Ok(Self {
             engine: Arc::new(Mutex::new(engine)),
@@ -417,9 +420,10 @@ impl LoryServer {
         // protocol-level error with `retry_after_seconds` in the data
         // field so a well-behaved client can back off precisely.
         {
-            let mut limiter = self.commit_rate_limiter.lock().map_err(|e| {
-                internal_error_with_detail("commit rate limiter lock poisoned", e)
-            })?;
+            let mut limiter = self
+                .commit_rate_limiter
+                .lock()
+                .map_err(|e| internal_error_with_detail("commit rate limiter lock poisoned", e))?;
             if let Err(info) = limiter.check_and_record() {
                 return Err(McpError::invalid_request(
                     format!(
@@ -437,10 +441,22 @@ impl LoryServer {
 
         const MAX_COMMIT_ENTRIES: usize = 100;
 
-        validate_vec_len(params.constraints.as_deref(), "constraints", MAX_COMMIT_ENTRIES)?;
-        validate_vec_len(params.directives.as_deref(), "directives", MAX_COMMIT_ENTRIES)?;
+        validate_vec_len(
+            params.constraints.as_deref(),
+            "constraints",
+            MAX_COMMIT_ENTRIES,
+        )?;
+        validate_vec_len(
+            params.directives.as_deref(),
+            "directives",
+            MAX_COMMIT_ENTRIES,
+        )?;
         validate_vec_len(params.tested.as_deref(), "tested", MAX_COMMIT_ENTRIES)?;
-        validate_vec_len(params.not_tested.as_deref(), "not_tested", MAX_COMMIT_ENTRIES)?;
+        validate_vec_len(
+            params.not_tested.as_deref(),
+            "not_tested",
+            MAX_COMMIT_ENTRIES,
+        )?;
         validate_vec_len(params.rejected.as_deref(), "rejected", MAX_COMMIT_ENTRIES)?;
         validate_vec_len(params.files.as_deref(), "files", MAX_COMMIT_ENTRIES)?;
 

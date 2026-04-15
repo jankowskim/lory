@@ -299,4 +299,3 @@ fn context_output_does_not_contain_esc_byte() {
         "Output must not contain ESC (0x1B) bytes"
     );
 }
-

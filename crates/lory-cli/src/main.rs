@@ -121,7 +121,9 @@ fn run(cli: &Cli) -> Result<commands::CommandOutcome, lory_core::LoryError> {
             commands::export::run(args, cli.no_index).map(|()| CommandOutcome::Success)
         }
         Commands::Preflight(ref args) => commands::preflight::run(args, cli.no_index),
-        Commands::Init(ref args) => commands::init::run(args, cli.quiet).map(|()| CommandOutcome::Success),
+        Commands::Init(ref args) => {
+            commands::init::run(args, cli.quiet).map(|()| CommandOutcome::Success)
+        }
         Commands::Doctor(ref args) => commands::doctor::run(args).map(|()| CommandOutcome::Success),
         Commands::Completions(ref args) => {
             commands::completions::run(args);

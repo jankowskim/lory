@@ -25,8 +25,7 @@ pub fn lory_review(
     staged: bool,
     strict: bool,
 ) -> Result<CallToolResult, McpError> {
-    let parser =
-        GitParser::open(repo_root).map_err(|e| super::internal_error("git error", e))?;
+    let parser = GitParser::open(repo_root).map_err(|e| super::internal_error("git error", e))?;
 
     let (diff, base_ref, head_ref) = parser
         .resolve_review_diff(base, staged)

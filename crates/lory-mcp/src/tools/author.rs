@@ -26,11 +26,7 @@ use lory_core::output::{sanitize, short_hash};
 /// was replicated seven times across `lory_commit`; consolidating it
 /// here makes adding a new list field a one-line call rather than a
 /// copy-pasted `if … return Err(…)` block.
-fn check_entry_len(
-    clean: &str,
-    field_desc: &'static str,
-    max: usize,
-) -> Result<(), McpError> {
+fn check_entry_len(clean: &str, field_desc: &'static str, max: usize) -> Result<(), McpError> {
     if clean.len() > max {
         return Err(McpError::invalid_params(
             format!("{field_desc} exceeds maximum length ({max} chars)"),
@@ -169,8 +165,8 @@ pub fn lory_validate(
         ));
     }
 
-    let parser =
-        GitParser::open(repo_root).map_err(|e| super::internal_error("failed to open git repo", e))?;
+    let parser = GitParser::open(repo_root)
+        .map_err(|e| super::internal_error("failed to open git repo", e))?;
 
     let atoms: Vec<_> = parser
         .walk_limited(count)

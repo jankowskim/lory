@@ -162,8 +162,7 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
         // marker-replacement helper so a file with only `# lory:begin`
         // (missing `# lory:end`) falls back to appending instead of
         // silently discarding everything after the begin marker.
-        let had_markers =
-            existing.contains("# lory:begin") && existing.contains("# lory:end");
+        let had_markers = existing.contains("# lory:begin") && existing.contains("# lory:end");
         let was_empty = existing.is_empty();
 
         let content = lory_core::init::replace_markdown_section(

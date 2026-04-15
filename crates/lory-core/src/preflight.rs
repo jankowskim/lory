@@ -155,8 +155,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
     // diff_between) failed, e.g. on a shallow clone with no merge
     // base. The latter could mask constraint violations in the branch
     // diff, so the user now sees an explicit reason for the skip.
-    let mut skip_reason: Option<String> =
-        Some("no staged or branch changes".to_string());
+    let mut skip_reason: Option<String> = Some("no staged or branch changes".to_string());
     let review_result = match parser.diff_staged() {
         Ok(staged) if !staged.file_diffs.is_empty() => {
             skip_reason = None;
