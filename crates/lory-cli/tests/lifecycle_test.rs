@@ -560,10 +560,16 @@ fn lifecycle_backfill_dry_run() {
 fn lifecycle_backfill_invalid_provider() {
     let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
 
+    // Assert the error message actually mentions the offending flag so a
+    // regression that fails for an unrelated reason (panic, missing repo,
+    // unrelated arg parse error) cannot pass this test by exiting non-zero.
     lory_cmd(&repo)
         .args(["backfill", "--provider", "nonexistent"])
         .assert()
-        .failure();
+        .failure()
+        .stderr(
+            predicate::str::contains("nonexistent").or(predicate::str::contains("provider")),
+        );
 }
 
 // ---------------------------------------------------------------------------

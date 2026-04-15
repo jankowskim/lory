@@ -302,7 +302,44 @@ fn check_or_create_index_db(db_path: &Path) -> Result<(), super::IndexError> {
                     .open(db_path);
 
                 match create_result {
-                    Ok(_) => return Ok(()),
+                    Ok(_) => {
+                        // On unix the `O_NOFOLLOW` flag in the create call
+                        // makes this branch reachable only when the new
+                        // file is a regular file. On non-unix there is no
+                        // equivalent create-time flag, so re-stat the
+                        // path we just created and reject if it turned
+                        // out to be a symlink / reparse point — that
+                        // would mean we raced a concurrent actor who
+                        // managed to slip one in between our first stat
+                        // and `create_new`, and SQLite would otherwise
+                        // write through it to the attacker's target.
+                        #[cfg(not(unix))]
+                        {
+                            match std::fs::symlink_metadata(db_path) {
+                                Ok(m) if m.file_type().is_symlink() => {
+                                    // Best-effort cleanup; if removal
+                                    // fails we still refuse to open it.
+                                    let _ = std::fs::remove_file(db_path);
+                                    return Err(super::IndexError::sync(
+                                        "create_index_db_exclusive",
+                                        format!(
+                                            "racing symlink detected at {} after create; refusing to open",
+                                            db_path.display()
+                                        ),
+                                    ));
+                                }
+                                Ok(_) => {}
+                                Err(e) => {
+                                    return Err(super::IndexError::io(
+                                        db_path,
+                                        "verify_index_db",
+                                        e,
+                                    ));
+                                }
+                            }
+                        }
+                        return Ok(());
+                    }
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                         // Another process won the race. Loop back and
                         // re-stat — the next iteration hits the Ok(meta)
@@ -401,9 +438,7 @@ impl IndexStore {
         )?;
 
         conn.execute_batch(SCHEMA_SQL)?;
-        Self::migrate_related_commits_kind(&conn)?;
-        Self::migrate_content_hash(&conn)?;
-        Self::migrate_compacted_summary(&conn)?;
+        Self::run_migrations(&conn)?;
 
         Ok(Self { conn })
     }
@@ -412,17 +447,27 @@ impl IndexStore {
     ///
     /// Useful for `--no-index` mode where we scan git into a transient store
     /// that is discarded when the process exits.
-    ///
-    /// Useful for `--no-index` mode where we scan git into a transient store
-    /// that is discarded when the process exits.
     pub fn open_in_memory() -> Result<Self, super::IndexError> {
         let conn = rusqlite::Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         conn.execute_batch(SCHEMA_SQL)?;
-        Self::migrate_related_commits_kind(&conn)?;
-        Self::migrate_content_hash(&conn)?;
-        Self::migrate_compacted_summary(&conn)?;
+        Self::run_migrations(&conn)?;
         Ok(Self { conn })
+    }
+
+    /// Run the full chain of schema migrations in order.
+    ///
+    /// Called from both [`open_or_create`](Self::open_or_create) and
+    /// [`open_in_memory`](Self::open_in_memory) so that adding a new
+    /// migration is a single-call-site change. Previously both constructors
+    /// invoked the migration methods inline, and adding a migration while
+    /// forgetting one site silently produced a schema mismatch between the
+    /// persistent and in-memory indexes that only surfaced at query time.
+    fn run_migrations(conn: &rusqlite::Connection) -> Result<(), super::IndexError> {
+        Self::migrate_related_commits_kind(conn)?;
+        Self::migrate_content_hash(conn)?;
+        Self::migrate_compacted_summary(conn)?;
+        Ok(())
     }
 
     /// Add `kind` column to `related_commits` if it doesn't exist (migration).

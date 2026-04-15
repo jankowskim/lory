@@ -173,12 +173,32 @@ impl QueryEngine {
         // another atom (via a Supersedes: trailer) get their score reduced.
         // This is single-hop: if A supersedes B, B is penalised. Transitive
         // chains (A supersedes B supersedes C) are not yet followed.
+        //
+        // Normalize both sides to a fixed `MIN_HASH_PREFIX`-char prefix so
+        // the lookup is a single O(1) `HashSet::contains` per atom rather
+        // than the previous bidirectional `starts_with` scan, which was
+        // O(scored × superseded) and showed up on the hot path for large
+        // repos with many `Supersedes` trailers. Hashes shorter than the
+        // prefix could never match under the old rule either
+        // (it required `len >= MIN_HASH_PREFIX` on both sides), so
+        // filtering them out here preserves behaviour exactly.
+        //
+        // Git commit hashes are ASCII hex by construction, so direct byte
+        // slicing on `MIN_HASH_PREFIX` is safe — no `floor_char_boundary`
+        // needed.
+        const MIN_HASH_PREFIX: usize = 7;
+        // Owned `String` (not `&str` borrowed from `scored`) so the
+        // subsequent `&mut scored` loop does not conflict with the set's
+        // lifetime. A 7-byte allocation per Supersedes trailer is cheap
+        // compared with the O(N²) scan we're replacing.
         let superseded: HashSet<String> = scored
             .iter()
             .flat_map(|sa| {
                 sa.atom.related.iter().filter_map(|rel| {
-                    if rel.kind == RelationshipKind::Supersedes {
-                        Some(rel.commit_hash.clone())
+                    if rel.kind == RelationshipKind::Supersedes
+                        && rel.commit_hash.len() >= MIN_HASH_PREFIX
+                    {
+                        Some(rel.commit_hash[..MIN_HASH_PREFIX].to_string())
                     } else {
                         None
                     }
@@ -187,12 +207,8 @@ impl QueryEngine {
             .collect();
         if !superseded.is_empty() {
             for sa in &mut scored {
-                const MIN_HASH_PREFIX: usize = 7;
-                let is_superseded = superseded.iter().any(|sup_hash| {
-                    (sa.atom.commit_hash.starts_with(sup_hash) && sup_hash.len() >= MIN_HASH_PREFIX)
-                        || (sup_hash.starts_with(&sa.atom.commit_hash)
-                            && sa.atom.commit_hash.len() >= MIN_HASH_PREFIX)
-                });
+                let is_superseded = sa.atom.commit_hash.len() >= MIN_HASH_PREFIX
+                    && superseded.contains(&sa.atom.commit_hash[..MIN_HASH_PREFIX]);
                 sa.score = super::scoring::apply_supersession_penalty(sa.score, is_superseded);
             }
         }

@@ -312,13 +312,15 @@ fn send_and_receive(
 }
 
 /// Helper: send a notification (no response expected).
+///
+/// JSON-RPC notifications have no response, so this helper cannot wait for
+/// one. Callers that need to know the notification has been *processed*
+/// (not just written) must follow it with a request whose response acts
+/// as a synchronization barrier — see `initialize_session` for the
+/// canonical pattern.
 fn send_notification(stdin: &mut impl Write, msg: &str) {
     writeln!(stdin, "{msg}").expect("write failed");
     stdin.flush().expect("flush failed");
-    // Intentional short sleep: notifications have no response, so we need a brief
-    // pause to let the server process the message before sending the next request.
-    // A retry loop is not applicable here because there is nothing to poll.
-    std::thread::sleep(Duration::from_millis(100));
 }
 
 /// Helper: initialize the MCP session (required before any tool calls).
@@ -328,6 +330,14 @@ fn initialize_session(stdin: &mut impl Write, stdout: &MessageReader) -> serde_j
 
     let notif = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
     send_notification(stdin, notif);
+
+    // Synchronization barrier: send a cheap request and wait for its
+    // response. JSON-RPC processes messages in order, so once we've seen
+    // the `tools/list` reply we know the server has already handled
+    // `notifications/initialized`. Replaces the previous 100ms sleep,
+    // which raced on slow CI runners.
+    let barrier_msg = r#"{"jsonrpc":"2.0","method":"tools/list","params":{},"id":99}"#;
+    let _ = send_and_receive(stdin, stdout, barrier_msg);
 
     response
 }
