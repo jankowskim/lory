@@ -43,6 +43,13 @@ pub enum InitError {
 // ── Trailer vocabulary ──────────────────────────────────────────────
 
 /// Built-in trailer keys that cannot be overridden by custom trailers.
+///
+/// Includes relationship trailers (`Supersedes`, `Contradicts`, `Duplicates`)
+/// even though they are structurally distinct from the Section 4.1 trailer
+/// block: they are still reserved by the commit builder (builder.rs) and
+/// consumed by the query engine, and letting a `--custom-trailer` override
+/// any of them would silently create ambiguity between the user's key and
+/// the built-in relationship handling.
 pub const BUILTIN_TRAILER_KEYS: &[&str] = &[
     "Constraint",
     "Rejected",
@@ -53,6 +60,9 @@ pub const BUILTIN_TRAILER_KEYS: &[&str] = &[
     "Tested",
     "Not-tested",
     "Related",
+    "Supersedes",
+    "Contradicts",
+    "Duplicates",
 ];
 
 /// Built-in trailer vocabulary per spec Section 4.1 / 7.1.

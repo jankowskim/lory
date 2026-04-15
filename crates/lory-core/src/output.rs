@@ -927,7 +927,6 @@ mod tests {
             ],
             uncovered: vec!["src/utils.rs".to_string(), "src/config.rs".to_string()],
             total_files: 4,
-            coverage_pct: 50.0,
         };
 
         let out = format_coverage_compact(&report);
@@ -964,7 +963,6 @@ mod tests {
             }],
             uncovered: vec![],
             total_files: 1,
-            coverage_pct: 100.0,
         };
 
         let out = format_coverage_compact(&report);
@@ -985,7 +983,6 @@ mod tests {
             covered: vec![],
             uncovered: vec![],
             total_files: 0,
-            coverage_pct: 0.0,
         };
 
         let out = format_coverage_compact(&report);

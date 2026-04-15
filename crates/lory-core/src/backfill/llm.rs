@@ -204,12 +204,14 @@ impl LlmProvider for AnthropicClient {
         timestamp: &str,
         author: &str,
     ) -> Result<LoryAtom, super::BackfillError> {
-        let prompt_text = prompt::format_prompt(commit_hash, timestamp, author, message, diff);
+        let user_message =
+            prompt::format_user_message(commit_hash, timestamp, author, message, diff);
 
         let body = serde_json::json!({
             "model": self.model,
             "max_tokens": 2048,
-            "messages": [{"role": "user", "content": prompt_text}]
+            "system": prompt::BACKFILL_SYSTEM_PROMPT,
+            "messages": [{"role": "user", "content": user_message}]
         });
 
         let url = format!("{}/v1/messages", self.base_url);
@@ -299,12 +301,16 @@ impl LlmProvider for OpenAIClient {
         timestamp: &str,
         author: &str,
     ) -> Result<LoryAtom, super::BackfillError> {
-        let prompt_text = prompt::format_prompt(commit_hash, timestamp, author, message, diff);
+        let user_message =
+            prompt::format_user_message(commit_hash, timestamp, author, message, diff);
 
         let body = serde_json::json!({
             "model": self.model,
             "max_tokens": 2048,
-            "messages": [{"role": "user", "content": prompt_text}]
+            "messages": [
+                {"role": "system", "content": prompt::BACKFILL_SYSTEM_PROMPT},
+                {"role": "user", "content": user_message},
+            ]
         });
 
         let url = format!("{}/v1/chat/completions", self.base_url);

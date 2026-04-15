@@ -10,12 +10,17 @@ use crate::query::engine::{QueryEngine, QueryOpts};
 use crate::review::ReviewSeverity;
 
 /// Status of a single preflight check.
+///
+/// `Err` is fieldless: the underlying error message belongs in the sibling
+/// `CheckResult::detail` field. Carrying the stringified error in both
+/// places doubled the JSON output and erased the structured error type
+/// (`Error::source()` was already unavailable after `.to_string()`).
 #[derive(Debug, Clone, Serialize)]
 pub enum CheckStatus {
     Pass,
     Warn,
     Fail,
-    Err(String),
+    Err,
     Skip(String),
 }
 
@@ -41,7 +46,7 @@ impl PreflightReport {
             && !self
                 .checks
                 .iter()
-                .any(|c| matches!(c.status, CheckStatus::Err(_)))
+                .any(|c| matches!(c.status, CheckStatus::Err))
     }
 }
 
@@ -78,7 +83,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         }
         Err(e) => checks.push(CheckResult {
             name: "validate",
-            status: CheckStatus::Err(e.to_string()),
+            status: CheckStatus::Err,
             detail: e.to_string(),
             issue_count: 0,
         }),
@@ -106,7 +111,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         }
         Err(e) => checks.push(CheckResult {
             name: "stale",
-            status: CheckStatus::Err(e.to_string()),
+            status: CheckStatus::Err,
             detail: e.to_string(),
             issue_count: 0,
         }),
@@ -136,7 +141,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         }
         Err(e) => checks.push(CheckResult {
             name: "coverage",
-            status: CheckStatus::Err(e.to_string()),
+            status: CheckStatus::Err,
             detail: e.to_string(),
             issue_count: 0,
         }),
@@ -182,7 +187,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         Err(e) => {
             checks.push(CheckResult {
                 name: "review",
-                status: CheckStatus::Err(e.to_string()),
+                status: CheckStatus::Err,
                 detail: e.to_string(),
                 issue_count: 0,
             });
@@ -217,7 +222,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         }
         Some(Err(e)) => checks.push(CheckResult {
             name: "review",
-            status: CheckStatus::Err(e.to_string()),
+            status: CheckStatus::Err,
             detail: e.to_string(),
             issue_count: 0,
         }),
@@ -358,7 +363,7 @@ mod tests {
         let report = PreflightReport {
             checks: vec![CheckResult {
                 name: "validate",
-                status: CheckStatus::Err("git error".to_string()),
+                status: CheckStatus::Err,
                 detail: "git error".to_string(),
                 issue_count: 0,
             }],
@@ -399,7 +404,7 @@ mod tests {
         // Validate should still succeed — we can walk from detached HEAD.
         let validate = report.checks.iter().find(|c| c.name == "validate").unwrap();
         assert!(
-            !matches!(validate.status, CheckStatus::Err(_)),
+            !matches!(validate.status, CheckStatus::Err),
             "validate should not Err on detached HEAD, got {:?}",
             validate.status
         );

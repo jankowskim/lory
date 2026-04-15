@@ -46,7 +46,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
                     CheckStatus::Pass => "PASS",
                     CheckStatus::Warn => "WARN",
                     CheckStatus::Fail => "FAIL",
-                    CheckStatus::Err(_) => "ERR",
+                    CheckStatus::Err => "ERR",
                     CheckStatus::Skip(_) => "SKIP",
                 };
                 println!("  [{tag}] {}: {}", c.name, c.detail);

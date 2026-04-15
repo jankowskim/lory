@@ -424,10 +424,10 @@ impl QueryEngine {
     /// **Important:** This only reports files the index knows about (i.e.,
     /// files that appear in at least one indexed commit). It cannot detect
     /// files with *no* lory context because it has no access to the full
-    /// working tree. As a result, `uncovered` is always empty and
-    /// `coverage_pct` is not set (always 0). Use the CLI `lory coverage`
-    /// command for a more complete picture that merges index data with
-    /// the repository file list.
+    /// working tree, which is why [`CoverageReport`] has no percentage
+    /// field — a ratio computed from `covered.len() / (covered.len() + 0)`
+    /// would always be 100%. Callers that want a real ratio must merge the
+    /// report with the full repository file list themselves.
     pub fn coverage(&self, path: &str) -> Result<CoverageReport, IndexError> {
         let rows = self.store.query_file_coverage(path)?;
 
@@ -454,25 +454,17 @@ impl QueryEngine {
             covered,
             uncovered: Vec::new(),
             total_files,
-            // Engine-level coverage cannot determine a meaningful percentage
-            // because it only sees indexed files. The CLI coverage command
-            // computes a real percentage by merging with the repo file list.
-            coverage_pct: 0.0,
         })
     }
 
     /// Merged coverage across multiple paths.
     ///
-    /// Calls [`coverage`](Self::coverage) for each path, deduplicates the
-    /// results, and computes `coverage_pct`.  This is the method that both
-    /// the CLI and MCP crate should use so the calculation lives in
-    /// `lory-core` (not in adapter code).
+    /// Calls [`coverage`](Self::coverage) for each path and deduplicates
+    /// the results. This is the method that both the CLI and MCP crate
+    /// should use so the calculation lives in `lory-core` (not in adapter
+    /// code).
     ///
-    /// **Limitation:** The engine only knows about indexed files, so
-    /// `uncovered` is always empty and `coverage_pct` is always 100%
-    /// (when any covered files exist) or 0%.  The CLI `lory coverage`
-    /// command produces a real percentage by merging with the repo file
-    /// list obtained via `git ls-files`.
+    /// See [`coverage`](Self::coverage) for why no percentage is reported.
     pub fn coverage_multi(&self, paths: &[&str]) -> Result<CoverageReport, IndexError> {
         let mut all_covered: Vec<FileCoverage> = Vec::new();
         let mut all_uncovered: Vec<String> = Vec::new();
@@ -504,18 +496,11 @@ impl QueryEngine {
         all_uncovered.dedup();
 
         let total_files = all_covered.len() + all_uncovered.len();
-        #[allow(clippy::cast_precision_loss)] // file counts never exceed 2^52
-        let coverage_pct = if total_files == 0 {
-            0.0
-        } else {
-            all_covered.len() as f64 / total_files as f64 * 100.0
-        };
 
         Ok(CoverageReport {
             covered: all_covered,
             uncovered: all_uncovered,
             total_files,
-            coverage_pct,
         })
     }
 }
@@ -657,22 +642,24 @@ pub struct DirectiveResult {
 
 /// Coverage report for a path.
 ///
-/// Note: When produced by [`QueryEngine::coverage`], `coverage_pct` is
-/// always 0 because the engine only sees indexed files and cannot compute
-/// a meaningful ratio. The CLI `lory coverage` command populates this
-/// field by comparing against the full repository file list.
+/// There is deliberately no percentage field. The engine only sees files
+/// that appear in the index (i.e. in some indexed commit), so it cannot
+/// enumerate uncovered files without a full working-tree listing. Any
+/// ratio computed here would degenerate to `covered/(covered + 0) = 100%`
+/// whenever the set is non-empty. Callers that want a real ratio must
+/// merge this report with `git ls-files` output themselves.
 #[derive(Debug)]
 pub struct CoverageReport {
     /// Files that have at least one associated lory atom.
     pub covered: Vec<FileCoverage>,
     /// Files under the queried path with no lory atoms.
+    ///
+    /// Always empty when produced by [`QueryEngine::coverage`] or
+    /// [`QueryEngine::coverage_multi`]; retained so adapter code that
+    /// does its own working-tree walk can populate it.
     pub uncovered: Vec<String>,
     /// Total files analyzed.
     pub total_files: usize,
-    /// Percentage of files with at least one atom (0.0-100.0).
-    /// Only meaningful when set by the CLI coverage command;
-    /// the engine-level query leaves this at 0.0.
-    pub coverage_pct: f64,
 }
 
 /// Coverage data for a single file.
@@ -1075,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn coverage_pct_is_zero_at_engine_level() {
+    fn coverage_reports_total_files_from_index() {
         let (mut engine, _dir) = test_engine_with_store();
         engine
             .store
@@ -1084,9 +1071,10 @@ mod tests {
 
         let report = engine.coverage("src/auth/").unwrap();
         assert_eq!(report.total_files, 1);
-        // Engine-level coverage_pct is always 0 because the engine cannot
-        // determine uncovered files (only the CLI can).
-        assert!((report.coverage_pct).abs() < f64::EPSILON);
+        assert!(
+            report.uncovered.is_empty(),
+            "engine never populates uncovered"
+        );
     }
 
     #[test]
@@ -1095,7 +1083,6 @@ mod tests {
         let report = engine.coverage("nonexistent/").unwrap();
         assert!(report.covered.is_empty());
         assert_eq!(report.total_files, 0);
-        assert!((report.coverage_pct).abs() < f64::EPSILON);
     }
 
     // ── coverage display ─────────────────────────────────────────────
@@ -1117,7 +1104,6 @@ mod tests {
             ],
             uncovered: vec!["src/utils/".to_string()],
             total_files: 3,
-            coverage_pct: 66.7,
         };
 
         let output = format!("{report}");
@@ -1143,7 +1129,6 @@ mod tests {
             }],
             uncovered: vec![],
             total_files: 1,
-            coverage_pct: 100.0,
         };
         let output = format!("{report}");
         assert!(
@@ -1169,7 +1154,6 @@ mod tests {
             ],
             uncovered: vec![],
             total_files: 2,
-            coverage_pct: 100.0,
         };
         let output = format!("{report}");
         assert!(
@@ -1201,11 +1185,10 @@ mod tests {
         // Should have 3 unique covered files
         assert_eq!(report.covered.len(), 3);
         assert_eq!(report.total_files, 3);
-        assert!((report.coverage_pct - 100.0).abs() < f64::EPSILON);
     }
 
     #[test]
-    fn coverage_multi_computes_pct() {
+    fn coverage_multi_reports_covered_count() {
         let (mut engine, _dir) = test_engine_with_store();
         engine
             .store
@@ -1215,8 +1198,6 @@ mod tests {
         let report = engine.coverage_multi(&["src/auth/"]).unwrap();
         assert_eq!(report.covered.len(), 1);
         assert_eq!(report.total_files, 1);
-        // With only covered files (no uncovered), pct should be 100%
-        assert!((report.coverage_pct - 100.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -1225,7 +1206,6 @@ mod tests {
         let report = engine.coverage_multi(&["nonexistent/"]).unwrap();
         assert!(report.covered.is_empty());
         assert_eq!(report.total_files, 0);
-        assert!((report.coverage_pct).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -1777,11 +1757,10 @@ mod tests {
     // ── coverage_multi — dedup edge cases ──────────────────────────
 
     #[test]
-    fn coverage_multi_empty_paths_has_zero_pct() {
+    fn coverage_multi_empty_paths_returns_empty_report() {
         let (engine, _dir) = test_engine_with_store();
         let report = engine.coverage_multi(&[]).unwrap();
         assert_eq!(report.total_files, 0);
-        assert_eq!(report.coverage_pct, 0.0);
         assert!(report.covered.is_empty());
     }
 

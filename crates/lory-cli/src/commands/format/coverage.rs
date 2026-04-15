@@ -23,28 +23,14 @@ fn format_coverage_human(report: &CoverageReport) -> String {
     let _ = writeln!(out, "{}", "═".repeat(40));
     out.push('\n');
 
+    // No percentage — the engine only enumerates indexed files, so any
+    // ratio against `total_files` would be 100% by construction. Report
+    // raw counts and let the per-file breakdown speak for itself.
     let covered_count = report.covered.len();
-    let total = report.total_files;
     let _ = writeln!(
         out,
-        "Coverage: {covered_count}/{total} files ({:.1}%)",
-        report.coverage_pct
-    );
-
-    // Visual bar
-    let bar_width = 20;
-    let filled = if total == 0 {
-        0
-    } else {
-        (covered_count * bar_width).div_ceil(total).min(bar_width)
-    };
-    let empty = bar_width - filled;
-    let _ = writeln!(
-        out,
-        "{}{} {:.1}%",
-        "█".repeat(filled),
-        "░".repeat(empty),
-        report.coverage_pct
+        "Files with decision context: {covered_count} ({} total indexed)",
+        report.total_files
     );
     out.push('\n');
 
@@ -68,7 +54,6 @@ fn format_coverage_json(report: &CoverageReport) -> String {
     let obj = serde_json::json!({
         "total_files": report.total_files,
         "covered_files": report.covered.len(),
-        "coverage_pct": report.coverage_pct,
         "covered": covered,
         "uncovered": report.uncovered,
     });
@@ -81,8 +66,8 @@ fn format_coverage_compact(report: &CoverageReport) -> String {
     let covered_count = report.covered.len();
     let _ = writeln!(
         out,
-        "coverage: {covered_count}/{} ({:.1}%)",
-        report.total_files, report.coverage_pct
+        "coverage: {covered_count}/{} files with context",
+        report.total_files
     );
     for fc in &report.covered {
         let date = fc.latest_atom.format("%Y-%m-%d");
