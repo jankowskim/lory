@@ -785,6 +785,89 @@ fn lory_commit_with_uppercase_enums() {
 }
 
 #[test]
+fn lory_commit_rate_limit_rejects_second_call() {
+    // Mutating test: fresh fixture with `.lory/config.toml` pinning the
+    // commit rate limit to 1/minute so a second `lory_commit` inside the
+    // same session is guaranteed to hit the limiter before reaching the
+    // commit machinery. Exercises lory-7c6.14 end-to-end through the
+    // MCP transport so a regression in the wiring (forgetting to acquire
+    // the limiter, reading the wrong config field, etc.) is caught
+    // alongside the unit tests in `rate_limit.rs`.
+    let fresh = setup_test_repo();
+    std::fs::create_dir_all(fresh.path().join(".lory")).expect("mkdir .lory");
+    std::fs::write(
+        fresh.path().join(".lory/config.toml"),
+        "[mcp]\ncommit_rate_limit_per_minute = 1\n",
+    )
+    .expect("write config.toml");
+
+    let mut child = start_server(fresh.path());
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
+
+    initialize_session(&mut stdin, &stdout);
+
+    // First commit — should succeed and consume the one-slot budget.
+    std::fs::write(fresh.path().join("src/auth.rs"), "fn auth() { /* v2 */ }").unwrap();
+    Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(fresh.path())
+        .output()
+        .expect("git add failed");
+    let call1 = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"first commit"}},"id":10}"#;
+    let resp1 = send_and_receive(&mut stdin, &stdout, call1);
+    assert!(
+        resp1["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Commit created"),
+        "first commit should succeed: {resp1}"
+    );
+
+    // Second commit — stage new changes so "nothing to commit" cannot
+    // reach the same error surface; the limiter must reject first.
+    std::fs::write(fresh.path().join("src/auth.rs"), "fn auth() { /* v3 */ }").unwrap();
+    Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(fresh.path())
+        .output()
+        .expect("git add failed");
+    let call2 = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"second commit"}},"id":11}"#;
+    let resp2 = send_and_receive(&mut stdin, &stdout, call2);
+
+    assert!(
+        resp2["error"].is_object(),
+        "second commit must be rejected by the limiter: {resp2}"
+    );
+    let msg = resp2["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        msg.contains("rate limit"),
+        "error message should mention rate limit, got: {msg}"
+    );
+    let data = &resp2["error"]["data"];
+    assert_eq!(
+        data["error"].as_str(),
+        Some("rate_limited"),
+        "error data should carry a rate_limited marker: {data}"
+    );
+    assert_eq!(
+        data["limit_per_minute"].as_u64(),
+        Some(1),
+        "error data should report the configured limit: {data}"
+    );
+    let retry_after = data["retry_after_seconds"]
+        .as_u64()
+        .expect("retry_after_seconds must be a u64");
+    assert!(
+        (1..=60).contains(&retry_after),
+        "retry_after_seconds should be in (0, 60]: {retry_after}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}
+
+#[test]
 fn lory_commit_rejects_invalid_enum() {
     let mut child = start_server(shared_read_only_repo());
 

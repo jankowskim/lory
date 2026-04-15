@@ -17,8 +17,11 @@
 //! - **Error messages**: Git errors are forwarded to MCP clients via
 //!   `format!("git error: {e}")`. For public-facing deployments, consider
 //!   sanitizing these to prevent leaking internal paths.
-//! - **Rate limiting**: No per-session rate limits exist on commit creation.
-//!   Apply rate limiting at the transport/proxy layer for public deployments.
+//! - **Rate limiting**: `lory_commit` has a per-session sliding-window
+//!   rate limit (default 20 commits/minute, configured via
+//!   `mcp.commit_rate_limit_per_minute` in `.lory/config.toml`). Other
+//!   tools are read-only and unlimited. For public deployments, apply
+//!   additional limits at the transport/proxy layer as defense in depth.
 //! - **TOCTOU**: Database initialization has a minor TOCTOU between
 //!   `create_dir_all` and `Connection::open` (acceptable for single-user).
 //! - **Error semantics**: `lory_preflight` returns `CallToolResult::error()`
@@ -33,6 +36,7 @@ pub mod analysis;
 pub mod author;
 pub mod params;
 pub mod query;
+pub mod rate_limit;
 pub mod review;
 
 pub(crate) use params::*;
@@ -158,6 +162,12 @@ pub struct LoryServer {
     engine: Arc<Mutex<QueryEngine>>,
     repo_root: PathBuf,
     tool_router: ToolRouter<Self>,
+    /// Per-session `lory_commit` rate limiter. See
+    /// [`rate_limit::CommitRateLimiter`] and `McpConfig`. One server
+    /// instance == one MCP session (each session spawns its own
+    /// lory-mcp child process), so this limiter is effectively
+    /// per-session without needing session-id keying.
+    commit_rate_limiter: Arc<Mutex<rate_limit::CommitRateLimiter>>,
 }
 
 impl LoryServer {
@@ -167,10 +177,16 @@ impl LoryServer {
         let (engine, repo_root) = QueryEngine::from_repo(repo_path, false)?;
         eprintln!("lory-mcp: index sync complete, server ready");
 
+        let commit_rate_limit = engine.config().mcp.commit_rate_limit_per_minute;
+        let commit_rate_limiter = Arc::new(Mutex::new(
+            rate_limit::CommitRateLimiter::new(commit_rate_limit),
+        ));
+
         Ok(Self {
             engine: Arc::new(Mutex::new(engine)),
             repo_root,
             tool_router: Self::tool_router(),
+            commit_rate_limiter,
         })
     }
 
@@ -393,6 +409,32 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<CommitParams>,
     ) -> Result<CallToolResult, McpError> {
+        // Per-session rate limit. A compromised or buggy MCP client
+        // could otherwise pollute git history with thousands of commits
+        // before the operator notices; the cap is configured via
+        // `mcp.commit_rate_limit_per_minute` in `.lory/config.toml`
+        // (default 20, set to 0 to disable). Rejection surfaces as a
+        // protocol-level error with `retry_after_seconds` in the data
+        // field so a well-behaved client can back off precisely.
+        {
+            let mut limiter = self.commit_rate_limiter.lock().map_err(|e| {
+                internal_error_with_detail("commit rate limiter lock poisoned", e)
+            })?;
+            if let Err(info) = limiter.check_and_record() {
+                return Err(McpError::invalid_request(
+                    format!(
+                        "lory_commit rate limit exceeded: max {} commits/minute per session, retry after {}s",
+                        info.limit_per_minute, info.retry_after_seconds
+                    ),
+                    Some(serde_json::json!({
+                        "error": "rate_limited",
+                        "limit_per_minute": info.limit_per_minute,
+                        "retry_after_seconds": info.retry_after_seconds,
+                    })),
+                ));
+            }
+        } // drop limiter lock before the potentially slow commit path
+
         const MAX_COMMIT_ENTRIES: usize = 100;
 
         validate_vec_len(params.constraints.as_deref(), "constraints", MAX_COMMIT_ENTRIES)?;

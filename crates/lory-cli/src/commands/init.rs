@@ -54,6 +54,11 @@ const DEFAULT_CONFIG_TOML: &str = "\
 # [llm]
 # model = \"claude-sonnet-4-6\"
 # batch_size = 10
+
+# [mcp]
+# Per-session lory_commit rate limit (sliding 60s window).
+# Set to 0 to disable. Default: 20 commits/minute.
+# commit_rate_limit_per_minute = 20
 ";
 
 /// The .cursorrules snippet for Cursor integration.

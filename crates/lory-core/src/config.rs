@@ -51,6 +51,40 @@ pub struct LoryConfig {
     /// Backfill / LLM settings
     #[serde(default)]
     pub llm: LlmConfig,
+
+    /// MCP server settings (rate limiting, etc.)
+    #[serde(default)]
+    pub mcp: McpConfig,
+}
+
+/// MCP server configuration.
+///
+/// Only surfaces settings that belong to the MCP transport layer itself.
+/// Query defaults live in [`QueryConfig`]; LLM credentials live in
+/// [`LlmConfig`]. This struct is read by `lory-mcp` at server startup.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpConfig {
+    /// Maximum number of `lory_commit` calls an MCP session may perform
+    /// per rolling 60-second window. Requests beyond the limit are
+    /// rejected with an MCP error carrying a retry-after hint; the tool
+    /// does not queue or delay.
+    ///
+    /// Per-session means "per lory-mcp process", since each MCP session
+    /// today maps to one child process. State is not shared across
+    /// sessions. Set to `0` to disable rate limiting entirely.
+    ///
+    /// Default: 20 commits/minute. Closes lory-7c6.14.
+    #[serde(default = "default_commit_rate_limit_per_minute")]
+    pub commit_rate_limit_per_minute: u32,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        Self {
+            commit_rate_limit_per_minute: default_commit_rate_limit_per_minute(),
+        }
+    }
 }
 
 /// Index behavior settings. See spec Section 12.2.
@@ -237,6 +271,9 @@ fn default_model() -> String {
 }
 fn default_batch_size() -> u32 {
     10
+}
+fn default_commit_rate_limit_per_minute() -> u32 {
+    20
 }
 
 /// Load configuration from `.lory/config.toml`, falling back to defaults.
