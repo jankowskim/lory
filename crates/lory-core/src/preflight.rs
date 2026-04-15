@@ -142,29 +142,43 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         }),
     }
 
-    // 4. Review — check staged changes first, fall back to branch diff
+    // 4. Review — check staged changes first, fall back to branch diff.
+    //
+    // `skip_reason` distinguishes the two cases that previously both
+    // surfaced as "no staged or branch changes": (a) there genuinely
+    // are no changes, vs (b) a git operation (auto_merge_base or
+    // diff_between) failed, e.g. on a shallow clone with no merge
+    // base. The latter could mask constraint violations in the branch
+    // diff, so the user now sees an explicit reason for the skip.
+    let mut skip_reason: Option<String> =
+        Some("no staged or branch changes".to_string());
     let review_result = match parser.diff_staged() {
-        Ok(staged) if !staged.file_diffs.is_empty() => Some(crate::review::checker::run_review(
-            engine, &staged, "HEAD", "staged",
-        )),
-        Ok(_) => parser
+        Ok(staged) if !staged.file_diffs.is_empty() => {
+            skip_reason = None;
+            Some(crate::review::checker::run_review(
+                engine, &staged, "HEAD", "staged",
+            ))
+        }
+        Ok(_) => match parser
             .auto_merge_base()
-            .map_err(|e| {
-                tracing::debug!("auto_merge_base failed, skipping review: {e}");
-                e
-            })
-            .ok()
-            .and_then(|base| {
-                parser
-                    .diff_between(&base, "HEAD")
-                    .map_err(|e| {
-                        tracing::debug!("diff_between failed, skipping review: {e}");
-                        e
-                    })
-                    .ok()
-            })
-            .filter(|d| !d.file_diffs.is_empty())
-            .map(|d| crate::review::checker::run_review(engine, &d, "merge-base", "HEAD")),
+            .and_then(|base| parser.diff_between(&base, "HEAD"))
+        {
+            Ok(d) if !d.file_diffs.is_empty() => {
+                skip_reason = None;
+                Some(crate::review::checker::run_review(
+                    engine,
+                    &d,
+                    "merge-base",
+                    "HEAD",
+                ))
+            }
+            Ok(_) => None, // genuinely no changes — keep default skip_reason
+            Err(e) => {
+                tracing::debug!("branch diff unavailable, skipping review: {e}");
+                skip_reason = Some(format!("could not compute branch diff: {e}"));
+                None
+            }
+        },
         Err(e) => {
             checks.push(CheckResult {
                 name: "review",
@@ -172,6 +186,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
                 detail: e.to_string(),
                 issue_count: 0,
             });
+            skip_reason = None;
             None
         }
     };
@@ -206,15 +221,17 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
             detail: e.to_string(),
             issue_count: 0,
         }),
-        None if !checks.iter().any(|c| c.name == "review") => {
-            checks.push(CheckResult {
-                name: "review",
-                status: CheckStatus::Skip("no staged or branch changes".to_string()),
-                detail: "no staged or branch changes".to_string(),
-                issue_count: 0,
-            });
+        None => {
+            if let Some(reason) = skip_reason {
+                checks.push(CheckResult {
+                    name: "review",
+                    status: CheckStatus::Skip(reason.clone()),
+                    detail: reason,
+                    issue_count: 0,
+                });
+            }
+            // else: error already pushed above
         }
-        None => {} // error already pushed
     }
 
     PreflightReport {

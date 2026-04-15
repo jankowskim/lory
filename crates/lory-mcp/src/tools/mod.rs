@@ -94,9 +94,39 @@ fn validate_vec_len<T>(
 /// detail (which may contain filesystem paths, git repo metadata, or SQL
 /// query fragments) to MCP clients. The full error is logged via
 /// `tracing::error!` for operator visibility.
+///
+/// Use this variant for errors that could come from git or the index layer.
+/// For errors known to be non-sensitive (mutex poisoning, JSON serialization
+/// of our own structures), use [`internal_error_with_detail`] so MCP clients
+/// see something actionable instead of a static label.
 fn internal_error(context: &'static str, err: impl std::fmt::Display) -> McpError {
     tracing::error!(error = %err, context, "mcp tool internal error");
     McpError::internal_error(context, None)
+}
+
+/// Same as [`internal_error`] but includes the error's `Display` output as
+/// JSON-RPC `data`. Only use this when the error surface is provably free of
+/// filesystem paths or SQL fragments — e.g. `serde_json::Error` on our own
+/// structs, or `PoisonError` from an internal mutex.
+fn internal_error_with_detail(context: &'static str, err: impl std::fmt::Display) -> McpError {
+    tracing::error!(error = %err, context, "mcp tool internal error");
+    McpError::internal_error(context, Some(serde_json::json!({ "detail": err.to_string() })))
+}
+
+/// Reject `max_tokens == 0` and `max_tokens > 32_000` with a consistent
+/// error message. `lory_context` used to be the only tool that validated
+/// the bound, while `lory_constraints`, `lory_rejected`, and `lory_directives`
+/// silently passed the raw value to `apply_token_budget`, where `0` produced
+/// only a truncation notice instead of a proper error.
+fn validate_max_tokens(max_tokens: Option<u32>) -> Result<(), McpError> {
+    match max_tokens {
+        Some(0) => Err(McpError::invalid_params("max_tokens must be >= 1", None)),
+        Some(t) if t > 32_000 => Err(McpError::invalid_params(
+            format!("max_tokens must be <= 32000, got {t}"),
+            None,
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Apply a token budget to a `CallToolResult` by truncating its text content.
@@ -148,7 +178,7 @@ impl LoryServer {
     fn lock_engine(&self) -> Result<std::sync::MutexGuard<'_, QueryEngine>, McpError> {
         self.engine
             .lock()
-            .map_err(|e| internal_error("engine lock poisoned", e))
+            .map_err(|e| internal_error_with_detail("engine lock poisoned", e))
     }
 
     /// Acquire the engine lock and run a query, mapping errors to MCP errors.
@@ -178,17 +208,7 @@ impl LoryServer {
             return Err(McpError::invalid_params("path must not be empty", None));
         }
         let since_dt = query::parse_since(params.since.as_deref())?;
-        if let Some(0) = params.max_tokens {
-            return Err(McpError::invalid_params("max_tokens must be >= 1", None));
-        }
-        if let Some(t) = params.max_tokens
-            && t > 32_000
-        {
-            return Err(McpError::invalid_params(
-                format!("max_tokens must be <= 32000, got {t}"),
-                None,
-            ));
-        }
+        validate_max_tokens(params.max_tokens)?;
         let max_tokens = params.max_tokens;
         let opts = lory_core::query::engine::QueryOpts {
             max_tokens,
@@ -210,6 +230,7 @@ impl LoryServer {
         if params.path.trim().is_empty() {
             return Err(McpError::invalid_params("path must not be empty", None));
         }
+        validate_max_tokens(params.max_tokens)?;
         let since_dt = query::parse_since(params.since.as_deref())?;
         let results = self.with_engine(|e| {
             e.constraints(
@@ -246,6 +267,7 @@ impl LoryServer {
                 None,
             ));
         }
+        validate_max_tokens(params.max_tokens)?;
         let since_dt = query::parse_since(params.since.as_deref())?;
         let results =
             self.with_engine(|e| e.rejected(&params.path, params.keyword.as_deref(), since_dt))?;
@@ -269,6 +291,7 @@ impl LoryServer {
         if params.path.trim().is_empty() {
             return Err(McpError::invalid_params("path must not be empty", None));
         }
+        validate_max_tokens(params.max_tokens)?;
         let since_dt = query::parse_since(params.since.as_deref())?;
         let results = self.with_engine(|e| e.directives(&params.path, since_dt))?;
         let mut result = query::format_directives_result(results, &params.path)?;
@@ -458,14 +481,14 @@ impl LoryServer {
         // still receives the structured report.
         if params.strict.unwrap_or(false) && !report.passed() {
             let json = serde_json::to_string_pretty(&report)
-                .map_err(|e| internal_error("serialization error", e))?;
+                .map_err(|e| internal_error_with_detail("serialization error", e))?;
             return Ok(CallToolResult::error(vec![rmcp::model::Content::text(
                 json,
             )]));
         }
 
         let json = serde_json::to_string_pretty(&report)
-            .map_err(|e| internal_error("serialization error", e))?;
+            .map_err(|e| internal_error_with_detail("serialization error", e))?;
         Ok(CallToolResult::success(vec![rmcp::model::Content::text(
             json,
         )]))
@@ -534,7 +557,7 @@ impl LoryServer {
         let mut output = String::new();
         for sa in atoms {
             lory_core::export::format_atom(&mut output, sa, format, trailer_filter)
-                .map_err(|e| internal_error("JSON serialization failed", e))?;
+                .map_err(|e| internal_error_with_detail("JSON serialization failed", e))?;
         }
 
         let mut content = vec![rmcp::model::Content::text(output.trim_end().to_string())];

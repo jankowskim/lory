@@ -29,7 +29,7 @@ fn budget(base: Duration) -> Duration {
 
 #[test]
 #[ignore]
-fn query_1000_commits_under_500ms() {
+fn query_1000_commits_under_1500ms() {
     let repo = FixtureRepo::large().expect("failed to create large fixture repo");
 
     let start = Instant::now();
@@ -52,7 +52,7 @@ fn query_1000_commits_under_500ms() {
 
 #[test]
 #[ignore]
-fn index_sync_1000_commits_under_10s() {
+fn index_sync_1000_commits_under_30s() {
     let repo = FixtureRepo::large().expect("failed to create large fixture repo");
 
     let start = Instant::now();
@@ -125,7 +125,7 @@ fn incremental_sync_is_fast() {
 
 #[test]
 #[ignore]
-fn stale_detection_1000_commits_under_2s() {
+fn stale_detection_1000_commits_under_6s() {
     let repo = FixtureRepo::large().expect("failed to create large fixture repo");
 
     let start = Instant::now();

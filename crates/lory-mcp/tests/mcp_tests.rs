@@ -352,33 +352,35 @@ fn setup_test_repo() -> tempfile::TempDir {
 /// reuse the same sequence without duplicating the subprocess calls and
 /// the commit message string.
 fn populate_fixture_repo(path: &Path) {
-    Command::new("git")
-        .args(["init"])
-        .current_dir(path)
-        .output()
-        .expect("git init failed");
+    // Each helper must check `status.success()`, not just `.expect()` —
+    // the latter only catches spawn failure. A missing git identity on
+    // a CI runner would otherwise produce a silently broken fixture and
+    // mask real MCP test failures. Mirrors `run_git` in the CLI tests.
+    let run = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(path)
+            .output()
+            .unwrap_or_else(|e| panic!("failed to spawn `git {}`: {e}", args.join(" ")));
+        assert!(
+            output.status.success(),
+            "`git {}` exited with {}: stdout={} stderr={}",
+            args.join(" "),
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    };
 
-    Command::new("git")
-        .args(["config", "user.email", "test@test.com"])
-        .current_dir(path)
-        .output()
-        .expect("git config failed");
-
-    Command::new("git")
-        .args(["config", "user.name", "Test"])
-        .current_dir(path)
-        .output()
-        .expect("git config failed");
+    run(&["init"]);
+    run(&["config", "user.email", "test@test.com"]);
+    run(&["config", "user.name", "Test"]);
 
     // Create a file and a lory-enriched commit
     std::fs::create_dir_all(path.join("src")).unwrap();
     std::fs::write(path.join("src/auth.rs"), "fn auth() {}").unwrap();
 
-    Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(path)
-        .output()
-        .expect("git add failed");
+    run(&["add", "-A"]);
 
     // Trailers use Lory vocabulary keys (spec Section 4.1):
     // Constraint, Rejected, Directive, Confidence, Scope-risk, Reversibility
@@ -392,11 +394,7 @@ Confidence: high
 Scope-risk: moderate
 Reversibility: migration-needed";
 
-    Command::new("git")
-        .args(["commit", "-m", commit_msg])
-        .current_dir(path)
-        .output()
-        .expect("git commit failed");
+    run(&["commit", "-m", commit_msg]);
 }
 
 /// Return the path to a single fixture repo shared across every

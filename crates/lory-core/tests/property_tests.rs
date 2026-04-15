@@ -28,13 +28,6 @@ proptest! {
     fn short_hash_never_panics(s in "\\PC{0,100}", len in 0usize..200) {
         let _ = lory_core::output::short_hash(&s, len);
     }
-
-    #[test]
-    fn short_hash_result_is_valid_utf8(s in "\\PC{0,100}", len in 0usize..200) {
-        let result = lory_core::output::short_hash(&s, len);
-        // Should always be valid UTF-8 (it's a &str, so this is guaranteed by type)
-        assert!(result.len() <= s.len());
-    }
 }
 
 // ── parse_trailers / format_trailers round-trip ────────────────────

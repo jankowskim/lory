@@ -153,40 +153,30 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
                 .into());
             }
         };
-        let write_err = |e: std::io::Error| {
+        // Match the AGENTS.md / CLAUDE.md path: delegate to the shared
+        // marker-replacement helper so a file with only `# lory:begin`
+        // (missing `# lory:end`) falls back to appending instead of
+        // silently discarding everything after the begin marker.
+        let had_markers =
+            existing.contains("# lory:begin") && existing.contains("# lory:end");
+        let was_empty = existing.is_empty();
+
+        let content = lory_core::init::replace_markdown_section(
+            &existing,
+            "# lory:begin",
+            "# lory:end",
+            CURSORRULES_SNIPPET,
+        );
+        std::fs::write(&cursorrules_path, content).map_err(|e| {
             lory_core::index::IndexError::io(&cursorrules_path, "write_cursorrules", e)
-        };
-        if existing.contains("# lory:begin") {
-            // Replace existing marker-delimited section in place (idempotent).
-            let before = existing
-                .find("# lory:begin")
-                .map(|i| &existing[..i])
-                .unwrap_or("");
-            let after = existing
-                .find("# lory:end")
-                .and_then(|i| existing[i..].find('\n').map(|nl| &existing[i + nl + 1..]))
-                .unwrap_or("");
-            let mut content = before.to_string();
-            content.push_str(CURSORRULES_SNIPPET);
-            content.push_str(after);
-            std::fs::write(&cursorrules_path, content).map_err(write_err)?;
-            if !quiet {
-                println!("Updated Lory section in .cursorrules.");
-            }
-        } else if existing.is_empty() {
-            std::fs::write(&cursorrules_path, CURSORRULES_SNIPPET).map_err(write_err)?;
-            if !quiet {
+        })?;
+
+        if !quiet {
+            if was_empty {
                 println!("Created .cursorrules with Lory integration snippet.");
-            }
-        } else {
-            let mut content = existing;
-            if !content.ends_with('\n') {
-                content.push('\n');
-            }
-            content.push('\n');
-            content.push_str(CURSORRULES_SNIPPET);
-            std::fs::write(&cursorrules_path, content).map_err(write_err)?;
-            if !quiet {
+            } else if had_markers {
+                println!("Updated Lory section in .cursorrules.");
+            } else {
                 println!("Appended Lory section to .cursorrules.");
             }
         }
