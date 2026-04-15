@@ -230,9 +230,9 @@ impl BackfillEngine {
                 Ok::<_, super::BackfillError>(map)
             })
             .await
-            .map_err(|e| super::BackfillError::TaskJoin {
-                context: "batch diff".to_string(),
-                message: e.to_string(),
+            .map_err(|source| super::BackfillError::TaskJoin {
+                context: "batch diff",
+                source,
             })??
         };
 
@@ -310,9 +310,9 @@ impl BackfillEngine {
                 Ok::<_, super::BackfillError>(())
             })
             .await
-            .map_err(|e| super::BackfillError::TaskJoin {
-                context: "batch note write".to_string(),
-                message: e.to_string(),
+            .map_err(|source| super::BackfillError::TaskJoin {
+                context: "batch note write",
+                source,
             })??;
         }
 
@@ -327,9 +327,9 @@ impl BackfillEngine {
                 sync.ensure_current()
             })
             .await
-            .map_err(|e| super::BackfillError::TaskJoin {
-                context: "index sync".to_string(),
-                message: e.to_string(),
+            .map_err(|source| super::BackfillError::TaskJoin {
+                context: "index sync",
+                source,
             })?;
 
             if let Err(e) = sync_result {

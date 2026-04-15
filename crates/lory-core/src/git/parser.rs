@@ -133,13 +133,20 @@ impl GitParser {
     ///
     /// # Errors
     ///
-    /// Returns [`super::GitError`] if a git2 operation fails, or if the
-    /// `on_chunk` callback returns an error.
-    pub fn walk_all_chunked(
+    /// The callback's error type `E` is free so that callers whose chunk
+    /// handler produces e.g. `IndexError` can surface it without coercing
+    /// it through a `GitError::Internal(String)` hop (lory-7c6.21). The
+    /// bound `E: From<GitError>` means this function's internal git2
+    /// failures reach the caller as the same `E`, so the chain stays
+    /// intact either way.
+    pub fn walk_all_chunked<E>(
         &self,
         chunk_size: usize,
-        mut on_chunk: impl FnMut(Vec<LoryAtom>) -> Result<(), super::GitError>,
-    ) -> Result<(), super::GitError> {
+        mut on_chunk: impl FnMut(Vec<LoryAtom>) -> Result<(), E>,
+    ) -> Result<(), E>
+    where
+        E: From<super::GitError>,
+    {
         self.walk_revwalk_chunked(None, None, None, false, chunk_size, &mut on_chunk)
     }
 
@@ -489,7 +496,7 @@ impl GitParser {
         include_unannotated: bool,
     ) -> Result<Vec<LoryAtom>, super::GitError> {
         let mut all = Vec::new();
-        self.walk_revwalk_chunked(
+        self.walk_revwalk_chunked::<super::GitError>(
             hide_oid,
             filter_path,
             max_atoms,
@@ -508,32 +515,52 @@ impl GitParser {
     /// Instead of collecting all atoms into a single `Vec`, this method
     /// accumulates up to `chunk_size` atoms and then calls `on_chunk` with
     /// each batch. This bounds peak memory to O(chunk_size) atoms.
+    ///
+    /// The callback error type `E` is generic over any error that `GitError`
+    /// can be converted into, so callers that need to surface their own
+    /// domain errors (e.g. `IndexError` during a full-scan sync) do not
+    /// have to round-trip through `GitError::Internal(String)`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn walk_revwalk_chunked(
+    pub(crate) fn walk_revwalk_chunked<E>(
         &self,
         hide_oid: Option<Oid>,
         filter_path: Option<&Path>,
         max_atoms: Option<usize>,
         include_unannotated: bool,
         chunk_size: usize,
-        on_chunk: &mut impl FnMut(Vec<LoryAtom>) -> Result<(), super::GitError>,
-    ) -> Result<(), super::GitError> {
+        on_chunk: &mut impl FnMut(Vec<LoryAtom>) -> Result<(), E>,
+    ) -> Result<(), E>
+    where
+        E: From<super::GitError>,
+    {
+        // Local shorthand: lift a `git2::Error` into `E` via `GitError`.
+        // The bound `E: From<GitError>` plus the existing
+        // `GitError: From<git2::Error>` (`#[from]`) chain gives us the
+        // full conversion in one hop per call site.
+        fn g2e<E: From<super::GitError>>(e: git2::Error) -> E {
+            super::GitError::from(e).into()
+        }
+
         // Handle empty repos (no HEAD).
         let head = match self.repo.head() {
             Ok(h) => h,
             Err(e) if e.code() == git2::ErrorCode::UnbornBranch => return Ok(()),
-            Err(e) => return Err(super::GitError::Git2(e)),
+            Err(e) => return Err(g2e(e)),
         };
 
-        let mut revwalk = self.repo.revwalk()?;
-        revwalk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
-        revwalk.push(
-            head.target()
-                .ok_or_else(|| super::GitError::CommitNotFound("HEAD".to_string()))?,
-        )?;
+        let mut revwalk = self.repo.revwalk().map_err(g2e::<E>)?;
+        revwalk
+            .set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+            .map_err(g2e::<E>)?;
+        revwalk
+            .push(
+                head.target()
+                    .ok_or_else(|| super::GitError::CommitNotFound("HEAD".to_string()))?,
+            )
+            .map_err(g2e::<E>)?;
 
         if let Some(oid) = hide_oid {
-            revwalk.hide(oid)?;
+            revwalk.hide(oid).map_err(g2e::<E>)?;
         }
 
         let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
@@ -564,8 +591,8 @@ impl GitParser {
         let mut total_emitted: usize = 0;
 
         for oid_result in revwalk {
-            let oid = oid_result?;
-            let commit = self.repo.find_commit(oid)?;
+            let oid = oid_result.map_err(g2e::<E>)?;
+            let commit = self.repo.find_commit(oid).map_err(g2e::<E>)?;
 
             let message = commit.message().unwrap_or("");
             let trailers = crate::trailer::parse_trailers(message);

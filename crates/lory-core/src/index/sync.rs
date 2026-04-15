@@ -92,13 +92,17 @@ impl IndexSync {
         // Process atoms in chunks to bound peak memory.
         // We need to move `store` out temporarily because the closure
         // borrows it mutably while `parser` is also borrowed.
+        //
+        // `walk_all_chunked` is generic over the callback's error type
+        // (bound `E: From<GitError>`), so the closure returns
+        // `IndexError` directly — no round-trip through
+        // `GitError::Internal(String)` that used to erase the structured
+        // fields of `IndexError::Sqlite` / `IndexError::SyncError`.
         let store = &mut self.store;
         self.parser
-            .walk_all_chunked(Self::FULL_SCAN_CHUNK_SIZE, |chunk| {
+            .walk_all_chunked::<super::IndexError>(Self::FULL_SCAN_CHUNK_SIZE, |chunk| {
                 atoms_added += chunk.len();
-                store
-                    .insert_atoms(&chunk)
-                    .map_err(|e| crate::git::GitError::Internal(e.to_string()))
+                store.insert_atoms(&chunk)
             })?;
 
         // Update sync state once after all chunks are processed.

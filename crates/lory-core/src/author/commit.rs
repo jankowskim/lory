@@ -67,26 +67,45 @@ pub enum CommitError {
     #[error("invalid path: {0}")]
     InvalidPath(String),
 
+    #[error("repository not found: {0}")]
+    RepoNotFound(String),
+
+    #[error("commit not found: {0}")]
+    CommitNotFound(String),
+
+    #[error("operation requires a working tree, but repo is bare")]
+    NotAWorkTree,
+
+    #[error("invalid git ref: {0}")]
+    InvalidRef(String),
+
+    #[error("internal git error: {0}")]
+    InternalGit(String),
+
     /// Stdin input to `lory commit --from-json -` exceeded the
     /// [`MAX_STDIN_SIZE`] byte limit before anything else had a chance
     /// to validate it. Carries both the limit and the (truncated) size
     /// so operators can see how far over they went.
     #[error("stdin input exceeds {limit} byte limit")]
     StdinTooLarge { limit: usize },
-
-    #[error("{0}")]
-    Other(String),
 }
 
 impl From<crate::git::GitError> for CommitError {
     fn from(err: crate::git::GitError) -> Self {
+        // Exhaustive mapping — no more String-erasing catchall. If a new
+        // `GitError` variant lands, the compiler flags this match so the
+        // author is forced to decide how the CLI should present it.
         match err {
             crate::git::GitError::NothingToCommit => CommitError::NothingToCommit,
             crate::git::GitError::InvalidPath(msg) => CommitError::InvalidPath(msg),
             crate::git::GitError::Git2(e) => CommitError::Git(e),
             crate::git::GitError::Io(e) => CommitError::Io(e),
             crate::git::GitError::Builder(e) => CommitError::Builder(e),
-            other => CommitError::Other(other.to_string()),
+            crate::git::GitError::RepoNotFound(msg) => CommitError::RepoNotFound(msg),
+            crate::git::GitError::CommitNotFound(msg) => CommitError::CommitNotFound(msg),
+            crate::git::GitError::NotAWorkTree => CommitError::NotAWorkTree,
+            crate::git::GitError::InvalidRef(msg) => CommitError::InvalidRef(msg),
+            crate::git::GitError::Internal(msg) => CommitError::InternalGit(msg),
         }
     }
 }

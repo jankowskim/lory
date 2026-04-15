@@ -31,6 +31,15 @@ pub enum BackfillError {
     #[error("failed to parse LLM response for {context}: {message}")]
     Parse { context: String, message: String },
 
-    #[error("background task failed ({context}): {message}")]
-    TaskJoin { context: String, message: String },
+    /// A `tokio::spawn_blocking` task failed to join. Storing the
+    /// `JoinError` directly (rather than `.to_string()`-ing it) preserves
+    /// the `is_panic()` / `is_cancelled()` distinction so operators can
+    /// tell a backfill bug (panic in the spawned closure) from a normal
+    /// task cancellation.
+    #[error("background task failed ({context}): {source}")]
+    TaskJoin {
+        context: &'static str,
+        #[source]
+        source: tokio::task::JoinError,
+    },
 }
