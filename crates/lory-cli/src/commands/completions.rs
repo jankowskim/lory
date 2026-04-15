@@ -1,6 +1,6 @@
 //! `lory completions` — generate shell completions.
 //!
-//! Outputs shell completion scripts for bash, zsh, or fish to stdout.
+//! Outputs shell completion scripts for bash, zsh, fish, elvish, or powershell to stdout.
 
 use clap::CommandFactory;
 use clap_complete::{Shell, generate};

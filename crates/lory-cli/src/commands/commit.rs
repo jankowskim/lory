@@ -97,7 +97,7 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
 
     // Create the commit
     let oid = commit::create_commit(&repo_root, &message, None)?;
-    eprintln!("Created commit {}", &oid[..7.min(oid.len())]);
+    eprintln!("Created commit {}", lory_core::output::short_hash(&oid, 7));
 
     Ok(())
 }

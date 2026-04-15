@@ -22,6 +22,7 @@
 10. [Stale Detection Algorithm](#10-stale-detection-algorithm)
 11. [Relevance Scoring](#11-relevance-scoring)
 12. [Configuration](#12-configuration)
+13. [AGENTS.md Integration](#13-agentsmd-integration)
 
 ---
 

@@ -163,7 +163,7 @@ fn check_index(
         Ok(Some(state)) => {
             let head = parser.and_then(|p| p.head_commit_hash().ok()).flatten();
             let is_current = head.as_ref().is_some_and(|h| *h == state.last_commit);
-            let short = &state.last_commit[..7.min(state.last_commit.len())];
+            let short = lory_core::output::short_hash(&state.last_commit, 7);
             if is_current {
                 checks.push(Check {
                     name: "Index",

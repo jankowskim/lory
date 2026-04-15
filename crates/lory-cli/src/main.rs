@@ -58,7 +58,7 @@ pub enum Commands {
     Export(commands::export::Args),
     /// Combined pre-PR check (validate + stale + coverage + review)
     Preflight(commands::preflight::Args),
-    /// Generate shell completions for bash, zsh, or fish
+    /// Generate shell completions for bash, zsh, fish, elvish, or powershell
     Completions(commands::completions::Args),
 }
 

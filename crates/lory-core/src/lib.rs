@@ -18,6 +18,10 @@
 //! - [`backfill`] — LLM-powered backfill engine (Layer C: Backfill Engine)
 //! - [`config`] — Configuration loading and defaults
 //! - [`output`] — Output formatting and sanitization
+//! - [`date`] — Date parsing for `--since` and `--older-than-days` flags
+//! - [`export`] — JSONL and human-readable export formatting
+//! - [`init`] — Repository initialization (manifest, AGENTS.md, CLAUDE.md)
+//! - [`preflight`] — Combined pre-PR quality gate
 
 #![allow(clippy::missing_errors_doc)]
 #![allow(clippy::missing_panics_doc)]
