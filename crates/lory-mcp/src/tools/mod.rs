@@ -653,3 +653,112 @@ impl ServerHandler for LoryServer {
             )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for the MCP helper functions (lory-b382). Previously
+    //! `validate_path`, `validate_vec_len`, and friends were only
+    //! exercised via the mcp_tests.rs integration suite, which spawns
+    //! a subprocess and communicates via JSON-RPC — so any regression
+    //! surfaced as an opaque rmcp error string rather than a focused
+    //! failure on the helper under test.
+    use super::*;
+
+    // ── validate_path ─────────────────────────────────────────────────
+
+    #[test]
+    fn validate_path_accepts_relative_paths() {
+        assert!(validate_path("src/auth.rs").is_ok());
+        assert!(validate_path("src/").is_ok());
+        assert!(validate_path("deeply/nested/path/file.rs").is_ok());
+        assert!(validate_path("a").is_ok());
+    }
+
+    #[test]
+    fn validate_path_accepts_empty_and_dot_for_whole_repo_semantics() {
+        // `lory_stale`, `lory_coverage`, `lory_export` accept `Some("")`
+        // and `Some(".")` to mean "whole repo". The four required-path
+        // tools (lory_context etc.) layer empty-string rejection on top
+        // via `validate_query_prelude` (lory-0mkc). Keep the low-level
+        // validator permissive so both policies can coexist.
+        assert!(validate_path("").is_ok());
+        assert!(validate_path(".").is_ok());
+    }
+
+    #[test]
+    fn validate_path_rejects_parent_traversal() {
+        assert!(validate_path("..").is_err());
+        assert!(validate_path("../etc/passwd").is_err());
+        assert!(validate_path("src/../../etc").is_err());
+    }
+
+    #[test]
+    fn validate_path_rejects_absolute_paths() {
+        assert!(validate_path("/etc/passwd").is_err());
+        assert!(validate_path("/").is_err());
+    }
+
+    #[test]
+    fn validate_path_rejects_null_bytes() {
+        // The NUL-byte rejection guards against C-FFI truncation —
+        // rusqlite and git2 pass paths through C strings which cut off
+        // at the first \0, so a path like "safe\0/../etc/passwd" would
+        // otherwise pass the `..` check while the C layer sees "safe".
+        assert!(validate_path("safe\0/../etc").is_err());
+        assert!(validate_path("file\0name").is_err());
+    }
+
+    // ── validate_vec_len ──────────────────────────────────────────────
+
+    #[test]
+    fn validate_vec_len_accepts_none() {
+        let empty: Option<&[String]> = None;
+        assert!(validate_vec_len(empty, "constraints", 100).is_ok());
+    }
+
+    #[test]
+    fn validate_vec_len_accepts_empty_vec() {
+        let v: Vec<String> = vec![];
+        assert!(validate_vec_len(Some(&v[..]), "constraints", 100).is_ok());
+    }
+
+    #[test]
+    fn validate_vec_len_accepts_at_max() {
+        let v: Vec<String> = (0..100).map(|i| i.to_string()).collect();
+        assert!(
+            validate_vec_len(Some(&v[..]), "constraints", 100).is_ok(),
+            "len == max must be accepted (boundary inclusive)"
+        );
+    }
+
+    #[test]
+    fn validate_vec_len_rejects_over_max() {
+        let v: Vec<String> = (0..101).map(|i| i.to_string()).collect();
+        let result = validate_vec_len(Some(&v[..]), "constraints", 100);
+        assert!(
+            result.is_err(),
+            "len == max + 1 must be rejected (boundary exclusive on max+1)"
+        );
+    }
+
+    // ── validate_max_tokens ───────────────────────────────────────────
+
+    #[test]
+    fn validate_max_tokens_accepts_valid_range() {
+        assert!(validate_max_tokens(None).is_ok());
+        assert!(validate_max_tokens(Some(1)).is_ok());
+        assert!(validate_max_tokens(Some(4000)).is_ok());
+        assert!(validate_max_tokens(Some(32_000)).is_ok());
+    }
+
+    #[test]
+    fn validate_max_tokens_rejects_zero() {
+        assert!(validate_max_tokens(Some(0)).is_err());
+    }
+
+    #[test]
+    fn validate_max_tokens_rejects_over_cap() {
+        assert!(validate_max_tokens(Some(32_001)).is_err());
+        assert!(validate_max_tokens(Some(u32::MAX)).is_err());
+    }
+}

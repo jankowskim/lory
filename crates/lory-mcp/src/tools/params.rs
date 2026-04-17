@@ -236,3 +236,120 @@ pub struct ExportParams {
     /// Filter by trailer type: "constraint", "rejection", "directive" (default: all)
     pub trailer_type: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for the parameter newtype deserializers. Previously the
+    //! only coverage for these came from black-box MCP integration tests
+    //! that spawned a subprocess and exercised them through JSON-RPC
+    //! framing — so a regression in, say, case-insensitive parsing of
+    //! `Confidence` would surface as a hard-to-read rmcp error string
+    //! instead of a focused unit-test failure (lory-b382).
+    use super::*;
+
+    // ── ConfidenceParam ───────────────────────────────────────────────
+
+    #[test]
+    fn confidence_param_accepts_canonical_values() {
+        let low: ConfidenceParam = serde_json::from_str("\"low\"").unwrap();
+        let medium: ConfidenceParam = serde_json::from_str("\"medium\"").unwrap();
+        let high: ConfidenceParam = serde_json::from_str("\"high\"").unwrap();
+        assert!(matches!(low.0, Confidence::Low));
+        assert!(matches!(medium.0, Confidence::Medium));
+        assert!(matches!(high.0, Confidence::High));
+    }
+
+    #[test]
+    fn confidence_param_is_case_insensitive() {
+        let upper: ConfidenceParam = serde_json::from_str("\"HIGH\"").unwrap();
+        let mixed: ConfidenceParam = serde_json::from_str("\"Medium\"").unwrap();
+        assert!(matches!(upper.0, Confidence::High));
+        assert!(matches!(mixed.0, Confidence::Medium));
+    }
+
+    #[test]
+    fn confidence_param_rejects_unknown_values() {
+        let result: Result<ConfidenceParam, _> = serde_json::from_str("\"maybe\"");
+        assert!(result.is_err(), "`maybe` must be rejected");
+        let result: Result<ConfidenceParam, _> = serde_json::from_str("\"very-high\"");
+        assert!(result.is_err(), "`very-high` must be rejected");
+    }
+
+    #[test]
+    fn confidence_param_rejects_empty_string() {
+        let result: Result<ConfidenceParam, _> = serde_json::from_str("\"\"");
+        assert!(result.is_err(), "empty string must be rejected");
+    }
+
+    #[test]
+    fn confidence_param_rejects_non_string_types() {
+        // Numeric 5 is not a valid confidence value — must fail at the
+        // deserializer level before FromStr is ever called.
+        let result: Result<ConfidenceParam, _> = serde_json::from_str("5");
+        assert!(result.is_err(), "numeric values must be rejected");
+        let result: Result<ConfidenceParam, _> = serde_json::from_str("null");
+        assert!(result.is_err(), "null must be rejected");
+    }
+
+    // ── ScopeRiskParam ────────────────────────────────────────────────
+
+    #[test]
+    fn scope_risk_param_accepts_canonical_values() {
+        let narrow: ScopeRiskParam = serde_json::from_str("\"narrow\"").unwrap();
+        let moderate: ScopeRiskParam = serde_json::from_str("\"moderate\"").unwrap();
+        let wide: ScopeRiskParam = serde_json::from_str("\"wide\"").unwrap();
+        assert!(matches!(narrow.0, ScopeRisk::Narrow));
+        assert!(matches!(moderate.0, ScopeRisk::Moderate));
+        assert!(matches!(wide.0, ScopeRisk::Wide));
+    }
+
+    #[test]
+    fn scope_risk_param_rejects_unknown_values() {
+        let result: Result<ScopeRiskParam, _> = serde_json::from_str("\"small\"");
+        assert!(result.is_err());
+    }
+
+    // ── ReversibilityParam ────────────────────────────────────────────
+
+    #[test]
+    fn reversibility_param_accepts_canonical_values() {
+        let clean: ReversibilityParam = serde_json::from_str("\"clean\"").unwrap();
+        let migration: ReversibilityParam =
+            serde_json::from_str("\"migration-needed\"").unwrap();
+        let irreversible: ReversibilityParam = serde_json::from_str("\"irreversible\"").unwrap();
+        assert!(matches!(clean.0, Reversibility::Clean));
+        assert!(matches!(migration.0, Reversibility::MigrationNeeded));
+        assert!(matches!(irreversible.0, Reversibility::Irreversible));
+    }
+
+    #[test]
+    fn reversibility_param_rejects_unknown_values() {
+        let result: Result<ReversibilityParam, _> = serde_json::from_str("\"sort-of\"");
+        assert!(result.is_err());
+    }
+
+    // ── deny_unknown_fields on parameter structs ──────────────────────
+
+    #[test]
+    fn commit_params_rejects_unknown_fields() {
+        let json = r#"{"intent": "test", "unknown_field": true}"#;
+        let result: Result<CommitParams, _> = serde_json::from_str(json);
+        assert!(result.is_err(), "unknown fields must be rejected");
+    }
+
+    #[test]
+    fn context_params_rejects_unknown_fields() {
+        let json = r#"{"path": "src/", "extra": 42}"#;
+        let result: Result<ContextParams, _> = serde_json::from_str(json);
+        assert!(result.is_err(), "unknown fields must be rejected");
+    }
+
+    #[test]
+    fn stale_params_accepts_missing_optional_fields() {
+        let json = "{}";
+        let parsed: StaleParams = serde_json::from_str(json).unwrap();
+        assert!(parsed.path.is_none());
+        assert!(parsed.older_than_days.is_none());
+        assert!(parsed.threshold.is_none());
+    }
+}
