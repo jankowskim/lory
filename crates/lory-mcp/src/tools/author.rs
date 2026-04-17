@@ -36,6 +36,39 @@ fn check_entry_len(clean: &str, field_desc: &'static str, max: usize) -> Result<
     Ok(())
 }
 
+/// Sanitize each value in `list`, drop empties, check length, and route
+/// into the builder via the caller-provided `append` closure.
+///
+/// Four list-shaped fields in `lory_commit` (constraints, directives,
+/// tested, not_tested) followed an identical 7-line pattern. The helper
+/// collapses them to one call each so adding a new list-shaped trailer
+/// field is a one-liner rather than another copy-paste (lory-ho6w).
+///
+/// `append` takes `CommitBuilder` by value because every setter on the
+/// builder consumes and returns self (fluent API).
+fn add_sanitized_list(
+    builder: &mut CommitBuilder,
+    list: &[String],
+    field_desc: &'static str,
+    mut append: impl FnMut(CommitBuilder, String) -> CommitBuilder,
+) -> Result<(), McpError> {
+    use lory_core::author::MAX_ENTRY_LEN;
+    for v in list {
+        let clean = sanitize_line(v.as_str());
+        if clean.trim().is_empty() {
+            continue;
+        }
+        check_entry_len(&clean, field_desc, MAX_ENTRY_LEN)?;
+        // Swap the builder out, run the append closure, and swap back.
+        // `std::mem::take` gives us a Default-initialized placeholder
+        // to leave behind during the move — cheap since CommitBuilder's
+        // Default is a struct of empty Vecs and Nones.
+        let taken = std::mem::take(builder);
+        *builder = append(taken, clean);
+    }
+    Ok(())
+}
+
 /// Create a lory-enriched commit from a bundled [`CommitRequest`].
 ///
 /// The previous 12-positional-parameter signature was replaced with a
@@ -72,15 +105,18 @@ pub fn lory_commit(repo_root: &Path, req: CommitRequest) -> Result<CallToolResul
         builder = builder.body(body_clean);
     }
 
-    for c in &req.constraints {
-        let clean = sanitize_line(c.as_str());
-        if clean.trim().is_empty() {
-            continue;
-        }
-        check_entry_len(&clean, "constraint entry", MAX_ENTRY_LEN)?;
-        builder = builder.constraint(clean);
-    }
+    // Four list-shaped fields (constraints, directives, tested, not_tested)
+    // share the same sanitize + skip-empty + length-check + append
+    // pattern. The helper consumes a closure that knows how to route
+    // the cleaned value into the builder, so adding a new list-shaped
+    // field (e.g. a future `supersedes: Vec<String>`) is one call here
+    // rather than another 7-line copy-paste (lory-ho6w).
+    add_sanitized_list(&mut builder, &req.constraints, "constraint entry", |b, v| {
+        b.constraint(v)
+    })?;
 
+    // Rejected doesn't fit the helper's shape because it has TWO
+    // sanitized strings per entry — keep it inline.
     for r in &req.rejected {
         let alt_clean = sanitize_line(&r.alternative);
         let reason_clean = sanitize_line(&r.reason);
@@ -102,32 +138,13 @@ pub fn lory_commit(repo_root: &Path, req: CommitRequest) -> Result<CallToolResul
         builder = builder.reversibility(r);
     }
 
-    for d in &req.directives {
-        let clean = sanitize_line(d.as_str());
-        if clean.trim().is_empty() {
-            continue;
-        }
-        check_entry_len(&clean, "directive entry", MAX_ENTRY_LEN)?;
-        builder = builder.directive(clean);
-    }
-
-    for t in &req.tested {
-        let clean = sanitize_line(t.as_str());
-        if clean.trim().is_empty() {
-            continue;
-        }
-        check_entry_len(&clean, "tested entry", MAX_ENTRY_LEN)?;
-        builder = builder.tested(clean);
-    }
-
-    for nt in &req.not_tested {
-        let clean = sanitize_line(nt.as_str());
-        if clean.trim().is_empty() {
-            continue;
-        }
-        check_entry_len(&clean, "not_tested entry", MAX_ENTRY_LEN)?;
-        builder = builder.not_tested(clean);
-    }
+    add_sanitized_list(&mut builder, &req.directives, "directive entry", |b, v| {
+        b.directive(v)
+    })?;
+    add_sanitized_list(&mut builder, &req.tested, "tested entry", |b, v| b.tested(v))?;
+    add_sanitized_list(&mut builder, &req.not_tested, "not_tested entry", |b, v| {
+        b.not_tested(v)
+    })?;
 
     // Build the commit message
     let message = builder.build().map_err(|e| {

@@ -244,10 +244,13 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         }),
         None => {
             if let Some(reason) = skip_reason {
+                // Skip carries the reason; detail stays empty so JSON
+                // consumers don't see the same string twice under two
+                // different keys (lory-tbcx).
                 checks.push(CheckResult {
                     name: "review",
-                    status: CheckStatus::Skip(reason.clone()),
-                    detail: reason,
+                    status: CheckStatus::Skip(reason),
+                    detail: String::new(),
                     issue_count: 0,
                 });
             }

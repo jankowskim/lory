@@ -355,6 +355,59 @@ mod tests {
     }
 
     #[test]
+    fn atom_roundtrip_through_real_commit() {
+        // End-to-end "atom -> commit -> atom" round-trip (lory-sul1).
+        // The string-level `atom_to_message` / `parse_trailers` paths
+        // each had their own tests, but nothing verified that a fully
+        // populated atom survives an actual git write + read through
+        // GitParser::walk_all.
+        //
+        // Asserts every trailer-bound field is preserved. `commit_hash`
+        // and `timestamp` differ (git assigns those) and are excluded
+        // from the comparison.
+        use crate::atom::{Confidence, Reversibility, ScopeRisk};
+        use crate::git::parser::GitParser;
+
+        let t = TestRepo::new();
+        t.write_file("feature.txt", "content");
+
+        let original = TestAtomBuilder::new()
+            .intent("Add the feature")
+            .body("Longer body explaining why.")
+            .constraints(&["Must not break API", "Must preserve backwards compat"])
+            .directives(&["Watch the hot path"])
+            .tested(&["unit test for happy path", "error path via mock"])
+            .not_tested(&["live network conditions"])
+            .confidence(Confidence::High)
+            .scope_risk(ScopeRisk::Narrow)
+            .reversibility(Reversibility::Clean)
+            .rejected(&[("Inline cache", "memory footprint")])
+            .build();
+
+        let oid = create_commit(&t.repo, &original, Some(&["feature.txt"]))
+            .expect("commit should succeed");
+        let commit_hash = oid.to_string();
+
+        let parser = GitParser::open(t.path()).expect("open parser");
+        let atoms = parser.walk_all().expect("walk succeeds");
+        let parsed = atoms
+            .iter()
+            .find(|a| a.commit_hash == commit_hash)
+            .expect("round-tripped atom must appear in walk_all");
+
+        assert_eq!(parsed.intent, original.intent);
+        assert_eq!(parsed.body, original.body);
+        assert_eq!(parsed.constraints, original.constraints);
+        assert_eq!(parsed.directives, original.directives);
+        assert_eq!(parsed.tested, original.tested);
+        assert_eq!(parsed.not_tested, original.not_tested);
+        assert_eq!(parsed.rejected, original.rejected);
+        assert_eq!(parsed.confidence, original.confidence);
+        assert_eq!(parsed.scope_risk, original.scope_risk);
+        assert_eq!(parsed.reversibility, original.reversibility);
+    }
+
+    #[test]
     fn create_commit_works_on_initial_commit() {
         // First commit in a repo (no HEAD yet)
         let t = TestRepo::new();
