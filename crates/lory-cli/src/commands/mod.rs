@@ -89,6 +89,27 @@ pub(crate) fn parse_since(
     Ok(lory_core::date::parse_since(since.as_deref())?)
 }
 
+/// Serialize `value` as pretty JSON, falling back to a valid JSON error
+/// object if serialization fails.
+///
+/// Five `--format json` call sites previously split between three broken
+/// patterns: `.unwrap_or_default()` (emits an empty string — invalid
+/// JSON), `format!("{{\"error\": \"{e}\"}}")` (not escape-safe for error
+/// messages containing `"` or `\`), and a couple of inline variants.
+/// This helper collapses them onto one implementation whose fallback is
+/// built with `serde_json::json!`, so any escaping stays correct for
+/// JSON-consuming callers even in the serialization-failure edge
+/// (lory-o17d).
+///
+/// Serialization failure is extraordinarily unlikely for the types that
+/// flow through here (plain structs with string-keyed maps), but a
+/// future contributor adding e.g. a float-keyed map would otherwise
+/// silently break every `lory X --format json | jq` pipeline.
+pub(crate) fn json_pretty_or_error<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string_pretty(value)
+        .unwrap_or_else(|e| serde_json::json!({ "error": e.to_string() }).to_string())
+}
+
 /// Sort and deduplicate a Vec by a key function.
 ///
 /// Sorts by the key, then removes adjacent duplicates with the same key.

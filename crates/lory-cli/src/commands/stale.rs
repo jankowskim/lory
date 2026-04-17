@@ -99,11 +99,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
                 .iter()
                 .map(lory_core::stale::StaleFindingOutput::from)
                 .collect();
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json_findings)
-                    .unwrap_or_else(|e| format!("{{\"error\": \"{e}\"}}"))
-            );
+            println!("{}", super::json_pretty_or_error(&json_findings));
         }
         // Compact format intentionally uses the same output as human format
         // for this command — stale findings are already a concise summary.

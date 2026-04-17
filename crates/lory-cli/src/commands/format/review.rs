@@ -11,7 +11,7 @@ use super::Format;
 pub fn format_review_report(report: &ReviewReport, format: Format) -> String {
     match format {
         Format::Human => format_review_human(report),
-        Format::Json => serde_json::to_string_pretty(report).unwrap_or_default(),
+        Format::Json => crate::commands::json_pretty_or_error(report),
         Format::Compact => format_review_compact(report),
     }
 }

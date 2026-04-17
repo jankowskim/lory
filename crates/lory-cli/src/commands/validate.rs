@@ -165,10 +165,7 @@ fn print_json(validations: &[CommitValidation], summary: &ValidationSummary, str
         }
     });
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&output).unwrap_or_default()
-    );
+    println!("{}", super::json_pretty_or_error(&output));
 }
 
 #[cfg(test)]

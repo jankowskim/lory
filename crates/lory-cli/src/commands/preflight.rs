@@ -34,10 +34,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
 
     match args.format {
         Format::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).unwrap_or_default()
-            );
+            println!("{}", super::json_pretty_or_error(&report));
         }
         _ => {
             println!("=== lory preflight ===\n");

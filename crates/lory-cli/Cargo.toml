@@ -22,7 +22,10 @@ lory-core = { path = "../lory-core", features = ["backfill"] }
 clap = { version = "4", features = ["derive"] }
 # Shell completion generation
 clap_complete = "4"
-# JSON serialization for --format json
+# JSON serialization for --format json. serde is a direct dep only for
+# the `json_pretty_or_error` helper's trait bound; runtime serialization
+# goes through serde_json (lory-o17d).
+serde = { workspace = true }
 serde_json = { workspace = true }
 # Date parsing for --since flag
 chrono = { workspace = true }

@@ -53,10 +53,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
                     violation_count: 0,
                     warning_count: 0,
                 };
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&empty).unwrap_or_default()
-                );
+                println!("{}", super::json_pretty_or_error(&empty));
             }
             _ => println!("No changes to review."),
         }

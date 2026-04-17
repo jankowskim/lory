@@ -1063,6 +1063,7 @@ dependencies = [
  "clap_complete",
  "lory-core",
  "predicates",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
