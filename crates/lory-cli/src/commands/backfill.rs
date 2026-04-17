@@ -128,11 +128,13 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         return Ok(());
     }
 
-    // Live run
-    let rt = tokio::runtime::Runtime::new().map_err(|e| {
-        lory_core::LoryError::Backfill(lory_core::backfill::BackfillError::Parse {
-            context: "runtime".to_string(),
-            message: format!("failed to create tokio runtime: {e}"),
+    // Live run. Runtime construction gets its own error variant so
+    // operators can tell a tokio init failure from a real LLM-response
+    // parse error (lory-7ozq).
+    let rt = tokio::runtime::Runtime::new().map_err(|source| {
+        lory_core::LoryError::Backfill(lory_core::backfill::BackfillError::Runtime {
+            context: "tokio runtime init",
+            source,
         })
     })?;
 

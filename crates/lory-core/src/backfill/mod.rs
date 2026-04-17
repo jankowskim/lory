@@ -42,4 +42,17 @@ pub enum BackfillError {
         #[source]
         source: tokio::task::JoinError,
     },
+
+    /// Failure creating or driving the async runtime used by the CLI
+    /// `backfill` command. Previously routed through `Parse { context:
+    /// "runtime", … }` so the Display output read "failed to parse LLM
+    /// response for runtime: …" — misleading log output and
+    /// impossible to distinguish from real LLM-response parse errors
+    /// for operators (lory-7ozq).
+    #[error("async runtime error ({context}): {source}")]
+    Runtime {
+        context: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
 }
