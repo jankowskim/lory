@@ -305,7 +305,7 @@ Related: b2c3d4e";
         let directives = sync.store().query_directives("src/auth/").unwrap();
         assert_eq!(directives.len(), 1);
 
-        let atoms = sync.store().query_by_path("src/auth/").unwrap();
+        let atoms = sync.store().query_by_path("src/auth/", None).unwrap();
         assert_eq!(atoms.len(), 1);
         assert_eq!(atoms[0].confidence, Some(crate::atom::Confidence::High));
         assert_eq!(atoms[0].scope_risk, Some(crate::atom::ScopeRisk::Narrow));
@@ -492,13 +492,13 @@ Related: b2c3d4e";
         let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
 
-        let auth = sync.store().query_by_path("src/auth/").unwrap();
+        let auth = sync.store().query_by_path("src/auth/", None).unwrap();
         assert_eq!(auth.len(), 2);
 
-        let db = sync.store().query_by_path("src/db/").unwrap();
+        let db = sync.store().query_by_path("src/db/", None).unwrap();
         assert_eq!(db.len(), 1);
 
-        let all = sync.store().query_by_path("src/").unwrap();
+        let all = sync.store().query_by_path("src/", None).unwrap();
         assert_eq!(all.len(), 3);
     }
 
@@ -513,7 +513,7 @@ Related: b2c3d4e";
         let mut sync = make_sync(&test_repo);
         sync.full_scan().unwrap();
 
-        let results = sync.store().query_by_path("src/").unwrap();
+        let results = sync.store().query_by_path("src/", None).unwrap();
         assert_eq!(results.len(), 3);
         // Newest first
         assert_eq!(results[0].intent, "New");
@@ -566,7 +566,7 @@ Related: b2c3d4e";
         assert_eq!(constraints.len(), 1);
         assert_eq!(constraints[0].content, "Added via note");
 
-        let atoms = sync.store().query_by_path("src/auth/").unwrap();
+        let atoms = sync.store().query_by_path("src/auth/", None).unwrap();
         assert_eq!(atoms[0].source, crate::atom::AtomSource::GitNote);
     }
 }

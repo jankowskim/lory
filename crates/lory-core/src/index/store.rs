@@ -619,14 +619,39 @@ impl IndexStore {
     ///
     /// This ensures `"src/auth"` never matches `"src/authorize.rs"`.
     /// Results are ordered by `timestamp DESC` (newest first).
-    pub fn query_by_path(&self, path: &str) -> Result<Vec<LoryAtom>, super::IndexError> {
-        let atom_rows = self.query_atom_rows_by_path(path)?;
+    ///
+    /// `limit` is optional — when `Some(n)`, a SQL `LIMIT n` is applied
+    /// at the DB boundary so callers with an upper bound (e.g. stale
+    /// detection's `DEFAULT_MAX_STALE_ATOMS`) don't materialise the full
+    /// result set in memory before truncating (lory-un3 DoS mitigation).
+    /// `None` means "no SQL-level cap"; the caller is responsible for
+    /// its own bounds.
+    pub fn query_by_path(
+        &self,
+        path: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<LoryAtom>, super::IndexError> {
+        let atom_rows = self.query_atom_rows_by_path(path, limit)?;
         self.load_full_atoms_batch(&atom_rows)
     }
 
     /// Build a WHERE clause and bind it for a path query.
-    fn query_atom_rows_by_path(&self, path: &str) -> Result<Vec<AtomRow>, super::IndexError> {
+    fn query_atom_rows_by_path(
+        &self,
+        path: &str,
+        limit: Option<usize>,
+    ) -> Result<Vec<AtomRow>, super::IndexError> {
         let (where_clause, params) = path_where_clause(path);
+        // LIMIT is rendered as a literal rather than a bound parameter
+        // because SQLite will happily accept it that way and
+        // `prepare_cached` keys on the SQL text — binding the limit
+        // would otherwise defeat caching for every distinct cap value.
+        // Safety: `limit` is a `usize` from trusted Rust code, never
+        // user-controlled input.
+        let limit_sql = match limit {
+            Some(n) => format!(" LIMIT {n}"),
+            None => String::new(),
+        };
         let sql = format!(
             "SELECT DISTINCT a.id, a.commit_hash, a.timestamp, a.author_name,
                     a.author_email, a.intent, a.body, a.confidence, a.scope_risk,
@@ -634,7 +659,7 @@ impl IndexStore {
              FROM atoms a
              JOIN atom_files af ON a.id = af.atom_id
              WHERE {where_clause}
-             ORDER BY a.timestamp DESC"
+             ORDER BY a.timestamp DESC{limit_sql}"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
         let param_refs: Vec<&dyn rusqlite::ToSql> =
@@ -1663,7 +1688,7 @@ mod tests {
         let atom = full_test_atom();
         store.insert_atom(&atom).unwrap();
 
-        let results = store.query_by_path("src/auth/").unwrap();
+        let results = store.query_by_path("src/auth/", None).unwrap();
         assert_eq!(results.len(), 1);
 
         let loaded = &results[0];
@@ -1740,7 +1765,7 @@ mod tests {
             .insert_atom(&test_atom("ccc3333ccc3333", &["src/db/pool.rs"]))
             .unwrap();
 
-        let results = store.query_by_path("src/auth/").unwrap();
+        let results = store.query_by_path("src/auth/", None).unwrap();
         assert_eq!(results.len(), 2);
         assert!(results.iter().all(|a| a.commit_hash != "ccc3333ccc3333"));
     }
@@ -1756,7 +1781,7 @@ mod tests {
             .insert_atom(&test_atom("bbb2222bbb2222", &["src/authorize.rs"]))
             .unwrap();
 
-        let results = store.query_by_path("src/auth/").unwrap();
+        let results = store.query_by_path("src/auth/", None).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
     }
@@ -1778,7 +1803,7 @@ mod tests {
         store.insert_atom(&atom_old).unwrap();
         store.insert_atom(&atom_new).unwrap();
 
-        let results = store.query_by_path("src/auth/").unwrap();
+        let results = store.query_by_path("src/auth/", None).unwrap();
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].commit_hash, "bbb2222bbb2222");
         assert_eq!(results[1].commit_hash, "aaa1111aaa1111");
@@ -1792,7 +1817,7 @@ mod tests {
             .insert_atom(&test_atom("aaa1111aaa1111", &["src/main.rs"]))
             .unwrap();
 
-        let results = store.query_by_path("nonexistent/").unwrap();
+        let results = store.query_by_path("nonexistent/", None).unwrap();
         assert!(results.is_empty());
     }
 
@@ -1922,7 +1947,7 @@ mod tests {
         ];
 
         for payload in &payloads {
-            let results = store.query_by_path(payload).unwrap();
+            let results = store.query_by_path(payload, None).unwrap();
             assert!(
                 results.is_empty(),
                 "SQL injection payload should return empty results: {payload}"
@@ -1941,7 +1966,7 @@ mod tests {
             .insert_atom(&test_atom("bbb2222bbb2222", &["src/other/file.rs"]))
             .unwrap();
 
-        let results = store.query_by_path("src/100%/").unwrap();
+        let results = store.query_by_path("src/100%/", None).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
     }
@@ -2045,7 +2070,7 @@ mod tests {
             .unwrap();
 
         // Without trailing slash — should still only match src/auth/ children
-        let results = store.query_by_path("src/auth").unwrap();
+        let results = store.query_by_path("src/auth", None).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
     }
@@ -2062,7 +2087,7 @@ mod tests {
             .insert_atom(&test_atom("bbb2222bbb2222", &["src/auth/login.rs"]))
             .unwrap();
 
-        let results = store.query_by_path("src/auth/mod.rs").unwrap();
+        let results = store.query_by_path("src/auth/mod.rs", None).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].commit_hash, "aaa1111aaa1111");
     }
@@ -2083,7 +2108,7 @@ mod tests {
             .insert_atom(&test_atom("bbb2222bbb2222", &["src/fixtures.rs"]))
             .unwrap();
 
-        let results = store.query_by_path("src/test_helpers.rs").unwrap();
+        let results = store.query_by_path("src/test_helpers.rs", None).unwrap();
         assert_eq!(
             results.len(),
             1,
@@ -2103,7 +2128,7 @@ mod tests {
         assert_eq!(store.atom_count().unwrap(), 1);
 
         // Not reachable via any path query (no atom_files rows).
-        let results = store.query_by_path("").unwrap();
+        let results = store.query_by_path("", None).unwrap();
         assert!(results.is_empty());
     }
 
@@ -2321,7 +2346,7 @@ mod tests {
             .unwrap();
 
         // Query for the directory containing the underscore — should match.
-        let results = store.query_by_path("src/my_module").unwrap();
+        let results = store.query_by_path("src/my_module", None).unwrap();
         assert_eq!(
             results.len(),
             1,
@@ -2331,7 +2356,7 @@ mod tests {
         // If the underscore were not escaped, '_' would act as a single-char
         // wildcard in SQL LIKE, matching 'src/myXmodule/lib.rs' for any X.
         // Verify that it does NOT match.
-        let results = store.query_by_path("src/myXmodule").unwrap();
+        let results = store.query_by_path("src/myXmodule", None).unwrap();
         assert!(
             results.is_empty(),
             "query for 'src/myXmodule' should NOT match when underscore is properly escaped"
@@ -2358,7 +2383,7 @@ mod tests {
             "a/b/c/d/e/f/g/h/",
             "a/b/c/d/e/f/g/h/leaf.rs",
         ] {
-            let results = store.query_by_path(prefix).unwrap();
+            let results = store.query_by_path(prefix, None).unwrap();
             assert_eq!(results.len(), 1, "expected 1 match for prefix {prefix:?}");
         }
     }
@@ -2380,7 +2405,7 @@ mod tests {
         assert!(atom.body.is_none());
 
         store.insert_atom(&atom).unwrap();
-        let round_tripped = store.query_by_path("src/minimal.rs").unwrap();
+        let round_tripped = store.query_by_path("src/minimal.rs", None).unwrap();
         assert_eq!(round_tripped.len(), 1);
         let got = &round_tripped[0];
         assert_eq!(got.confidence, None);
@@ -2596,7 +2621,7 @@ mod tests {
         // Reopen in a fresh process-equivalent scope.
         let store = IndexStore::open_or_create(&lory_dir).unwrap();
         assert_eq!(store.atom_count().unwrap(), 1);
-        let results = store.query_by_path("src/a.rs").unwrap();
+        let results = store.query_by_path("src/a.rs", None).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].commit_hash, "persist1persist1");
     }

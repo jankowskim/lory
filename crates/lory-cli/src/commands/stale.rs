@@ -54,7 +54,10 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
         let query_paths = super::normalize_query_paths(&args.paths, &repo_root)?;
         let mut all = Vec::new();
         for path in &query_paths {
-            all.extend(engine.store().query_by_path(path)?);
+            // CLI opts out of the SQL-level cap — human operators running
+            // `lory stale` on their own repo don't need the MCP-side DoS
+            // guard (lory-un3). max_atoms handles truncation downstream.
+            all.extend(engine.store().query_by_path(path, None)?);
         }
         super::sort_dedup_by_key(&mut all, |a| a.commit_hash.clone());
         // Apply older-than filter and truncation through the same pipeline.

@@ -145,8 +145,10 @@ impl QueryEngine {
         // The overhead is negligible (~32 bytes + one String clone).
         let query_paths = vec![path.to_string()];
 
-        // 1. Retrieve all matching atoms
-        let mut atoms = self.store.query_by_path(path)?;
+        // 1. Retrieve all matching atoms. Query engine handles its own
+        // token-budget truncation downstream, so no SQL-level LIMIT is
+        // applied here (lory-un3 caps are scoped to the stale path).
+        let mut atoms = self.store.query_by_path(path, None)?;
 
         // 2. Apply --since filter
         if let Some(since) = opts.since {

@@ -102,9 +102,13 @@ pub fn load_atoms_for_stale(
     older_than_days: Option<u64>,
     max_atoms: usize,
 ) -> Result<StaleAtomSet, IndexError> {
-    // Load atoms by path or all (with SQL-level limit for the all-atoms case)
+    // Load atoms by path or all, both with SQL-level caps so an attacker
+    // can't force materialisation of the full repo history by targeting
+    // a broad path like "" / "." / "src/" (lory-un3). The path cap is
+    // `max_atoms + 1` so the truncation-flag signal still fires
+    // correctly when the true result count is >= max_atoms.
     let atoms = match path {
-        Some(p) => store.query_by_path(p)?,
+        Some(p) => store.query_by_path(p, Some(max_atoms + 1))?,
         None => store.all_atoms(Some(max_atoms))?,
     };
 
