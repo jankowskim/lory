@@ -269,7 +269,8 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ContextParams>,
     ) -> Result<CallToolResult, McpError> {
-        let since_dt = validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
+        let since_dt =
+            validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
         let max_tokens = params.max_tokens;
         let opts = lory_core::query::engine::QueryOpts {
             max_tokens,
@@ -287,7 +288,8 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ConstraintsParams>,
     ) -> Result<CallToolResult, McpError> {
-        let since_dt = validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
+        let since_dt =
+            validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
         let results = self.with_engine(|e| {
             e.constraints(
                 &params.path,
@@ -310,7 +312,8 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<RejectedParams>,
     ) -> Result<CallToolResult, McpError> {
-        let since_dt = validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
+        let since_dt =
+            validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
         const MAX_KEYWORD_LEN: usize = 256;
         if let Some(ref kw) = params.keyword
             && kw.len() > MAX_KEYWORD_LEN
@@ -338,7 +341,8 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<DirectivesParams>,
     ) -> Result<CallToolResult, McpError> {
-        let since_dt = validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
+        let since_dt =
+            validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
         let results = self.with_engine(|e| e.directives(&params.path, since_dt))?;
         let mut result = query::format_directives_result(results, &params.path)?;
         if let Some(max_tokens) = params.max_tokens {

@@ -1440,12 +1440,18 @@ mod tests {
             .collect();
 
         assert_eq!(
-            all_tested.iter().filter(|&&t| t == "integration suite green").count(),
+            all_tested
+                .iter()
+                .filter(|&&t| t == "integration suite green")
+                .count(),
             1,
             "duplicate tested entry should be removed from lower-scored atom"
         );
         assert_eq!(
-            all_not_tested.iter().filter(|&&t| t == "chaos-test scenarios").count(),
+            all_not_tested
+                .iter()
+                .filter(|&&t| t == "chaos-test scenarios")
+                .count(),
             1,
             "duplicate not_tested entry should be removed from lower-scored atom"
         );

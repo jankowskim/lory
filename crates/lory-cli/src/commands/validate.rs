@@ -101,9 +101,9 @@ fn print_human(validations: &[CommitValidation], summary: &ValidationSummary, st
         // assistive tech and grep-able in scripted consumers
         // (`lory validate | grep '^FAIL'`) (lory-rrlr).
         let (tag, symbol) = match status {
-            ValidationStatus::Pass => ("PASS", "\u{2713}"),    // ✓
+            ValidationStatus::Pass => ("PASS", "\u{2713}"), // ✓
             ValidationStatus::Warning => ("WARN", "\u{26a0}"), // ⚠
-            ValidationStatus::Fail => ("FAIL", "\u{2717}"),    // ✗
+            ValidationStatus::Fail => ("FAIL", "\u{2717}"), // ✗
         };
 
         // Truncate the intent to 60 chars for display — matches the width

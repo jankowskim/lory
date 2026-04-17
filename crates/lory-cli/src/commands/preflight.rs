@@ -58,9 +58,10 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
     // findings exit when the caller opts in with --strict — letting
     // advisory checks (e.g. stale, low coverage) surface without
     // blocking every merge.
-    let has_hard_failure = report.checks.iter().any(|c| {
-        matches!(c.status, CheckStatus::Fail | CheckStatus::Err)
-    });
+    let has_hard_failure = report
+        .checks
+        .iter()
+        .any(|c| matches!(c.status, CheckStatus::Fail | CheckStatus::Err));
 
     if has_hard_failure || (args.strict && !report.passed()) {
         eprintln!("preflight failed: {} issue(s) found", report.total_issues);

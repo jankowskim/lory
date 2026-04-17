@@ -314,8 +314,7 @@ mod tests {
     #[test]
     fn reversibility_param_accepts_canonical_values() {
         let clean: ReversibilityParam = serde_json::from_str("\"clean\"").unwrap();
-        let migration: ReversibilityParam =
-            serde_json::from_str("\"migration-needed\"").unwrap();
+        let migration: ReversibilityParam = serde_json::from_str("\"migration-needed\"").unwrap();
         let irreversible: ReversibilityParam = serde_json::from_str("\"irreversible\"").unwrap();
         assert!(matches!(clean.0, Reversibility::Clean));
         assert!(matches!(migration.0, Reversibility::MigrationNeeded));

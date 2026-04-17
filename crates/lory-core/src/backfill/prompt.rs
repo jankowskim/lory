@@ -13,8 +13,8 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
 use crate::atom::{AtomSource, Author, LoryAtom};
+use chrono::{DateTime, Utc};
 // Confidence/Reversibility/ScopeRisk are used only by tests in this module
 // after lory-25u3 rerouted enum dispatch through apply_trailers.
 #[cfg(test)]

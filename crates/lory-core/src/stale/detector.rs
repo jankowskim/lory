@@ -227,7 +227,7 @@ pub(crate) fn contradiction_score(
             (a, text)
         })
         .collect();
-    newer_with_words.sort_by(|a, b| b.0.timestamp.cmp(&a.0.timestamp));
+    newer_with_words.sort_by_key(|b| std::cmp::Reverse(b.0.timestamp));
     let newer_with_words: Vec<(&LoryAtom, HashSet<&str>)> = newer_with_words
         .iter()
         .map(|(atom, text)| {
@@ -300,7 +300,9 @@ fn resolve_commit_tree<'a>(
         .ok()?;
     commit
         .tree()
-        .map_err(|e| warn!(commit = %commit_hash, error = %e, "resolve_commit_tree: cannot read tree"))
+        .map_err(
+            |e| warn!(commit = %commit_hash, error = %e, "resolve_commit_tree: cannot read tree"),
+        )
         .ok()
 }
 

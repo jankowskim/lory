@@ -276,7 +276,10 @@ impl CommitBuilder {
     ///
     /// Returns [`CommitBuilderError::MissingIntent`] if intent was not set.
     pub fn build(self) -> Result<String, CommitBuilderError> {
-        let intent = self.intent.clone().ok_or(CommitBuilderError::MissingIntent)?;
+        let intent = self
+            .intent
+            .clone()
+            .ok_or(CommitBuilderError::MissingIntent)?;
 
         let mut message = intent;
 

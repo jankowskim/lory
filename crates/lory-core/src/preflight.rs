@@ -77,10 +77,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
     // 1. Validate recent commits (check if they have trailers)
     match parser.walk_limited(10) {
         Ok(recent) => {
-            let with_trailers = recent
-                .iter()
-                .filter(|a| a.has_child_records())
-                .count();
+            let with_trailers = recent.iter().filter(|a| a.has_child_records()).count();
             let without = recent.len() - with_trailers;
             let status = if without == 0 {
                 CheckStatus::Pass

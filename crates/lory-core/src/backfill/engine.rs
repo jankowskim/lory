@@ -403,9 +403,12 @@ async fn call_with_retry<P: LlmProvider>(
             .await
         {
             Ok(atom) => return Ok(atom),
-            Err(e @ (super::BackfillError::RateLimited | super::BackfillError::Llm { retryable: true, .. }))
-                if attempt < MAX_RETRIES =>
-            {
+            Err(
+                e @ (super::BackfillError::RateLimited
+                | super::BackfillError::Llm {
+                    retryable: true, ..
+                }),
+            ) if attempt < MAX_RETRIES => {
                 // Preserve the rich error (provider/status/message) so the
                 // final exhaustion surface isn't collapsed to a fieldless
                 // RateLimited. Operators otherwise saw "rate limit

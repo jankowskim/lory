@@ -357,14 +357,7 @@ fn sanitize_error_body(body: &str) -> String {
     // We deliberately stay conservative — false positives only cost a
     // redacted error string; false negatives could leak credentials.
     let lower_body = body.to_ascii_lowercase();
-    let credential_markers = [
-        "sk-",
-        "sk_",
-        "bearer ",
-        "api_key",
-        "api-key",
-        "x-api-key",
-    ];
+    let credential_markers = ["sk-", "sk_", "bearer ", "api_key", "api-key", "x-api-key"];
     if credential_markers.iter().any(|m| lower_body.contains(m)) {
         return "[error details redacted — may contain credentials]".to_string();
     }

@@ -111,9 +111,12 @@ pub fn lory_commit(repo_root: &Path, req: CommitRequest) -> Result<CallToolResul
     // the cleaned value into the builder, so adding a new list-shaped
     // field (e.g. a future `supersedes: Vec<String>`) is one call here
     // rather than another 7-line copy-paste (lory-ho6w).
-    add_sanitized_list(&mut builder, &req.constraints, "constraint entry", |b, v| {
-        b.constraint(v)
-    })?;
+    add_sanitized_list(
+        &mut builder,
+        &req.constraints,
+        "constraint entry",
+        |b, v| b.constraint(v),
+    )?;
 
     // Rejected doesn't fit the helper's shape because it has TWO
     // sanitized strings per entry — keep it inline.
@@ -141,7 +144,9 @@ pub fn lory_commit(repo_root: &Path, req: CommitRequest) -> Result<CallToolResul
     add_sanitized_list(&mut builder, &req.directives, "directive entry", |b, v| {
         b.directive(v)
     })?;
-    add_sanitized_list(&mut builder, &req.tested, "tested entry", |b, v| b.tested(v))?;
+    add_sanitized_list(&mut builder, &req.tested, "tested entry", |b, v| {
+        b.tested(v)
+    })?;
     add_sanitized_list(&mut builder, &req.not_tested, "not_tested entry", |b, v| {
         b.not_tested(v)
     })?;
