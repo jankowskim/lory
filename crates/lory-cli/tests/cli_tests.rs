@@ -77,10 +77,15 @@ fn cli_unknown_subcommand_fails() {
 
 #[test]
 fn context_with_path_exits_successfully() {
-    // We run inside the repo root so git discovery works.
-    // Use --no-index to avoid SQLite lock contention with parallel tests.
+    // Run against a fixture repo, not the production lory repo. The old
+    // test omitted `current_dir` so `cargo test`'s CWD (crates/lory-cli/)
+    // exposed the real Lory history; a `git filter-branch` or rebase
+    // would change atom counts and flip the assertion in ways that had
+    // nothing to do with the CLI under test (lory-hjqn).
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
     Command::cargo_bin("lory")
         .unwrap()
+        .current_dir(repo.path())
         .args(["--no-index", "context", "src/"])
         .assert()
         .success();
