@@ -259,9 +259,12 @@ fn lifecycle_validate_reports_on_commits() {
 
     // Validate exits 1 when any commit fails, but should still report results.
     // The minimal fixture has 1 lory + 1 plain commit, so expect a mix.
+    // `.code(1)` gates on the documented contract — without it, a panic
+    // that writes ✓ to stdout would silently pass this test (lory-0a02).
     let output = lory_cmd(&repo)
         .args(["validate", "--count", "2"])
         .assert()
+        .code(1)
         .get_output()
         .stdout
         .clone();
