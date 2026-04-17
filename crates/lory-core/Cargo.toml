@@ -60,3 +60,7 @@ libc = "0.2"
 [dev-dependencies]
 proptest = "1"
 tempfile = "3"
+# test-util enables tokio::time::pause / advance and #[tokio::test(start_paused = true)].
+# The backfill retry tests use it to resolve `tokio::time::sleep(1s..4s)` instantly
+# instead of blocking the suite for ~11 seconds of real wall-clock (lory-8wz.1).
+tokio = { workspace = true, features = ["test-util"] }

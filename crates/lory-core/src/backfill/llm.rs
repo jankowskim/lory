@@ -52,22 +52,26 @@ fn build_llm_client(provider: &str) -> Result<reqwest::Client, super::BackfillEr
         })
 }
 
-/// Map a `reqwest` send error to `BackfillError`, distinguishing timeouts.
+/// Map a `reqwest` send error to `BackfillError`, marking transient
+/// network failures as retryable.
+///
+/// Timeouts, TCP connect failures (refused / DNS / TLS handshake), and
+/// in-flight request errors all fall into the same bucket as 429s from
+/// the retry-policy's point of view: the next attempt may well succeed.
+/// Previously only `is_timeout` was marked retryable, so a transient
+/// DNS blip during backfill gave up on the first commit (lory-mk1i).
 fn map_send_error(e: reqwest::Error, provider: &str) -> super::BackfillError {
-    if e.is_timeout() {
-        super::BackfillError::Llm {
-            provider: provider.to_string(),
-            status: 0,
-            message: "request timed out".to_string(),
-            retryable: true,
-        }
+    let retryable = e.is_timeout() || e.is_connect() || e.is_request();
+    let message = if e.is_timeout() {
+        "request timed out".to_string()
     } else {
-        super::BackfillError::Llm {
-            provider: provider.to_string(),
-            status: 0,
-            message: format!("request failed: {e}"),
-            retryable: false,
-        }
+        format!("request failed: {e}")
+    };
+    super::BackfillError::Llm {
+        provider: provider.to_string(),
+        status: 0,
+        message,
+        retryable,
     }
 }
 

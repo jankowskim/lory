@@ -395,13 +395,15 @@ async fn call_with_retry<P: LlmProvider>(
             .await
         {
             Ok(atom) => return Ok(atom),
-            Err(
-                super::BackfillError::RateLimited
-                | super::BackfillError::Llm {
-                    retryable: true, ..
-                },
-            ) if attempt < MAX_RETRIES => {
-                last_err = Some(super::BackfillError::RateLimited);
+            Err(e @ (super::BackfillError::RateLimited | super::BackfillError::Llm { retryable: true, .. }))
+                if attempt < MAX_RETRIES =>
+            {
+                // Preserve the rich error (provider/status/message) so the
+                // final exhaustion surface isn't collapsed to a fieldless
+                // RateLimited. Operators otherwise saw "rate limit
+                // exceeded" for every retryable failure including 5xx
+                // with useful diagnostic text (lory-2me).
+                last_err = Some(e);
             }
             Err(e) => return Err(e),
         }
@@ -951,7 +953,7 @@ mod tests {
 
     // ── Error handling tests ───────────────────────────────────────────
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn backfill_retries_on_rate_limit_then_succeeds() {
         let test_repo = TestRepo::new();
         let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
@@ -978,7 +980,7 @@ mod tests {
         assert_eq!(calls[&h1], 3, "should have retried twice then succeeded");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn backfill_gives_up_after_max_rate_limit_retries() {
         let test_repo = TestRepo::new();
         let _h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
@@ -1192,7 +1194,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn backfill_retries_on_retryable_llm_error() {
         let test_repo = TestRepo::new();
         let h1 = test_repo.commit("First commit", &[("a.txt", "aaa")]);
