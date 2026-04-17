@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 mod commands;
+mod output_style;
 
 /// Lory — structured decision records from git commits
 #[derive(Debug, Parser)]

@@ -108,13 +108,19 @@ fn lifecycle_commit_with_trailers() {
 
 #[test]
 fn lifecycle_context_finds_committed_lory() {
+    // Assert a specific fixture constraint appears on stdout — the old
+    // assertion `predicate::str::is_empty().not()` was satisfied by any
+    // bytes including "ERROR: …", so a broken context command that
+    // emitted a plain error message would have passed (lory-9b3m).
     let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
 
     lory_cmd(&repo)
         .args(["context", "src/"])
         .assert()
         .success()
-        .stdout(predicate::str::is_empty().not());
+        .stdout(predicate::str::contains(
+            "Auth service does not support token introspection",
+        ));
 }
 
 // ---------------------------------------------------------------------------
@@ -573,11 +579,15 @@ fn lifecycle_backfill_invalid_provider() {
     // Assert the error message actually mentions the offending flag so a
     // regression that fails for an unrelated reason (panic, missing repo,
     // unrelated arg parse error) cannot pass this test by exiting non-zero.
+    // Tighten to assert the flag value appears in stderr — the previous
+    // `.or("provider")` accepted any error mentioning "provider" (a very
+    // common word), so a future regression where "nonexistent" stopped
+    // being echoed would silently pass (lory-zfiy).
     lory_cmd(&repo)
         .args(["backfill", "--provider", "nonexistent"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("nonexistent").or(predicate::str::contains("provider")));
+        .stderr(predicate::str::contains("nonexistent"));
 }
 
 // ---------------------------------------------------------------------------

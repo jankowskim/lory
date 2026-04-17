@@ -26,12 +26,18 @@ const MCP_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// of the whole `cargo test` invocation.
 struct MessageReader {
     rx: mpsc::Receiver<io::Result<String>>,
+    /// Retain the JoinHandle so that panics in the reader thread (e.g.
+    /// a future `.expect()` or an arithmetic overflow) surface when the
+    /// MessageReader is dropped instead of being silently swallowed
+    /// into the detached thread's scope (lory-jj0c). Wrapped in Option
+    /// so Drop can .take() and join once.
+    handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl MessageReader {
     fn new(stdout: ChildStdout) -> Self {
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
+        let handle = std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
             loop {
                 let mut line = String::new();
@@ -49,7 +55,10 @@ impl MessageReader {
                 }
             }
         });
-        Self { rx }
+        Self {
+            rx,
+            handle: Some(handle),
+        }
     }
 
     fn recv_line(&self) -> String {
@@ -62,6 +71,49 @@ impl MessageReader {
             ),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 panic!("MCP server stdout closed before sending a response")
+            }
+        }
+    }
+}
+
+/// Helper: run `git add -A` in `path`, asserting exit success.
+///
+/// `populate_fixture_repo` already does this correctly for the shared
+/// setup, but four inline test bodies used `.expect("git add failed")`
+/// on the raw Command output — which only catches spawn failure, not
+/// exit failure. A git install that rejected the staging (e.g.
+/// missing identity on a fresh checkout) would have been silently
+/// ignored, and the test would proceed with an empty index (lory-63i8).
+fn git_add_all(path: &std::path::Path) {
+    let out = std::process::Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(path)
+        .output()
+        .expect("git add failed to spawn");
+    assert!(
+        out.status.success(),
+        "git add -A failed (status {:?}): {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+impl Drop for MessageReader {
+    /// Join the reader thread at drop so any panic inside the read loop
+    /// propagates into the test that owned the reader, rather than
+    /// vanishing in a detached scope (lory-jj0c).
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            // Best-effort: if the thread is still running (e.g. test
+            // exited early before the child closed its stdout), join
+            // will block until the child is reaped. That's acceptable
+            // for a test harness and avoids silently discarding a panic.
+            if let Err(panic) = handle.join() {
+                // Only re-panic if we're not already unwinding — nested
+                // panics abort the process in an opaque way.
+                if !std::thread::panicking() {
+                    std::panic::resume_unwind(panic);
+                }
             }
         }
     }
@@ -111,11 +163,7 @@ fn lory_commit_path_traversal_in_files_returns_error() {
 
     // Stage a change so there is something to commit
     std::fs::write(fresh.path().join("src/auth.rs"), "fn auth() { /* v3 */ }").unwrap();
-    Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(fresh.path())
-        .output()
-        .expect("git add failed");
+    git_add_all(fresh.path());
 
     // Attempt to commit with a path-traversal file path
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Sneaky commit","files":["../../etc/passwd"]}},"id":11}"#;
@@ -745,11 +793,7 @@ fn lory_commit_with_uppercase_enums() {
 
     // Stage a change for the commit
     std::fs::write(fresh.path().join("src/auth.rs"), "fn auth() { /* v2 */ }").unwrap();
-    Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(fresh.path())
-        .output()
-        .expect("git add failed");
+    git_add_all(fresh.path());
 
     // Call lory_commit with uppercase enum values (should be normalized via to_lowercase)
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Improve auth module","confidence":"High","scope_risk":"Narrow","reversibility":"Clean"}},"id":4}"#;
@@ -809,11 +853,7 @@ fn lory_commit_rate_limit_rejects_second_call() {
 
     // First commit — should succeed and consume the one-slot budget.
     std::fs::write(fresh.path().join("src/auth.rs"), "fn auth() { /* v2 */ }").unwrap();
-    Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(fresh.path())
-        .output()
-        .expect("git add failed");
+    git_add_all(fresh.path());
     let call1 = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"first commit"}},"id":10}"#;
     let resp1 = send_and_receive(&mut stdin, &stdout, call1);
     assert!(
@@ -827,11 +867,7 @@ fn lory_commit_rate_limit_rejects_second_call() {
     // Second commit — stage new changes so "nothing to commit" cannot
     // reach the same error surface; the limiter must reject first.
     std::fs::write(fresh.path().join("src/auth.rs"), "fn auth() { /* v3 */ }").unwrap();
-    Command::new("git")
-        .args(["add", "-A"])
-        .current_dir(fresh.path())
-        .output()
-        .expect("git add failed");
+    git_add_all(fresh.path());
     let call2 = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"second commit"}},"id":11}"#;
     let resp2 = send_and_receive(&mut stdin, &stdout, call2);
 

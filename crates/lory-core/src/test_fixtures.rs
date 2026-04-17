@@ -350,6 +350,29 @@ impl TestRepo {
             .expect("failed to create note");
     }
 
+    /// Like [`Self::add_note`] but force-overwrites an existing note on
+    /// the same commit, simulating a re-backfill scenario. Needed
+    /// because `add_note` with `force: false` panics on a duplicate —
+    /// tests that exercise the re-backfill pipeline had no way to stage
+    /// the "note already exists" precondition without using this
+    /// explicit overwrite helper (lory-kcyq).
+    #[cfg(test)]
+    #[allow(dead_code)] // Available for future re-backfill tests (lory-kcyq).
+    pub fn overwrite_note(&self, commit_hash: &str, note_body: &str) {
+        let oid = git2::Oid::from_str(commit_hash).expect("invalid commit hash");
+        let sig = self.repo.signature().expect("failed to get signature");
+        self.repo
+            .note(
+                &sig,
+                &sig,
+                Some(crate::git::LORY_NOTES_REF),
+                oid,
+                note_body,
+                true, // force
+            )
+            .expect("failed to overwrite note");
+    }
+
     /// Write content to a file and stage it in the index (without committing).
     ///
     /// Useful for testing `diff_staged()` and similar pre-commit operations.
