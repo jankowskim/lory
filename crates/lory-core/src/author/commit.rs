@@ -378,12 +378,10 @@ pub fn sanitize_text(s: &str) -> String {
     result
 }
 
-/// Sanitize a single-line field (intent, constraint, directive, etc.).
-///
-/// Strips null bytes and collapses to a single line.
-pub fn sanitize_line(s: &str) -> String {
-    s.replace('\0', "").replace('\n', " ").replace('\r', "")
-}
+// `sanitize_line` now lives in `crate::author` (parent module) so the
+// commit boundary and the builder layer share one definition — see
+// docstring there for the semantics (lory-mjtd).
+pub use super::sanitize_line;
 
 fn json_input_to_builder(input: JsonInput) -> CommitBuilder {
     let mut builder = CommitBuilder::new().intent(sanitize_line(&input.intent));

@@ -11,6 +11,30 @@ pub mod validator;
 
 use crate::atom::{Confidence, Reversibility, ScopeRisk};
 
+/// Canonical sanitizer for any string destined for a commit message or
+/// git-note trailer value.
+///
+/// Replaces newlines with a space, strips carriage returns, and strips
+/// NUL bytes. Newlines MUST NOT survive because `format_trailers` emits
+/// each trailer as `{key}: {value}\n`; an embedded `\n` would split the
+/// trailer across two lines and the second half would terminate
+/// `parse_trailers`' backwards scan, silently dropping every trailer
+/// above it. NULs are stripped for the same C-FFI-safety reason as
+/// `validate_path` (rusqlite/git2 pass paths through C strings which
+/// truncate at the first NUL).
+///
+/// Previously `commit.rs` had this function with replace-with-space
+/// semantics while `builder.rs` had its own `sanitize_trailer_value`
+/// that stripped newlines entirely. A value routed through only the
+/// builder path became `"foobar"` where the CLI boundary produced
+/// `"foo bar"` — a measurable divergence for the same input. Unified
+/// here on the replace-with-space behaviour so passing a value through
+/// both paths is idempotent (lory-mjtd).
+pub fn sanitize_line(s: impl Into<String>) -> String {
+    let s: String = s.into();
+    s.replace('\0', "").replace('\n', " ").replace('\r', "")
+}
+
 /// Rejected alternative considered during authoring.
 ///
 /// This mirrors the `Rejected:` trailer semantics (alternative | reason)

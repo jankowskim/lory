@@ -10,21 +10,7 @@ use crate::atom::{
 use crate::init::BUILTIN_TRAILER_KEYS;
 use crate::trailer::{Trailer, format_trailers};
 
-/// Strip newlines, carriage returns, and NUL bytes from a trailer value.
-///
-/// `format_trailers` emits each trailer as `"{key}: {value}\n"`, so any
-/// embedded `\n` or `\r` in `value` would split the trailer across multiple
-/// lines. The first split line stays attached to the key, but the remainder
-/// becomes a non-trailer line that terminates `parse_trailers`' backwards
-/// scan, silently dropping every trailer above it from the parsed output.
-/// NUL bytes are stripped for the same C-FFI-safety reason as `validate_path`.
-fn sanitize_trailer_value(value: impl Into<String>) -> String {
-    value
-        .into()
-        .chars()
-        .filter(|c| *c != '\n' && *c != '\r' && *c != '\0')
-        .collect()
-}
+use super::sanitize_line;
 
 /// Strip trailing lines from a body that match known Lory trailer keys.
 ///
@@ -147,15 +133,15 @@ impl CommitBuilder {
     /// terminates the trailer block during parsing and silently drops every
     /// trailer above it.
     pub fn constraint(mut self, constraint: impl Into<String>) -> Self {
-        self.constraints.push(sanitize_trailer_value(constraint));
+        self.constraints.push(sanitize_line(constraint));
         self
     }
 
     /// Add a rejected alternative with reason.
     pub fn rejected(mut self, alternative: impl Into<String>, reason: impl Into<String>) -> Self {
         self.rejected.push(Rejection {
-            alternative: sanitize_trailer_value(alternative),
-            reason: sanitize_trailer_value(reason),
+            alternative: sanitize_line(alternative),
+            reason: sanitize_line(reason),
         });
         self
     }
@@ -180,19 +166,19 @@ impl CommitBuilder {
 
     /// Add a directive trailer.
     pub fn directive(mut self, directive: impl Into<String>) -> Self {
-        self.directives.push(sanitize_trailer_value(directive));
+        self.directives.push(sanitize_line(directive));
         self
     }
 
     /// Add a tested record.
     pub fn tested(mut self, tested: impl Into<String>) -> Self {
-        self.tested.push(sanitize_trailer_value(tested));
+        self.tested.push(sanitize_line(tested));
         self
     }
 
     /// Add a not-tested record.
     pub fn not_tested(mut self, not_tested: impl Into<String>) -> Self {
-        self.not_tested.push(sanitize_trailer_value(not_tested));
+        self.not_tested.push(sanitize_line(not_tested));
         self
     }
 
@@ -202,35 +188,27 @@ impl CommitBuilder {
     /// carriage returns, and NUL bytes are stripped.
     pub fn related(mut self, commit_hash: impl Into<String>, kind: RelationshipKind) -> Self {
         self.related.push(Relationship {
-            commit_hash: sanitize_trailer_value(commit_hash),
+            commit_hash: sanitize_line(commit_hash),
             kind,
         });
         self
     }
 
-    /// Build the complete commit message string with trailers.
+    /// Collect the trailer block as a `Vec<Trailer>`, in the canonical
+    /// order that the Lory spec prescribes.
     ///
-    /// # Errors
+    /// Exposed as `pub` so backfill's note-content formatter can reuse
+    /// the exact same emission logic as `build()` (lory-c3be). Previously
+    /// `backfill::engine::format_note_content` hand-rolled the same
+    /// `Constraint: …`, `Rejected: a | r`, `Confidence: …` ladder inline
+    /// — divergent order, no sanitization, one more place that had to be
+    /// updated whenever a trailer kind was added.
     ///
-    /// Returns [`CommitBuilderError::MissingIntent`] if intent was not set.
-    pub fn build(self) -> Result<String, CommitBuilderError> {
-        let intent = self.intent.ok_or(CommitBuilderError::MissingIntent)?;
-
-        let mut message = intent;
-
-        if let Some(body) = &self.body {
-            let (safe_body, was_stripped) = strip_trailing_trailers(body);
-            if was_stripped {
-                tracing::warn!(
-                    "body text ending with Lory trailer-like lines was stripped to prevent injection"
-                );
-            }
-            if !safe_body.is_empty() {
-                message.push_str("\n\n");
-                message.push_str(&safe_body);
-            }
-        }
-
+    /// The return type is `Vec<Trailer>` rather than a formatted `String`
+    /// so callers (backfill) can mix in their own extension trailers
+    /// (`Backfilled-by: …`) before running `format_trailers`.
+    #[must_use]
+    pub fn collect_trailers(&self) -> Vec<Trailer> {
         let mut trailers = Vec::new();
 
         // Helper: push a batch of simple key-value trailers.
@@ -289,12 +267,89 @@ impl CommitBuilder {
             });
         }
 
+        trailers
+    }
+
+    /// Build the complete commit message string with trailers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CommitBuilderError::MissingIntent`] if intent was not set.
+    pub fn build(self) -> Result<String, CommitBuilderError> {
+        let intent = self.intent.clone().ok_or(CommitBuilderError::MissingIntent)?;
+
+        let mut message = intent;
+
+        if let Some(body) = &self.body {
+            let (safe_body, was_stripped) = strip_trailing_trailers(body);
+            if was_stripped {
+                tracing::warn!(
+                    "body text ending with Lory trailer-like lines was stripped to prevent injection"
+                );
+            }
+            if !safe_body.is_empty() {
+                message.push_str("\n\n");
+                message.push_str(&safe_body);
+            }
+        }
+
+        let trailers = self.collect_trailers();
         if !trailers.is_empty() {
             message.push_str("\n\n");
             message.push_str(format_trailers(&trailers).trim_end());
         }
 
         Ok(message)
+    }
+}
+
+impl From<&crate::atom::LoryAtom> for CommitBuilder {
+    /// Build a `CommitBuilder` pre-populated from an existing `LoryAtom`.
+    ///
+    /// Values are sanitized through the normal builder setters so the
+    /// constructed builder produces byte-identical trailers to one built
+    /// field-by-field. Used by backfill to reuse `collect_trailers` for
+    /// note-content formatting (lory-c3be). `intent` and `body` are
+    /// copied verbatim (they are not part of the note content) so
+    /// `.build()` on the result round-trips the full message.
+    ///
+    /// `extensions` are NOT copied — the builder vocabulary is
+    /// intentionally limited to the built-in trailer keys. Callers that
+    /// need extension trailers (e.g. backfill's `Backfilled-by:`) should
+    /// append them to the `collect_trailers` result before formatting.
+    fn from(atom: &crate::atom::LoryAtom) -> Self {
+        let mut b = Self::new().intent(atom.intent.clone());
+        if let Some(body) = &atom.body {
+            b = b.body(body.clone());
+        }
+        for c in &atom.constraints {
+            b = b.constraint(c.clone());
+        }
+        for r in &atom.rejected {
+            b = b.rejected(r.alternative.clone(), r.reason.clone());
+        }
+        if let Some(c) = atom.confidence {
+            b = b.confidence(c);
+        }
+        if let Some(s) = atom.scope_risk {
+            b = b.scope_risk(s);
+        }
+        if let Some(r) = atom.reversibility {
+            b = b.reversibility(r);
+        }
+        for d in &atom.directives {
+            b = b.directive(d.clone());
+        }
+        for t in &atom.tested {
+            b = b.tested(t.clone());
+        }
+        for n in &atom.not_tested {
+            b = b.not_tested(n.clone());
+        }
+        for r in &atom.related {
+            b = b.related(r.commit_hash.clone(), r.kind);
+        }
+        b
     }
 }
 
@@ -588,9 +643,15 @@ mod tests {
 
     #[test]
     fn trailer_value_newlines_are_sanitized_across_all_fields() {
-        // Every trailer-accepting field should strip \n/\r/\0 so a malicious or
-        // accidental value cannot inject fake trailer lines or silently drop the
-        // trailer block during parsing.
+        // Every trailer-accepting field should neutralise \n/\r/\0 so a
+        // malicious or accidental value cannot inject fake trailer lines
+        // or silently drop the trailer block during parsing. After
+        // lory-mjtd unified the sanitizer on replace-with-space semantics,
+        // newlines inside values become spaces rather than being stripped —
+        // the injection-safety invariant is the same (no standalone
+        // "Fake:" line appears) but the concatenated content now has a
+        // space where the newline was. Carriage returns and NULs are still
+        // stripped entirely since there's no readable substitute.
         let message = CommitBuilder::new()
             .intent("subject")
             .constraint("C1\nFake: injection")
@@ -608,13 +669,13 @@ mod tests {
             "sanitized trailer values must not reintroduce injected trailer lines:\n{message}"
         );
 
-        // The original content (minus separators) should still be present on
-        // its correct trailer line.
-        assert!(message.contains("Constraint: C1Fake: injection"));
-        assert!(message.contains("Directive: D1Fake: injection"));
-        assert!(message.contains("Tested: T1Fake: injection"));
-        assert!(message.contains("Not-tested: NT1Fake: injection"));
-        assert!(message.contains("Rejected: altFake: injection | reasonmore"));
+        // The original content (with newlines replaced by spaces) should
+        // still be present on its correct trailer line.
+        assert!(message.contains("Constraint: C1 Fake: injection"));
+        assert!(message.contains("Directive: D1 Fake: injection"));
+        assert!(message.contains("Tested: T1 Fake: injection"));
+        assert!(message.contains("Not-tested: NT1 Fake: injection"));
+        assert!(message.contains("Rejected: alt Fake: injection | reasonmore"));
 
         // Round-trip through parse_trailers: every emitted trailer must be
         // recovered — the injection-bypass bug dropped all trailers above the

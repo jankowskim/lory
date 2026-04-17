@@ -413,41 +413,32 @@ async fn call_with_retry<P: LlmProvider>(
 }
 
 /// Format a LoryAtom's trailer fields as note content.
+///
+/// Routes through [`CommitBuilder`] so the emission order, formatting,
+/// and sanitization are byte-identical to commit-message output.
+/// Previously this function hand-rolled the ladder inline, which (a)
+/// emitted trailers in a slightly different order than the builder,
+/// and (b) skipped the `\n\r\0` sanitization every other trailer-bound
+/// value passes through — an LLM response with a stray newline in a
+/// constraint would split the note trailer block and silently drop
+/// everything above it (lory-c3be).
+///
+/// The `Backfilled-by` extension trailer is appended AFTER the builder's
+/// emission because `CommitBuilder` only vocabulary-covers the built-in
+/// trailer keys; extensions are rare and worth keeping out of the
+/// fluent API.
 fn format_note_content(atom: &LoryAtom) -> String {
-    let mut lines = Vec::new();
+    use crate::trailer::{Trailer, format_trailers};
 
-    for c in &atom.constraints {
-        lines.push(format!("Constraint: {c}"));
-    }
-    for r in &atom.rejected {
-        if r.reason.is_empty() {
-            lines.push(format!("Rejected: {}", r.alternative));
-        } else {
-            lines.push(format!("Rejected: {} | {}", r.alternative, r.reason));
-        }
-    }
-    if let Some(c) = atom.confidence {
-        lines.push(format!("Confidence: {c}"));
-    }
-    if let Some(s) = atom.scope_risk {
-        lines.push(format!("Scope-risk: {s}"));
-    }
-    if let Some(r) = atom.reversibility {
-        lines.push(format!("Reversibility: {r}"));
-    }
-    for d in &atom.directives {
-        lines.push(format!("Directive: {d}"));
-    }
-    for t in &atom.tested {
-        lines.push(format!("Tested: {t}"));
-    }
-    for n in &atom.not_tested {
-        lines.push(format!("Not-tested: {n}"));
-    }
+    let builder = crate::author::builder::CommitBuilder::from(atom);
+    let mut trailers = builder.collect_trailers();
 
-    lines.push(format!("Backfilled-by: lory {}", env!("CARGO_PKG_VERSION")));
+    trailers.push(Trailer {
+        key: "Backfilled-by".to_string(),
+        value: crate::author::sanitize_line(format!("lory {}", env!("CARGO_PKG_VERSION"))),
+    });
 
-    lines.join("\n")
+    format_trailers(&trailers).trim_end().to_string()
 }
 
 #[cfg(test)]

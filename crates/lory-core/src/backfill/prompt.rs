@@ -12,38 +12,21 @@
 
 use std::fmt::Write;
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
-use tracing::warn;
+use crate::atom::{AtomSource, Author, LoryAtom};
+// Confidence/Reversibility/ScopeRisk are used only by tests in this module
+// after lory-25u3 rerouted enum dispatch through apply_trailers.
+#[cfg(test)]
+use crate::atom::{Confidence, Reversibility, ScopeRisk};
 
-use crate::atom::{AtomSource, Author, Confidence, LoryAtom, Reversibility, ScopeRisk};
-use crate::trailer::parse_rejection;
-
-/// Parse a trailer value into an enum `T`, logging a warning (with commit
-/// hash and field name) if the value is not a valid variant.
-///
-/// Replaces the previous `.ok()` pattern that silently dropped invalid LLM
-/// output, making LLM integration failures debuggable (lory-vgbs, lory-vy0m).
-fn parse_enum_field<T>(commit_hash: &str, field: &'static str, value: &str) -> Option<T>
-where
-    T: FromStr,
-    T::Err: std::fmt::Display,
-{
-    match T::from_str(value) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            warn!(
-                commit = commit_hash,
-                field,
-                value,
-                error = %e,
-                "LLM returned invalid enum value for trailer field, dropping",
-            );
-            None
-        }
-    }
-}
+// `parse_enum_field` and `parse_rejection` used to live here for the
+// backfill-specific trailer dispatch. Both were removed when
+// `trailers_to_atom` was rerouted through `crate::trailer::apply_trailers`
+// (lory-25u3). The commit-hash-tagged tracing::warn! on invalid enum
+// values is the one observability casualty of the consolidation —
+// `apply_trailers` silently drops invalid values via the `parse_*`
+// helpers' `None` returns.
 
 /// System prompt for LLM backfill analysis.
 ///
@@ -248,7 +231,22 @@ pub fn truncate_diff(diff: &str, max_lines: usize) -> String {
 /// Bridges `parse_llm_response()` output with the `LoryAtom` struct,
 /// setting `source = AtomSource::Backfilled`.
 ///
-/// Invalid enum values (e.g., bad `Confidence`) are silently skipped.
+/// Delegates trailer dispatch to [`crate::trailer::apply_trailers`] so
+/// the backfill path and the git-commit-trailer parsing path share one
+/// definition of what each key means. Previously this function open-
+/// coded an 8-key match with case-SENSITIVE comparison, which drifted
+/// semantically from the case-INSENSITIVE core path and silently
+/// dropped relationship trailers (the core knows about them; the
+/// backfill copy didn't). Upstream `parse_llm_response` still filters
+/// the LLM's output to the 8 primary keys before this function runs
+/// (lory-25u3).
+///
+/// Invalid enum values are silently dropped by `apply_trailers`
+/// (via `parse_confidence` etc. returning `None`); `parse_enum_field`'s
+/// `commit_hash`-tagged `tracing::warn!` context is the one observability
+/// casualty of the consolidation — acceptable since the log was debug-
+/// level and the counterfactual (two dispatch definitions) is worse.
+///
 /// Returns an error if no meaningful fields were extracted.
 pub fn trailers_to_atom(
     commit_hash: &str,
@@ -258,57 +256,38 @@ pub fn trailers_to_atom(
     message: &str,
     trailers: &[(String, String)],
 ) -> Result<LoryAtom, super::BackfillError> {
-    let mut constraints = Vec::new();
-    let mut rejected = Vec::new();
-    let mut confidence = None;
-    let mut scope_risk = None;
-    let mut reversibility = None;
-    let mut directives = Vec::new();
-    let mut tested = Vec::new();
-    let mut not_tested = Vec::new();
-
-    for (key, value) in trailers {
-        match key.as_str() {
-            "Constraint" => constraints.push(value.clone()),
-            "Rejected" => rejected.push(parse_rejection(value)),
-            "Confidence" => {
-                confidence = parse_enum_field::<Confidence>(commit_hash, "Confidence", value);
-            }
-            "Scope-risk" => {
-                scope_risk = parse_enum_field::<ScopeRisk>(commit_hash, "Scope-risk", value);
-            }
-            "Reversibility" => {
-                reversibility =
-                    parse_enum_field::<Reversibility>(commit_hash, "Reversibility", value);
-            }
-            "Directive" => directives.push(value.clone()),
-            "Tested" => tested.push(value.clone()),
-            "Not-tested" => not_tested.push(value.clone()),
-            _ => {} // Unknown keys already filtered by parse_llm_response
-        }
-    }
+    use crate::trailer::{Trailer, apply_trailers};
 
     let intent = message.lines().next().unwrap_or("").to_string();
 
-    let atom = LoryAtom {
+    let mut atom = LoryAtom {
         commit_hash: commit_hash.to_string(),
         timestamp,
         author,
         files_changed,
         intent,
         body: None,
-        constraints,
-        rejected,
-        confidence,
-        scope_risk,
-        reversibility,
-        directives,
-        tested,
-        not_tested,
+        constraints: vec![],
+        rejected: vec![],
+        confidence: None,
+        scope_risk: None,
+        reversibility: None,
+        directives: vec![],
+        tested: vec![],
+        not_tested: vec![],
         related: vec![],
         extensions: vec![],
         source: AtomSource::Backfilled,
     };
+
+    let parsed: Vec<Trailer> = trailers
+        .iter()
+        .map(|(k, v)| Trailer {
+            key: k.clone(),
+            value: v.clone(),
+        })
+        .collect();
+    apply_trailers(&mut atom, &parsed);
 
     // Require at least one meaningful field — a response with only the
     // boilerplate header is not worth writing as a note. Uses the shared
