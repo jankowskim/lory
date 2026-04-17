@@ -94,10 +94,12 @@ fn context_with_path_exits_successfully() {
 #[test]
 fn context_nonexistent_path_returns_empty_not_error() {
     // Querying a path that doesn't exist should NOT be a hard error —
-    // it simply has no lory atoms to return.
-    // Use --no-index to avoid SQLite lock contention with parallel tests.
+    // it simply has no lory atoms to return. Run against a fixture so the
+    // production repo's history cannot influence the result (lory-8n0x).
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
     Command::cargo_bin("lory")
         .unwrap()
+        .current_dir(repo.path())
         .args(["--no-index", "context", "nonexistent/path"])
         .assert()
         .success()
@@ -140,10 +142,14 @@ fn context_format_compact_returns_compact_output() {
 
 // Note: tests flag parsing acceptance only (exit code), not output content.
 // Use --no-index to avoid SQLite lock contention with parallel tests.
+// Pinned to a fixture repo so the production CWD cannot leak into the
+// test boundary (lory-8n0x).
 #[test]
 fn context_accepts_max_tokens_flag() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
     Command::cargo_bin("lory")
         .unwrap()
+        .current_dir(repo.path())
         .args(["--no-index", "context", ".", "--max-tokens", "2000"])
         .assert()
         .success();
@@ -151,10 +157,14 @@ fn context_accepts_max_tokens_flag() {
 
 // Note: tests flag parsing acceptance only (exit code), not output content.
 // Use --no-index to avoid SQLite lock contention with parallel tests.
+// Pinned to a fixture repo so the production CWD cannot leak into the
+// test boundary (lory-8n0x).
 #[test]
 fn context_accepts_since_flag() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
     Command::cargo_bin("lory")
         .unwrap()
+        .current_dir(repo.path())
         .args(["--no-index", "context", ".", "--since", "2024-01-01"])
         .assert()
         .success();
@@ -176,8 +186,12 @@ fn context_requires_at_least_one_path() {
 
 #[test]
 fn global_no_index_flag_accepted() {
+    // Pinned to a fixture repo so the production CWD cannot leak into
+    // the test boundary (lory-8n0x).
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
     Command::cargo_bin("lory")
         .unwrap()
+        .current_dir(repo.path())
         .args(["--no-index", "context", "."])
         .assert()
         .success();
@@ -250,8 +264,12 @@ fn context_human_format_shows_structure() {
 
 #[test]
 fn context_invalid_since_date_shows_error() {
+    // Pinned to a fixture repo so date-parsing failure surfaces
+    // independent of production CWD state (lory-8n0x).
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
     Command::cargo_bin("lory")
         .unwrap()
+        .current_dir(repo.path())
         .args(["context", ".", "--since", "not-a-date"])
         .assert()
         .failure()
