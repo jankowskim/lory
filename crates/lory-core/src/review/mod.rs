@@ -48,6 +48,20 @@ pub enum FindingKind {
     },
 }
 
+impl FindingKind {
+    /// Return the commit hash of the source record that triggered this
+    /// finding. Useful as a deterministic tiebreak key when sorting
+    /// findings whose severity and score are equal (lory-ze0b).
+    #[must_use]
+    pub fn commit_hash(&self) -> &str {
+        match self {
+            FindingKind::ConstraintViolation { commit_hash, .. }
+            | FindingKind::RejectionReimplemented { commit_hash, .. }
+            | FindingKind::DirectiveRelevant { commit_hash, .. } => commit_hash,
+        }
+    }
+}
+
 /// A single finding from the review process.
 #[derive(Debug, Clone, Serialize)]
 pub struct ReviewFinding {

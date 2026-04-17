@@ -209,13 +209,23 @@ pub fn run_review(
         }
     }
 
-    // Sort: violations before warnings, then higher score first.
+    // Sort: violations before warnings, then higher score first, then
+    // by (diff_path, commit_hash) for deterministic tiebreaking. Without
+    // the secondary keys, findings with equal severity+score could reorder
+    // across runs because upstream keyword lookups route through
+    // non-deterministically-ordered HashSet/HashMap iteration — a real
+    // risk for byte-identical output assertions and snapshot tests
+    // (lory-ze0b).
     findings.sort_by(|a, b| {
-        b.severity.cmp(&a.severity).then(
-            b.match_score
-                .partial_cmp(&a.match_score)
-                .unwrap_or(Ordering::Equal),
-        )
+        b.severity
+            .cmp(&a.severity)
+            .then(
+                b.match_score
+                    .partial_cmp(&a.match_score)
+                    .unwrap_or(Ordering::Equal),
+            )
+            .then_with(|| a.diff_path.cmp(&b.diff_path))
+            .then_with(|| a.kind.commit_hash().cmp(b.kind.commit_hash()))
     });
 
     let violation_count = findings
