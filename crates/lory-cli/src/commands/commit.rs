@@ -58,10 +58,15 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         };
         commit::from_json(&json)?
     } else if args.interactive {
+        // Interactive prompts go to stderr — stdout is reserved for the
+        // commit SHA so callers can capture it via redirection like
+        // `lory commit --interactive > sha.txt` (lory-ins9). Previously
+        // prompts went to stdout and the SHA to stderr, the opposite of
+        // Unix convention for interactive I/O.
         let stdin = io::stdin();
         let mut reader = stdin.lock();
-        let stdout = io::stdout();
-        let mut writer = stdout.lock();
+        let stderr = io::stderr();
+        let mut writer = stderr.lock();
         commit::from_interactive(&mut reader, &mut writer)?
     } else {
         // clap's ArgGroup(required = true) makes this branch unreachable;
@@ -95,9 +100,13 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
         }
     }
 
-    // Create the commit
+    // Create the commit. The SHA goes to stdout so callers can capture
+    // it via `lory commit ... > sha.txt` — the rest of the chatter
+    // (preview, confirmation prompt, etc.) stayed on stderr (lory-ins9).
     let oid = commit::create_commit(&repo_root, &message, None)?;
-    eprintln!("Created commit {}", lory_core::output::short_hash(&oid, 7));
+    let short = lory_core::output::short_hash(&oid, 7);
+    eprintln!("Created commit {short}");
+    println!("{oid}");
 
     Ok(())
 }
