@@ -339,10 +339,13 @@ fn lifecycle_stale_detects_outdated_constraints() {
     let repo = FixtureRepo::new().expect("failed to create standard fixture");
 
     // Use --threshold 0.0 so any staleness signal is reported.
+    // `lory stale` now exits 1 when findings are present (lory-nmbd), matching
+    // review/validate/preflight CI-gating convention. The fixture has 3 backdated
+    // constraints, so findings are expected.
     let output = lory_cmd(&repo)
         .args(["stale", "--threshold", "0.0"])
         .assert()
-        .success()
+        .code(1)
         .get_output()
         .stdout
         .clone();
@@ -373,10 +376,11 @@ fn lifecycle_stale_detects_outdated_constraints() {
 fn lifecycle_stale_json_format() {
     let repo = FixtureRepo::new().expect("failed to create standard fixture");
 
+    // Findings exit 1 in both JSON and human formats (lory-nmbd).
     let output = lory_cmd(&repo)
         .args(["stale", "--threshold", "0.0", "--format", "json"])
         .assert()
-        .success()
+        .code(1)
         .get_output()
         .stdout
         .clone();
@@ -474,12 +478,14 @@ fn lifecycle_doctor_reports_missing_lory_dir() {
     run_git(tmp.path(), &["add", "README.md"]);
     run_git(tmp.path(), &["commit", "-m", "initial"]);
 
+    // `lory doctor` now exits 1 when any Fail check fires (lory-pt1k) so CI
+    // running `lory doctor && make` actually fails on a broken install.
     Command::cargo_bin("lory")
         .unwrap()
         .current_dir(tmp.path())
         .args(["doctor"])
         .assert()
-        .success()
+        .code(1)
         .stdout(predicate::str::contains(".lory/ directory"))
         .stdout(predicate::str::contains("missing"))
         .stdout(predicate::str::contains("lory init"));
@@ -496,10 +502,11 @@ fn lifecycle_doctor_reports_corrupt_manifest() {
     let manifest = repo.path().join(".lory/manifest.json");
     std::fs::write(&manifest, "{ not json }").unwrap();
 
+    // Corrupt manifest is a Fail check → exit 1 (lory-pt1k).
     lory_cmd(&repo)
         .args(["doctor"])
         .assert()
-        .success()
+        .code(1)
         .stdout(predicate::str::contains("manifest.json"))
         .stdout(predicate::str::contains("invalid JSON"));
 }

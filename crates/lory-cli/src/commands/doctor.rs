@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use lory_core::git::parser::GitParser;
 use lory_core::index::store::IndexStore;
 
+use super::CommandOutcome;
+
 #[derive(Debug, clap::Args)]
 pub struct Args;
 
@@ -33,7 +35,7 @@ impl Check {
     }
 }
 
-pub fn run(_args: &Args) -> Result<(), lory_core::LoryError> {
+pub fn run(_args: &Args) -> Result<CommandOutcome, lory_core::LoryError> {
     let mut checks: Vec<Check> = Vec::new();
     let mut next_steps: Vec<String> = Vec::new();
 
@@ -55,7 +57,7 @@ pub fn run(_args: &Args) -> Result<(), lory_core::LoryError> {
         });
         next_steps.push("Run `git init` to create a repository.".into());
         print_report(&checks, &next_steps);
-        return Ok(());
+        return Ok(outcome_from(&checks));
     };
 
     let lory_dir = repo_root.join(".lory");
@@ -75,7 +77,7 @@ pub fn run(_args: &Args) -> Result<(), lory_core::LoryError> {
         });
         next_steps.push("Run `lory init` to initialize.".into());
         print_report(&checks, &next_steps);
-        return Ok(());
+        return Ok(outcome_from(&checks));
     }
 
     // 3–6: Detailed checks
@@ -85,7 +87,21 @@ pub fn run(_args: &Args) -> Result<(), lory_core::LoryError> {
     check_gitignore(&repo_root, &mut checks, &mut next_steps);
 
     print_report(&checks, &next_steps);
-    Ok(())
+    Ok(outcome_from(&checks))
+}
+
+/// Gate the overall exit code on whether any Fail check fired.
+///
+/// Warns alone do not block — they surface advisory state (e.g. stale
+/// index). `CommandOutcome::Findings` maps to exit 1 in main.rs so CI
+/// running `lory doctor && make` actually fails on a broken install
+/// (lory-pt1k).
+fn outcome_from(checks: &[Check]) -> CommandOutcome {
+    if checks.iter().any(|c| matches!(c.status, CheckStatus::Fail)) {
+        CommandOutcome::Findings
+    } else {
+        CommandOutcome::Success
+    }
 }
 
 fn check_manifest(lory_dir: &Path, checks: &mut Vec<Check>, next_steps: &mut Vec<String>) {

@@ -8,7 +8,7 @@ use std::fmt::Write;
 
 use lory_core::output::{sanitize, short_hash};
 
-use super::Format;
+use super::{CommandOutcome, Format};
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -37,7 +37,7 @@ fn parse_threshold(s: &str) -> Result<f64, String> {
     Ok(val)
 }
 
-pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
+pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::LoryError> {
     let (engine, repo_root) = super::ensure_lory_ready(no_index)?;
 
     // Load atoms via shared core function.
@@ -90,7 +90,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
             // Compact intentionally same as human for this command.
             Format::Human | Format::Compact => println!("No stale constraints found."),
         }
-        return Ok(());
+        return Ok(CommandOutcome::Success);
     }
 
     match args.format {
@@ -118,7 +118,11 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
         }
     }
 
-    Ok(())
+    // Non-empty findings are a CI-gating signal — matches the convention
+    // of `lory review` / `lory validate` / `lory preflight` so a pipeline
+    // running `lory stale --threshold=0.8 && make` actually fails on
+    // drift instead of silently passing (lory-nmbd).
+    Ok(CommandOutcome::Findings)
 }
 
 fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding<'_>) {
