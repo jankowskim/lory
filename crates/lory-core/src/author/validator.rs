@@ -35,12 +35,48 @@ pub struct RuleResult {
 }
 
 /// Validation report for a single commit.
+///
+/// `intent` holds the full untruncated commit subject — display
+/// consumers truncate at render time (see `intent_short` below and
+/// the CLI formatter). Previously the validator pre-truncated to
+/// 60 chars with an ellipsis, coupling the data to a display width
+/// decision and feeding a lossy value through JSON output (lory-h1ma).
+///
+/// The former `is_lory_commit: bool` field was dropped (lory-2sux) —
+/// the same information is available from the `has_trailers` rule
+/// result and `is_lory_commit()` below, and keeping it in the struct
+/// invited callers to branch on a duplicate source of truth.
 #[derive(Debug, Clone)]
 pub struct CommitValidation {
     pub commit_hash: String,
     pub intent: String,
     pub rules: Vec<RuleResult>,
-    pub is_lory_commit: bool,
+}
+
+impl CommitValidation {
+    /// Truncate the full intent to `max_chars` characters for display,
+    /// appending an ellipsis if it was cut. Respects char boundaries.
+    #[must_use]
+    pub fn intent_short(&self, max_chars: usize) -> String {
+        if self.intent.len() <= max_chars {
+            return self.intent.clone();
+        }
+        let mut end = max_chars.saturating_sub(3);
+        while end > 0 && !self.intent.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &self.intent[..end])
+    }
+
+    /// True if the commit carries any Lory trailer content — derived
+    /// from the `has_trailers` rule result rather than stored as a
+    /// duplicate bool (lory-2sux).
+    #[must_use]
+    pub fn is_lory_commit(&self) -> bool {
+        self.rules
+            .iter()
+            .any(|r| r.rule_id == "has_trailers" && r.passed)
+    }
 }
 
 /// Overall status of a commit validation.
@@ -120,8 +156,6 @@ impl ValidationSummary {
 /// when `strict` is true.
 #[must_use]
 pub fn validate_commit(atom: &LoryAtom, strict: bool) -> CommitValidation {
-    let is_lory = atom.has_any_trailer();
-
     let mut rules = vec![
         check_has_intent(atom),
         check_has_trailers(atom),
@@ -134,22 +168,13 @@ pub fn validate_commit(atom: &LoryAtom, strict: bool) -> CommitValidation {
         rules.push(check_has_confidence(atom));
     }
 
-    // Truncate intent for display (char-boundary safe)
-    let intent_display = if atom.intent.len() > 60 {
-        let mut end = 57;
-        while end > 0 && !atom.intent.is_char_boundary(end) {
-            end -= 1;
-        }
-        format!("{}...", &atom.intent[..end])
-    } else {
-        atom.intent.clone()
-    };
-
+    // Store the full intent — callers truncate at display time via
+    // `intent_short` so a new display width doesn't require a data-
+    // model change (lory-h1ma).
     CommitValidation {
         commit_hash: atom.commit_hash.clone(),
-        intent: intent_display,
+        intent: atom.intent.clone(),
         rules,
-        is_lory_commit: is_lory,
     }
 }
 
@@ -488,7 +513,7 @@ mod tests {
         let v = validate_commit(&atom, true);
         assert_eq!(v.status(true), ValidationStatus::Pass);
         assert_eq!(v.passed_count(), v.total_count());
-        assert!(v.is_lory_commit);
+        assert!(v.is_lory_commit());
     }
 
     #[test]
@@ -507,7 +532,7 @@ mod tests {
     fn non_lory_commit_is_detected() {
         let atom = make_atom("Just a plain commit without any trailers");
         let v = validate_commit(&atom, false);
-        assert!(!v.is_lory_commit);
+        assert!(!v.is_lory_commit());
         assert_eq!(v.status(false), ValidationStatus::Fail); // has_trailers fails
     }
 
@@ -569,7 +594,7 @@ mod tests {
         let mut atom = make_atom("Some commit with extension trailers only");
         atom.extensions = vec![("Custom-key".to_string(), "value".to_string())];
         let v = validate_commit(&atom, false);
-        assert!(!v.is_lory_commit);
+        assert!(!v.is_lory_commit());
         // has_trailers should fail since no known Lory trailers
         let trailers_rule = v
             .rules
@@ -581,13 +606,16 @@ mod tests {
 
     #[test]
     fn intent_truncation_safe_for_multibyte_utf8() {
-        // Create an intent that would slice in the middle of a multi-byte char at byte 57
+        // After lory-h1ma the struct stores the full intent; truncation
+        // happens at display via intent_short. This test now pins
+        // intent_short's char-boundary safety directly.
         let atom =
             make_atom("Prévenir les déconnexions silencieuses pendant les opérations longues");
         let v = validate_commit(&atom, false);
-        // Should not panic, and should end with "..."
-        assert!(v.intent.ends_with("..."));
-        assert!(v.intent.len() <= 63); // 57 + "..."
+        assert_eq!(v.intent, atom.intent, "full intent preserved in the struct");
+        let short = v.intent_short(60);
+        assert!(short.ends_with("..."));
+        assert!(short.len() <= 60);
     }
 
     #[test]

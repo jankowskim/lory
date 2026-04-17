@@ -998,11 +998,7 @@ impl IndexStore {
         let confidence = atom.confidence.map(|c| c.to_string());
         let scope_risk = atom.scope_risk.map(|s| s.to_string());
         let reversibility = atom.reversibility.map(|r| r.to_string());
-        let source = match atom.source {
-            AtomSource::Trailer => "trailer",
-            AtomSource::GitNote => "git_note",
-            AtomSource::Backfilled => "backfilled",
-        };
+        let source = atom.source.as_sql_str();
 
         // INSERT OR IGNORE: skip duplicates silently.
         let changed = tx.execute(
@@ -1158,15 +1154,10 @@ impl IndexStore {
                 })
                 .ok()
         });
-        let source = match row.source.as_str() {
-            "trailer" => AtomSource::Trailer,
-            "git_note" => AtomSource::GitNote,
-            "backfilled" => AtomSource::Backfilled,
-            other => {
-                tracing::warn!(value = %other, "unknown atom source in index, defaulting to Trailer");
-                AtomSource::Trailer
-            }
-        };
+        let source = AtomSource::from_sql_str(&row.source).unwrap_or_else(|| {
+            tracing::warn!(value = %row.source, "unknown atom source in index, defaulting to Trailer");
+            AtomSource::Trailer
+        });
 
         Some(LoryAtom {
             commit_hash: row.commit_hash.clone(),
@@ -1239,8 +1230,15 @@ impl IndexStore {
 
     // ── Batch helpers (used by load_full_atoms_batch) ──────────────────────
 
-    /// Maximum number of IDs per `IN (...)` clause to stay within SQLite limits.
-    const BATCH_CHUNK_SIZE: usize = 500;
+    /// Maximum number of IDs per `IN (...)` clause to stay within
+    /// SQLite's bound-parameter limit.
+    ///
+    /// Derived from `SQLITE_MAX_VARIABLE_NUMBER` divided by a safety
+    /// factor that accounts for the surrounding query's other bound
+    /// parameters (see [`MAX_BATCH_PATHS`] for the same accounting at
+    /// the path-query layer). 500 IDs × 1 param each = 500, well under
+    /// the 32766 default cap (lory-nqr8).
+    const BATCH_CHUNK_SIZE: usize = SQLITE_MAX_VARIABLES / 64;
 
     fn load_files_batch(
         &self,
@@ -1579,9 +1577,23 @@ fn path_where_clause(path: &str) -> (&'static str, Vec<String>) {
 /// Build a SQL WHERE clause fragment for multiple paths, ORed together.
 ///
 /// Maximum number of paths allowed in batch queries to stay within
-/// SQLite's SQLITE_MAX_VARIABLE_NUMBER limit (default 32766).
-/// Each path may generate 2+ SQL parameters, so we cap conservatively.
-const MAX_BATCH_PATHS: usize = 1000;
+/// SQLite's default `SQLITE_MAX_VARIABLE_NUMBER` limit. The embedded
+/// library we compile against uses 32766; clamped conservatively to
+/// cover builds that may have been compiled with the lower default of
+/// 999. Both [`IndexStore::BATCH_CHUNK_SIZE`] and [`MAX_BATCH_PATHS`]
+/// derive from this constant rather than hard-coding their own
+/// numbers, so tuning for a different SQLite build only requires
+/// touching one line (lory-nqr8).
+const SQLITE_MAX_VARIABLES: usize = 32_000;
+
+/// Maximum number of paths accepted by batch query methods.
+///
+/// Each path may generate 2+ SQL parameters; cap derived from
+/// [`SQLITE_MAX_VARIABLES`] with ~32x safety factor so large
+/// WHERE (path LIKE ? OR path LIKE ? OR ...) clauses still fit
+/// under the limit with room for other bound params in the same
+/// statement.
+const MAX_BATCH_PATHS: usize = SQLITE_MAX_VARIABLES / 32;
 
 /// Returns `(where_clause, params)` where `where_clause` uses numbered
 /// placeholders (`?1`, `?2`, ...) and `params` is the ordered list of values.

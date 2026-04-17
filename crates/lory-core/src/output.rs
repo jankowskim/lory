@@ -154,7 +154,7 @@ use crate::query::engine::{ConstraintResult, DirectiveResult, RejectionResult};
 ///
 /// Includes date, short hash, intent, constraints (C:), rejections (R:),
 /// and directives (D:). Used by the export command's "human" format.
-pub fn format_human_atom(out: &mut String, atom: &LoryAtom) {
+pub fn format_export_atom_human(out: &mut String, atom: &LoryAtom) {
     let hash = short_hash(&atom.commit_hash, 7);
     let date = atom.timestamp.format("%Y-%m-%d");
     let _ = writeln!(out, "[{date} {hash}] {}", sanitize(&atom.intent));

@@ -526,7 +526,9 @@ impl GitParser {
             filter_path,
             max_atoms,
             include_unannotated,
-            500, // chunk size — only matters for peak memory during collection
+            // Reuse the index sync's memory-peak knob so the two stay
+            // in lockstep (lory-ojhx).
+            crate::index::sync::IndexSync::FULL_SCAN_CHUNK_SIZE,
             &mut |chunk| {
                 all.extend(chunk);
                 Ok(())

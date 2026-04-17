@@ -423,6 +423,39 @@ pub enum AtomSource {
     Backfilled,
 }
 
+impl AtomSource {
+    /// Canonical SQL-stored string for this source. The index layer
+    /// previously hand-wrote this mapping twice (once for insert, once
+    /// for read), so a new variant could drift silently in one place
+    /// and blow up in the other. Centralised here (lory-3ssh) so the
+    /// compiler's exhaustiveness check catches any omission.
+    ///
+    /// Stable values — never rename; a rename would break round-tripping
+    /// against existing index databases.
+    #[must_use]
+    pub fn as_sql_str(self) -> &'static str {
+        match self {
+            AtomSource::Trailer => "trailer",
+            AtomSource::GitNote => "git_note",
+            AtomSource::Backfilled => "backfilled",
+        }
+    }
+
+    /// Parse a SQL-stored source string back into the enum.
+    ///
+    /// Returns `None` for unknown values so callers can surface the
+    /// specific bad value rather than panicking on an exhaustive match.
+    #[must_use]
+    pub fn from_sql_str(s: &str) -> Option<Self> {
+        match s {
+            "trailer" => Some(AtomSource::Trailer),
+            "git_note" => Some(AtomSource::GitNote),
+            "backfilled" => Some(AtomSource::Backfilled),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

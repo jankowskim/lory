@@ -106,9 +106,13 @@ fn print_human(validations: &[CommitValidation], summary: &ValidationSummary, st
             ValidationStatus::Fail => ("FAIL", "\u{2717}"),    // ✗
         };
 
+        // Truncate the intent to 60 chars for display — matches the width
+        // the validator used to pre-truncate to, but now the choice lives
+        // at the display boundary rather than in the data model
+        // (lory-h1ma).
         println!(
             "{tag} {symbol} {hash_short} \"{}\" \u{2014} {}/{} checks passed",
-            sanitize(&v.intent),
+            sanitize(&v.intent_short(60)),
             v.passed_count(),
             v.total_count()
         );
@@ -157,7 +161,7 @@ fn print_json(validations: &[CommitValidation], summary: &ValidationSummary, str
                 "hash": short_hash(&v.commit_hash, 7),
                 "intent": v.intent,
                 "status": status,
-                "is_lory_commit": v.is_lory_commit,
+                "is_lory_commit": v.is_lory_commit(),
                 "passed": v.passed_count(),
                 "total": v.total_count(),
                 "rules": rules,

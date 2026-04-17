@@ -60,7 +60,13 @@ impl IndexSync {
 
     /// Default chunk size used by [`full_scan`](Self::full_scan) when
     /// processing atoms in batches to bound peak memory.
-    const FULL_SCAN_CHUNK_SIZE: usize = 500;
+    ///
+    /// Shared with the parser's in-memory collector
+    /// (see `crates/lory-core/src/git/parser.rs::walk_revwalk`) so the
+    /// two memory-peak knobs stay in lockstep — tuning one without the
+    /// other made no sense (lory-ojhx). Changes here should be mirrored
+    /// there.
+    pub const FULL_SCAN_CHUNK_SIZE: usize = 500;
 
     /// Perform a full scan of the entire git history.
     ///

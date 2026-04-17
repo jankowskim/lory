@@ -70,6 +70,17 @@ use crate::atom::{
 /// Map a trailer key to a `RelationshipKind`, if it is a known relationship key.
 ///
 /// Expects a lowercase key (callers normalize before calling).
+/// True if `s` looks like a hex commit hash (7..=64 ASCII hex chars).
+///
+/// Tolerant of short-prefix hashes (7 chars is git's default abbreviation)
+/// and extends to 64 chars to cover future SHA-256 repos. Relationship
+/// trailers that fail this check are dropped with a warning instead of
+/// flowing into the atom's `related` list where they would confuse the
+/// query engine (lory-kraw).
+fn is_hex_hash_prefix(s: &str) -> bool {
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn match_relationship_key(key: &str) -> Option<RelationshipKind> {
     match key {
         "related" => Some(RelationshipKind::RelatesTo),
@@ -302,10 +313,25 @@ pub(crate) fn apply_trailers(atom: &mut LoryAtom, trailers: &[Trailer]) {
             }
             key_lower => {
                 if let Some(kind) = match_relationship_key(key_lower) {
-                    atom.related.push(Relationship {
-                        commit_hash: trailer.value.clone(),
-                        kind,
-                    });
+                    // Validate the target is a hex-looking commit hash
+                    // before accepting it — a hostile `Supersedes: main`
+                    // trailer would otherwise flow into the relationship
+                    // list and later confuse the query engine's prefix
+                    // lookup. The query side has a defensive hash-prefix
+                    // guard, but validating at parse time keeps the data
+                    // model honest (lory-kraw).
+                    if is_hex_hash_prefix(&trailer.value) {
+                        atom.related.push(Relationship {
+                            commit_hash: trailer.value.clone(),
+                            kind,
+                        });
+                    } else {
+                        tracing::warn!(
+                            key = %trailer.key,
+                            value = %trailer.value,
+                            "relationship trailer value is not a hex commit hash; dropping"
+                        );
+                    }
                 } else {
                     atom.extensions
                         .push((trailer.key.clone(), trailer.value.clone()));

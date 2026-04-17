@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 
 use crate::atom::LoryAtom;
-use crate::output::{format_compact_atom, format_human_atom};
+use crate::output::{format_compact_atom, format_export_atom_human};
 use crate::query::engine::ScoredAtom;
 
 /// The soft cap on the number of atoms an export run will emit before
@@ -111,7 +111,7 @@ pub fn format_atom(
             format_compact_atom(out, atom, sa.compacted);
         }
         ExportFormat::Human => {
-            format_human_atom(out, atom);
+            format_export_atom_human(out, atom);
         }
     }
 
