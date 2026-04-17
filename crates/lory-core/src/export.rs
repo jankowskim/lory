@@ -48,15 +48,34 @@ impl TrailerTypeFilter {
     }
 }
 
-/// Error shape returned by [`format_atom`]. Keeping this local to the
-/// module avoids a new LoryError variant for a JSON-serialization failure
-/// that callers can format however they like.
+/// Errors from the export path: JSON-serialization failures while
+/// formatting an atom, and I/O failures while writing the formatted
+/// output to the caller's sink (typically stdout, which hits `BrokenPipe`
+/// when a downstream pager or `| head` closes early).
+///
+/// Keeping this local to the module rather than pushing I/O up to the
+/// LoryError catchall was the motivation for removing `LoryError::Io`
+/// entirely (lory-q315) — the one call site was here, and this error
+/// shape absorbs it cleanly.
 #[derive(Debug, thiserror::Error)]
-#[error("JSON serialization failed for commit {commit_hash}: {source}")]
-pub struct ExportFormatError {
-    pub commit_hash: String,
-    #[source]
-    pub source: serde_json::Error,
+pub enum ExportFormatError {
+    /// A JSON-serialization failure while formatting an atom.
+    #[error("JSON serialization failed for commit {commit_hash}: {source}")]
+    Serialize {
+        commit_hash: String,
+        #[source]
+        source: serde_json::Error,
+    },
+
+    /// An I/O failure while writing the formatted output to the sink.
+    /// `context` is a short static label describing the operation
+    /// ("write export output") so operators can grep the log.
+    #[error("export I/O error ({context}): {source}")]
+    Io {
+        context: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 /// Apply the trailer-type filter and format one atom into `out`.
@@ -81,7 +100,7 @@ pub fn format_atom(
 
     match format {
         ExportFormat::Json => {
-            let json = serde_json::to_string(atom).map_err(|e| ExportFormatError {
+            let json = serde_json::to_string(atom).map_err(|e| ExportFormatError::Serialize {
                 commit_hash: atom.commit_hash.clone(),
                 source: e,
             })?;

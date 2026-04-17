@@ -88,22 +88,17 @@ pub enum LoryError {
     #[error(transparent)]
     Init(#[from] init::InitError),
 
-    /// Export-time failures — currently a JSON serialization error
-    /// while formatting an atom for the JSONL output. Preserves the
-    /// offending commit hash via [`export::ExportFormatError`].
+    /// Export-time failures: JSON serialization errors while formatting
+    /// an atom for JSONL output, or I/O errors while writing formatted
+    /// output to the sink (e.g. `BrokenPipe` on `lory export | head`).
+    /// Both paths route through [`export::ExportFormatError`].
+    ///
+    /// The previous `LoryError::Io { context, source }` catchall was
+    /// deleted in lory-q315 once its sole call site was absorbed here —
+    /// an ad-hoc "anything can fail at the boundary" variant invites
+    /// accumulation of untyped error paths; forcing every new I/O
+    /// failure to pick (or extend) a purpose-specific sub-error keeps
+    /// the taxonomy honest.
     #[error(transparent)]
     Export(#[from] export::ExportFormatError),
-
-    /// Ad-hoc I/O failure at the CLI/adapter boundary that isn't
-    /// covered by a richer sub-error type (e.g. writing to stdout for
-    /// the export command). `context` is a short static label
-    /// describing the operation; `source` is the underlying
-    /// `std::io::Error`. Prefer extending a sub-error type before
-    /// adding a new call site here.
-    #[error("{context}: {source}")]
-    Io {
-        context: &'static str,
-        #[source]
-        source: std::io::Error,
-    },
 }

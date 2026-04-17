@@ -94,9 +94,11 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 
             // Json format always ends in a newline; human format does too.
             // Use write! to avoid println adding a second newline after Json.
-            write!(stdout, "{buf}").map_err(|source| lory_core::LoryError::Io {
-                context: "write export output",
-                source,
+            write!(stdout, "{buf}").map_err(|source| {
+                lory_core::LoryError::Export(lory_core::export::ExportFormatError::Io {
+                    context: "write export output",
+                    source,
+                })
             })?;
         }
     }
