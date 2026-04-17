@@ -50,10 +50,13 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 
     // Map CLI-local enums to the lory-core shared export types.
     // The CLI Format enum covers more than just export (Json/Human), so we
-    // translate rather than consume it directly.
+    // translate rather than consume it directly. Exhaustive match so a new
+    // `Format` variant forces a compile error here instead of silently
+    // falling through to Human (lory-jj2f).
     let export_format = match args.format {
         Format::Json => ExportFormat::Json,
-        _ => ExportFormat::Human,
+        Format::Human => ExportFormat::Human,
+        Format::Compact => ExportFormat::Compact,
     };
     let trailer_filter = args.trailer_type.as_ref().map(|tt| match tt {
         TrailerFilter::Constraint => TrailerTypeFilter::Constraint,
