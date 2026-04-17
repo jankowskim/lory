@@ -23,8 +23,12 @@ pub struct Args {
     #[arg(long)]
     pub strict: bool,
 
-    /// Output format
-    #[arg(long, value_enum, default_value = "human")]
+    /// Output format.
+    ///
+    /// Uses `default_value_t` (typed) rather than the earlier
+    /// stringly-typed `default_value = "human"` for consistency with
+    /// every other CLI command (lory-5mxd).
+    #[arg(long, value_enum, default_value_t = Format::Human)]
     pub format: Format,
 }
 
@@ -90,14 +94,20 @@ fn print_human(validations: &[CommitValidation], summary: &ValidationSummary, st
     for v in validations {
         let hash_short = short_hash(&v.commit_hash, 7);
         let status = v.status(strict);
-        let symbol = match status {
-            ValidationStatus::Pass => "\u{2713}",    // ✓
-            ValidationStatus::Warning => "\u{26a0}", // ⚠
-            ValidationStatus::Fail => "\u{2717}",    // ✗
+        // Prefix every line with a text tag as well as the glyph. A
+        // screen reader reading U+2713 alone says "check" for pass AND
+        // "multiplication sign" for fail — inconsistent and hard to
+        // distinguish. The text tag makes the severity unambiguous for
+        // assistive tech and grep-able in scripted consumers
+        // (`lory validate | grep '^FAIL'`) (lory-rrlr).
+        let (tag, symbol) = match status {
+            ValidationStatus::Pass => ("PASS", "\u{2713}"),    // ✓
+            ValidationStatus::Warning => ("WARN", "\u{26a0}"), // ⚠
+            ValidationStatus::Fail => ("FAIL", "\u{2717}"),    // ✗
         };
 
         println!(
-            "{symbol} {hash_short} \"{}\" \u{2014} {}/{} checks passed",
+            "{tag} {symbol} {hash_short} \"{}\" \u{2014} {}/{} checks passed",
             sanitize(&v.intent),
             v.passed_count(),
             v.total_count()

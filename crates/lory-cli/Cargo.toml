@@ -39,3 +39,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 assert_cmd = "2"
 predicates = "3"
 tempfile = "3"
+
+# libc is only needed for the SIGPIPE restore at the top of main.rs on
+# Unix; transitively present via git2/rusqlite so this adds nothing to
+# the dependency graph (lory-04gu).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -115,7 +115,7 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
         std::fs::write(&config_path, DEFAULT_CONFIG_TOML)
             .map_err(|e| lory_core::index::IndexError::io(&config_path, "write_config", e))?;
         if !quiet {
-            println!("Created .lory/config.toml with default settings.");
+            eprintln!("Created .lory/config.toml with default settings.");
         }
     }
 
@@ -129,14 +129,14 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
     add_to_gitignore(&repo_root, ".lory/index.db", quiet)?;
 
     if !quiet {
-        println!("Initialized lory in {}/", lory_dir.display());
-        println!(
+        eprintln!("Initialized lory in {}/", lory_dir.display());
+        eprintln!(
             "Indexed {} atoms from git history ({} total in index).",
             report.atoms_added, report.total_atoms
         );
 
         if !custom_trailers.is_empty() {
-            println!(
+            eprintln!(
                 "Registered {} custom trailer(s) in manifest.json.",
                 custom_trailers.len()
             );
@@ -177,11 +177,11 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
 
         if !quiet {
             if was_empty {
-                println!("Created .cursorrules with Lory integration snippet.");
+                eprintln!("Created .cursorrules with Lory integration snippet.");
             } else if had_markers {
-                println!("Updated Lory section in .cursorrules.");
+                eprintln!("Updated Lory section in .cursorrules.");
             } else {
-                println!("Appended Lory section to .cursorrules.");
+                eprintln!("Appended Lory section to .cursorrules.");
             }
         }
     }
@@ -194,17 +194,17 @@ pub fn run(args: &Args, quiet: bool) -> Result<(), lory_core::LoryError> {
 
     if !quiet {
         // Print MCP configuration for Claude Code
-        println!();
-        println!("To use Lory with Claude Code, add this to your MCP settings:");
-        println!();
-        println!("  {{");
-        println!("    \"mcpServers\": {{");
-        println!("      \"lory\": {{");
-        println!("        \"command\": \"lory-mcp\",");
-        println!("        \"args\": [\"--transport\", \"stdio\"]");
-        println!("      }}");
-        println!("    }}");
-        println!("  }}");
+        eprintln!();
+        eprintln!("To use Lory with Claude Code, add this to your MCP settings:");
+        eprintln!();
+        eprintln!("  {{");
+        eprintln!("    \"mcpServers\": {{");
+        eprintln!("      \"lory\": {{");
+        eprintln!("        \"command\": \"lory-mcp\",");
+        eprintln!("        \"args\": [\"--transport\", \"stdio\"]");
+        eprintln!("      }}");
+        eprintln!("    }}");
+        eprintln!("  }}");
     }
 
     Ok(())
@@ -376,11 +376,11 @@ fn generate_claude_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
 
     if !quiet {
         if was_empty {
-            println!("Created CLAUDE.md with lory instructions.");
+            eprintln!("Created CLAUDE.md with lory instructions.");
         } else if had_markers {
-            println!("Updated lory section in CLAUDE.md.");
+            eprintln!("Updated lory section in CLAUDE.md.");
         } else {
-            println!("Prepended lory section to CLAUDE.md.");
+            eprintln!("Prepended lory section to CLAUDE.md.");
         }
     }
     Ok(())
@@ -423,11 +423,11 @@ fn generate_agents_md(repo_root: &Path, quiet: bool) -> Result<(), lory_core::Lo
 
     if !quiet {
         if was_empty {
-            println!("Created AGENTS.md with lory section.");
+            eprintln!("Created AGENTS.md with lory section.");
         } else if had_markers {
-            println!("Updated lory section in AGENTS.md.");
+            eprintln!("Updated lory section in AGENTS.md.");
         } else {
-            println!("Appended lory section to AGENTS.md.");
+            eprintln!("Appended lory section to AGENTS.md.");
         }
     }
     Ok(())
@@ -481,7 +481,7 @@ fn add_to_gitignore(
         .map_err(|e| lory_core::index::IndexError::io(&gitignore_path, "write_gitignore", e))?;
 
     if !quiet {
-        println!("Added {entry} to .gitignore.");
+        eprintln!("Added {entry} to .gitignore.");
     }
     Ok(())
 }

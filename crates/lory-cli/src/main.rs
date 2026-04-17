@@ -22,8 +22,13 @@ pub struct Cli {
     pub no_index: bool,
 
     /// Suppress non-essential output (status messages, hints).
-    /// Note: currently only affects the `init` subcommand (lory-w4tz).
-    #[arg(long)]
+    ///
+    /// `global = true` means the flag can appear anywhere on the command
+    /// line (before or after the subcommand) rather than only in the
+    /// `lory --quiet <cmd>` form (lory-h33c). Today only `init` threads
+    /// it through; other subcommands inherit the flag but ignore it
+    /// until they too gain quiet-mode plumbing.
+    #[arg(long, short = 'q', global = true)]
     pub quiet: bool,
 }
 
@@ -63,6 +68,18 @@ pub enum Commands {
 }
 
 fn main() {
+    // Restore SIGPIPE's default disposition on Unix so `lory ... | head`
+    // or `lory ... | less` (followed by `q`) exits cleanly on
+    // BrokenPipe instead of panicking with a Rust stack trace. Rust's
+    // default SIGPIPE handling ignores the signal and converts writes
+    // into `ErrorKind::BrokenPipe`, which `println!` then panics on —
+    // the least-Unix-friendly default possible (lory-04gu). Must run
+    // BEFORE any I/O or the signal may already have been delivered.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+
     // Initialize tracing subscriber so warnings from lory-core are visible.
     // Default to WARN level. LORY_LOG (project-specific) takes precedence
     // over RUST_LOG (conventional Rust env var) so users who set either

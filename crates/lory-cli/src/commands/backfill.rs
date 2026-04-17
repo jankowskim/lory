@@ -97,11 +97,15 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
             eligible.len()
         );
         for c in &eligible {
+            // `message_summary` comes from user-controlled commit messages;
+            // sanitize so a hostile commit with ANSI escape sequences or
+            // BiDi overrides can't inject control chars into the dry-run
+            // listing (lory-hgnk).
             eprintln!(
                 "  {}  {}  {}  ({} diff lines)",
                 short_hash(&c.commit_hash, 7),
                 c.timestamp.format("%Y-%m-%d"),
-                c.message_summary,
+                lory_core::output::sanitize(&c.message_summary),
                 c.diff_lines
             );
         }
@@ -112,7 +116,7 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
                 eprintln!(
                     "  {}  {} ({})",
                     short_hash(&c.commit_hash, 7),
-                    c.message_summary,
+                    lory_core::output::sanitize(&c.message_summary),
                     c.skip_reason.as_deref().unwrap_or("unknown")
                 );
             }
@@ -197,14 +201,25 @@ async fn run_with_provider<P: lory_core::backfill::llm::LlmProvider>(
     let processed = std::sync::atomic::AtomicUsize::new(0);
     let total = eligible_count;
 
+    // TTY-check once so the repaint animation (`\r` + overwrite) is only
+    // used when stderr is an interactive terminal. When stderr is a file
+    // or CI log, fall back to newline-separated lines so each progress
+    // tick stays visible and the log isn't garbled with bare `\r`
+    // (lory-vo4j).
+    let stderr_is_tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+
     let progress_cb = |_idx: usize,
                        candidate: &lory_core::backfill::engine::BackfillCandidate,
                        atom: Option<&lory_core::atom::LoryAtom>| {
         let n = processed.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let short_hash = short_hash(&candidate.commit_hash, 7);
         let status = if atom.is_some() { "✓" } else { "skipped" };
-        eprint!("\r  Processing {n}/{total} — {short_hash} {status}   ");
-        let _ = std::io::stderr().flush();
+        if stderr_is_tty {
+            eprint!("\r  Processing {n}/{total} — {short_hash} {status}   ");
+            let _ = std::io::stderr().flush();
+        } else {
+            eprintln!("  Processing {n}/{total} — {short_hash} {status}");
+        }
     };
 
     let result = engine

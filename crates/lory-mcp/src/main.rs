@@ -14,6 +14,17 @@ use tracing_subscriber::EnvFilter;
 
 use tools::LoryServer;
 
+/// Supported MCP transports. Only `stdio` is implemented today — the
+/// enum exists so `--help` enumerates the possible values and so
+/// `--transport http` fails at parse time rather than at server start
+/// (lory-jhqm). A future HTTP/SSE transport would land as a new
+/// variant here.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Transport {
+    /// JSON-RPC over stdin/stdout (default).
+    Stdio,
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "lory-mcp",
@@ -21,8 +32,8 @@ use tools::LoryServer;
 )]
 struct Cli {
     /// Transport type
-    #[arg(long, default_value = "stdio")]
-    transport: String,
+    #[arg(long, value_enum, default_value_t = Transport::Stdio)]
+    transport: Transport,
 
     /// Repository path
     #[arg(long, default_value = ".")]
@@ -52,21 +63,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cli = Cli::parse();
 
-    tracing::info!(transport = %cli.transport, "starting MCP server");
+    tracing::info!(transport = ?cli.transport, "starting MCP server");
 
     let server = LoryServer::new(&cli.repo)?;
 
-    match cli.transport.as_str() {
-        "stdio" => {
+    match cli.transport {
+        Transport::Stdio => {
             let transport = rmcp::transport::io::stdio();
             let service = server.serve(transport).await?;
             service.waiting().await?;
-        }
-        other => {
-            return Err(format!(
-                "unsupported transport: {other} (currently only 'stdio' is supported)"
-            )
-            .into());
         }
     }
 
