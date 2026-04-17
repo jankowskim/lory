@@ -110,8 +110,12 @@ Aim for coverage of core logic paths in `lory-core`. Focus on:
 
 All commits to this repository must use lory trailers. See the commit format
 section in `AGENTS.md` for the full template, including required trailers like
-`Constraint`, `Confidence`, `Scope-risk`, and `Reversibility`. Run
-`lory validate --count 1` after committing to verify format quality.
+`Constraint`, `Confidence`, `Scope-risk`, and `Reversibility`.
+
+**Every commit in your PR must pass validation, not just the final one.** PRs
+are merged via rebase (see below), so each individual commit is preserved in
+`main`'s history. Run `lory validate --count <n>` to check the last `n`
+commits before pushing.
 
 ### PR Guidelines
 
@@ -120,6 +124,26 @@ section in `AGENTS.md` for the full template, including required trailers like
 - Reference the spec section in PR descriptions when implementing new features
 - Link the related issue if there is one (e.g., "Fixes #42")
 - Be open to feedback during review
+
+### Merge Strategy
+
+This repository uses **rebase merges only**. Squash and merge-commit strategies
+are disabled because they would either collapse multiple commits into one
+(losing per-commit lory trailers) or introduce a merge commit that bypasses
+trailer discipline.
+
+Practical implications for your PR branch:
+
+- **Keep your branch rebased on `main`**, not merged. Use
+  `git pull --rebase origin main` (or the "Update branch" button on GitHub,
+  which performs a rebase here) instead of `git merge main`.
+- **Every commit must be self-contained and pass CI** — no "fix typo" or
+  "address review" follow-up commits. Use `git commit --amend` or
+  `git rebase -i` to fold review changes into the original commits.
+- **Each commit needs valid lory trailers.** A 3-commit PR means three
+  separate commit messages, each with its own `Constraint:`, `Confidence:`,
+  etc.
+- After merge, your PR branch is deleted automatically.
 
 ## Reporting Bugs
 
