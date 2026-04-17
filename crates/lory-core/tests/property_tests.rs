@@ -1,10 +1,49 @@
 //! Property-based tests for parsing and sanitization functions.
+//!
+//! ## Counterexample persistence (lory-3nfx)
+//!
+//! When a proptest failure shrinks to a minimal counterexample, proptest
+//! writes it to `proptest-regressions/*.txt` adjacent to this file. On
+//! subsequent runs those inputs are replayed BEFORE the random strategy
+//! fires, so CI flakes on one-in-a-million panics become reliably
+//! reproducible.
+//!
+//! **Commit the regressions directory when proptest creates entries.**
+//! The workspace `.gitignore` does not exclude `proptest-regressions/`,
+//! so any files that appear show up as untracked. When a failing run
+//! generates a regression file, `git add` it alongside the fix — the
+//! checked-in seed is what guarantees the regression won't recur.
+//!
+//! Each `proptest!` block below explicitly sets `failure_persistence` to
+//! `FileFailurePersistence::SourceParallel("proptest-regressions")` — this
+//! matches proptest's current default but pins the behaviour in-tree so a
+//! future library change can't silently stop persisting counterexamples.
+//!
+//! For extra-verbose output during a flaky investigation:
+//! `PROPTEST_VERBOSE=1 cargo test -p lory-core --test property_tests`.
 
 use proptest::prelude::*;
+use proptest::test_runner::{Config, FileFailurePersistence};
+
+/// Explicit proptest configuration shared by every block in this file.
+///
+/// Keeps the `failure_persistence` setting visible and pinned; switches to
+/// `SourceParallel("proptest-regressions")` so regression files land
+/// next to this source file (not in `$CARGO_TARGET_DIR` where they would
+/// be wiped on a `cargo clean`).
+fn proptest_config() -> Config {
+    Config {
+        failure_persistence: Some(Box::new(FileFailurePersistence::SourceParallel(
+            "proptest-regressions",
+        ))),
+        ..Config::default()
+    }
+}
 
 // ── sanitize never panics ──────────────────────────────────────────
 
 proptest! {
+    #![proptest_config(proptest_config())]
     #[test]
     fn sanitize_never_panics(s in "\\PC*") {
         // sanitize should handle any input without panicking
@@ -24,6 +63,7 @@ proptest! {
 // ── short_hash never panics ────────────────────────────────────────
 
 proptest! {
+    #![proptest_config(proptest_config())]
     #[test]
     fn short_hash_never_panics(s in "\\PC{0,100}", len in 0usize..200) {
         let _ = lory_core::output::short_hash(&s, len);
@@ -33,6 +73,7 @@ proptest! {
 // ── parse_trailers / format_trailers round-trip ────────────────────
 
 proptest! {
+    #![proptest_config(proptest_config())]
     #[test]
     fn parse_trailers_never_panics(s in "\\PC{0,500}") {
         let _ = lory_core::trailer::parse_trailers(&s);
@@ -42,6 +83,7 @@ proptest! {
 // ── parse_date never panics ────────────────────────────────────────
 
 proptest! {
+    #![proptest_config(proptest_config())]
     #[test]
     fn parse_date_never_panics(s in "\\PC{0,100}") {
         // parse_date should return Ok or Err, never panic
@@ -52,6 +94,7 @@ proptest! {
 // ── extract_date never panics ──────────────────────────────────────
 
 proptest! {
+    #![proptest_config(proptest_config())]
     #[test]
     fn extract_date_never_panics(s in "\\PC{0,200}") {
         let _ = lory_core::output::extract_date(&s);
@@ -61,6 +104,7 @@ proptest! {
 // ── Round-trip and invariant properties ────────────────────────────
 
 proptest! {
+    #![proptest_config(proptest_config())]
     /// `sanitize` must be idempotent: sanitize(sanitize(x)) == sanitize(x).
     /// If the output of sanitize still contained characters that sanitize
     /// would strip or rewrite, a second pass would change it — and a caller
