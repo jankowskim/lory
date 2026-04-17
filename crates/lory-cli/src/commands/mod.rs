@@ -47,12 +47,6 @@ pub enum CommandOutcome {
     Findings,
 }
 
-impl From<()> for CommandOutcome {
-    fn from((): ()) -> Self {
-        Self::Success
-    }
-}
-
 /// Output format for CLI commands.
 #[derive(Debug, Clone, Copy, Default, clap::ValueEnum)]
 pub enum Format {
