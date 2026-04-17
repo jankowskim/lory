@@ -235,32 +235,46 @@ fn check_mcp_binary(checks: &mut Vec<Check>, next_steps: &mut Vec<String>) {
 
 fn check_gitignore(repo_root: &Path, checks: &mut Vec<Check>, next_steps: &mut Vec<String>) {
     let gitignore_path = repo_root.join(".gitignore");
-    if gitignore_path.is_file() {
-        let content = std::fs::read_to_string(&gitignore_path).unwrap_or_default();
-        if content
-            .lines()
-            .any(|l| lory_core::init::covers_lory_index_db(l.trim()))
-        {
-            checks.push(Check {
-                name: ".gitignore",
-                status: CheckStatus::Ok,
-                detail: ".lory/index.db is ignored".into(),
-            });
-        } else {
-            checks.push(Check {
-                name: ".gitignore",
-                status: CheckStatus::Warn,
-                detail: ".lory/index.db not in .gitignore".into(),
-            });
-            next_steps.push("Run `lory init` to add .lory/index.db to .gitignore.".into());
-        }
-    } else {
+    if !gitignore_path.is_file() {
         checks.push(Check {
             name: ".gitignore",
             status: CheckStatus::Warn,
             detail: "no .gitignore file found".into(),
         });
         next_steps.push("Run `lory init` to create .gitignore with .lory/index.db entry.".into());
+        return;
+    }
+    // Surface read errors explicitly rather than treating them as
+    // "not configured" — doctor is the tool users reach for when
+    // things break; swallowing an fs error here (permissions, EIO,
+    // symlink loop) would send them chasing the wrong fix (lory-tdvv).
+    let content = match std::fs::read_to_string(&gitignore_path) {
+        Ok(c) => c,
+        Err(e) => {
+            checks.push(Check {
+                name: ".gitignore",
+                status: CheckStatus::Warn,
+                detail: format!("cannot read .gitignore: {e}"),
+            });
+            return;
+        }
+    };
+    if content
+        .lines()
+        .any(|l| lory_core::init::covers_lory_index_db(l.trim()))
+    {
+        checks.push(Check {
+            name: ".gitignore",
+            status: CheckStatus::Ok,
+            detail: ".lory/index.db is ignored".into(),
+        });
+    } else {
+        checks.push(Check {
+            name: ".gitignore",
+            status: CheckStatus::Warn,
+            detail: ".lory/index.db not in .gitignore".into(),
+        });
+        next_steps.push("Run `lory init` to add .lory/index.db to .gitignore.".into());
     }
 }
 
