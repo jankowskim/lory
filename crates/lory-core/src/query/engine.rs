@@ -557,16 +557,28 @@ fn is_timestamp_stale(
 
 // ── Child-record deduplication ───────────────────────────────────────────
 
-/// Remove duplicate constraints, rejections, and directives from lower-scored
-/// atoms when a higher-scored atom already contains the same content.
+/// Remove duplicate constraints, rejections, directives, tested, and
+/// not-tested records from lower-scored atoms when a higher-scored atom
+/// already contains the same content.
 ///
 /// The input `scored` must be sorted by score descending. For each atom
 /// (processed in order), its content hashes are collected into a seen-set.
 /// Later atoms with matching hashes have those child records removed.
+/// Within-atom duplicates are removed as a side effect — identical
+/// entries within the same atom's list (common when a commit has BOTH
+/// trailer-block trailers and a backfilled git note repeating the same
+/// content) get collapsed on the second `seen.insert()` call.
 ///
 /// Content hashes are computed via [`compute_content_hash`](crate::index::store::compute_content_hash)
 /// using normalized (lowercase, trimmed) text. This handles minor whitespace
 /// and case differences across commits.
+///
+/// `tested` and `not_tested` were originally omitted from this pass
+/// (lory-byp8). Commits that had both a trailer block AND a
+/// `Backfilled-by` note containing identical Tested/Not-tested entries
+/// surfaced every entry twice in `lory context` output. Symmetric with
+/// the existing three fields keeps the display consistent across all
+/// list-valued trailer types.
 fn dedup_child_records(scored: &mut [ScoredAtom]) {
     use crate::index::store::compute_content_hash;
 
@@ -589,6 +601,19 @@ fn dedup_child_records(scored: &mut [ScoredAtom]) {
         // Directives.
         sa.atom.directives.retain(|text| {
             let hash = compute_content_hash("directive", text);
+            seen.insert(hash)
+        });
+
+        // Tested / not-tested (lory-byp8). Identical entries surface when
+        // a commit carries both trailer-block trailers and a backfilled
+        // git note repeating the same content — the retain pass collapses
+        // them the same way it collapses duplicate directives.
+        sa.atom.tested.retain(|text| {
+            let hash = compute_content_hash("tested", text);
+            seen.insert(hash)
+        });
+        sa.atom.not_tested.retain(|text| {
+            let hash = compute_content_hash("not_tested", text);
             seen.insert(hash)
         });
     }
@@ -1345,6 +1370,84 @@ mod tests {
         assert_eq!(
             dup_count, 1,
             "duplicate directive should be removed from lower-scored atom"
+        );
+    }
+
+    #[test]
+    fn context_deduplicates_identical_tested_within_same_atom() {
+        // Regression for lory-byp8: when a commit carries both trailer-block
+        // trailers and a backfilled git note with identical Tested/Not-tested
+        // entries, parse_trailers appends each list twice. dedup_child_records
+        // must collapse them the same way it collapses duplicate directives,
+        // or `lory context` surfaces every entry twice.
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut atom = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 1);
+        atom.tested = vec![
+            "cargo test --workspace passes".to_string(),
+            "cargo test --workspace passes".to_string(),
+        ];
+        atom.not_tested = vec![
+            "live network conditions".to_string(),
+            "live network conditions".to_string(),
+        ];
+
+        engine.store.insert_atom(&atom).unwrap();
+
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        let got = &result.atoms[0].atom;
+        assert_eq!(
+            got.tested.len(),
+            1,
+            "duplicate tested entries should be collapsed: {:?}",
+            got.tested
+        );
+        assert_eq!(
+            got.not_tested.len(),
+            1,
+            "duplicate not_tested entries should be collapsed: {:?}",
+            got.not_tested
+        );
+    }
+
+    #[test]
+    fn context_deduplicates_identical_tested_across_atoms() {
+        // Parallel to the constraints/rejected/directives tests — ensure
+        // cross-atom dedup covers tested and not_tested (lory-byp8).
+        let (mut engine, _dir) = test_engine_with_store();
+
+        let mut a1 = make_atom("aaa1111aaa1111", &["src/auth/mod.rs"], 1);
+        a1.tested = vec!["integration suite green".to_string()];
+        a1.not_tested = vec!["chaos-test scenarios".to_string()];
+
+        let mut a2 = make_atom("bbb2222bbb2222", &["src/auth/mod.rs"], 5);
+        a2.tested = vec!["integration suite green".to_string()];
+        a2.not_tested = vec!["chaos-test scenarios".to_string()];
+
+        engine.store.insert_atom(&a1).unwrap();
+        engine.store.insert_atom(&a2).unwrap();
+
+        let result = engine.context("src/auth/", &QueryOpts::default()).unwrap();
+        let all_tested: Vec<&str> = result
+            .atoms
+            .iter()
+            .flat_map(|sa| sa.atom.tested.iter().map(String::as_str))
+            .collect();
+        let all_not_tested: Vec<&str> = result
+            .atoms
+            .iter()
+            .flat_map(|sa| sa.atom.not_tested.iter().map(String::as_str))
+            .collect();
+
+        assert_eq!(
+            all_tested.iter().filter(|&&t| t == "integration suite green").count(),
+            1,
+            "duplicate tested entry should be removed from lower-scored atom"
+        );
+        assert_eq!(
+            all_not_tested.iter().filter(|&&t| t == "chaos-test scenarios").count(),
+            1,
+            "duplicate not_tested entry should be removed from lower-scored atom"
         );
     }
 
