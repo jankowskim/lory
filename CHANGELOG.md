@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.1.1] — 2026-04-17
+
+### Added
+- Global `--quiet` flag on the `lory` CLI
+- `lory-mcp` honors `RUST_LOG` alongside `LORY_LOG`; `tracing` subscriber installed at startup
+- Backfill detects TTY for richer interactive output
+- `Cargo.toml` workspace `version` is the single source of truth (bumped from 0.1.0)
+- `CONTRIBUTING.md` documents the rebase-only merge strategy and per-commit lory-trailer requirement
+
+### Changed
+- Interactive `lory commit` prompts now write to stderr; the resulting commit SHA is the only thing on stdout (script-friendly)
+- CI workflow is gated on `doctor`, `stale`, and `preflight` findings with consistent exit codes
+- `tested` and `not_tested` trailer values are now deduplicated alongside `constraints`, `rejected`, and `directives`
+- `lory export --format compact` is now respected (previously fell through silently)
+- Review findings have a deterministic tiebreak sort for byte-stable output
+- `format_human_atom` renamed for clarity; trailer-emission paths unified on a shared builder/`apply_trailers`
+- Empty-repo walks return `Ok(empty)` rather than either-or behavior
+- `NO_COLOR` scaffolding added across terminal output
+
+### Fixed
+- CI `rustfmt` drift and `clippy::unnecessary_sort_by` lint in stale detector
+- Midnight-UTC race in date-parsing tests (now uses an injected `today` anchor)
+- `doctor` no longer swallows `.gitignore` read failures
+- Backfill retry preserves the original error and widens the transient-error classification
+- `git2` error source is preserved across ten commit-lookup sites instead of collapsing to `CommitNotFound`
+- `lory commit --from-json` rejects unknown fields
+- Several CLI tests pinned to fixture repos to complete the CWD-hygiene audit
+
+### Security
+- Tightened trailer sanitization, SQL guard, MCP field caps, and credential redaction patterns
+- u64 cast hardening; saturating arithmetic in stale-warn context
+
+### Removed
+- `LoryError::Io` escape-hatch variant (absorbed into `ExportFormatError`)
+- Unused `impl From<()> for CommandOutcome`
+
 ## [v0.1.0] — 2026-04-10
 
 ### Added
@@ -74,6 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Path traversal and absolute path rejection in commit operations
 - Git ref validation against injection patterns (`@{`, `:/`)
 
-[Unreleased]: https://github.com/jankowskim/lory/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jankowskim/lory/compare/v0.1.1...HEAD
+[v0.1.1]: https://github.com/jankowskim/lory/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/jankowskim/lory/compare/v0.0.1...v0.1.0
 [v0.0.1]: https://github.com/jankowskim/lory/releases/tag/v0.0.1
