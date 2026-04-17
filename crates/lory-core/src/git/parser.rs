@@ -55,6 +55,29 @@ pub struct GitParser {
     repo: git2::Repository,
 }
 
+/// Convert a `git2::Error` from a commit-lookup call (`revparse_single`,
+/// `find_commit`, `peel_to_commit`) into a `GitError` that preserves the
+/// source.
+///
+/// Only genuine `NotFound` errors collapse to `CommitNotFound(hash)`; every
+/// other failure mode — corrupt object store, permission denied on
+/// `.git/objects`, shallow-clone boundary, non-commit object — keeps its
+/// full `git2::Error` via `GitError::Git2`. Previously every category was
+/// mis-reported as "commit not found" and the underlying cause was thrown
+/// away, making operator diagnosis much harder (lory-woti). The template
+/// for this pattern lived only in `read_note` (`ErrorCode::NotFound` →
+/// `Ok(None)`); this helper generalises it for every other call site.
+///
+/// `Oid::from_str` calls are intentionally NOT routed through this helper
+/// because they only fail on invalid hex — `CommitNotFound` is semantically
+/// correct there and there is no git2 source to preserve anyway.
+fn map_commit_lookup_err(e: git2::Error, hash: &str) -> super::GitError {
+    match e.code() {
+        git2::ErrorCode::NotFound => super::GitError::CommitNotFound(hash.to_string()),
+        _ => super::GitError::Git2(e),
+    }
+}
+
 impl GitParser {
     /// Open a git repository at the given path.
     ///
@@ -67,8 +90,10 @@ impl GitParser {
     /// Returns [`super::GitError::RepoNotFound`] if no git repository is
     /// found at or above `path`.
     pub fn open(path: &Path) -> Result<Self, super::GitError> {
-        let repo = git2::Repository::discover(path)
-            .map_err(|_| super::GitError::RepoNotFound(path.display().to_string()))?;
+        let repo = git2::Repository::discover(path).map_err(|e| match e.code() {
+            git2::ErrorCode::NotFound => super::GitError::RepoNotFound(path.display().to_string()),
+            _ => super::GitError::Git2(e),
+        })?;
         Ok(Self { repo })
     }
 
@@ -189,7 +214,7 @@ impl GitParser {
         // Verify it resolves to an actual commit in this repo.
         self.repo
             .find_commit(oid)
-            .map_err(|_| super::GitError::CommitNotFound(since_hash.to_string()))?;
+            .map_err(|e| map_commit_lookup_err(e, since_hash))?;
         self.walk_revwalk(Some(oid), None, None, false)
     }
 
@@ -224,18 +249,18 @@ impl GitParser {
         let from_oid = self
             .repo
             .revparse_single(parts[0])
-            .map_err(|_| super::GitError::CommitNotFound(parts[0].to_string()))?
+            .map_err(|e| map_commit_lookup_err(e, parts[0]))?
             .peel_to_commit()
-            .map_err(|_| super::GitError::CommitNotFound(parts[0].to_string()))?
+            .map_err(|e| map_commit_lookup_err(e, parts[0]))?
             .id();
 
         let to_obj = self
             .repo
             .revparse_single(parts[1])
-            .map_err(|_| super::GitError::CommitNotFound(parts[1].to_string()))?;
+            .map_err(|e| map_commit_lookup_err(e, parts[1]))?;
         let to_oid = to_obj
             .peel_to_commit()
-            .map_err(|_| super::GitError::CommitNotFound(parts[1].to_string()))?
+            .map_err(|e| map_commit_lookup_err(e, parts[1]))?
             .id();
 
         self.walk_revwalk_range(from_oid, to_oid, max_atoms)
@@ -277,7 +302,7 @@ impl GitParser {
         let commit = self
             .repo
             .find_commit(oid)
-            .map_err(|_| super::GitError::CommitNotFound(commit_hash.to_string()))?;
+            .map_err(|e| map_commit_lookup_err(e, commit_hash))?;
 
         let commit_tree = commit.tree()?;
         let parent_tree = if commit.parent_count() > 0 {
@@ -350,16 +375,16 @@ impl GitParser {
         let base_commit = self
             .repo
             .revparse_single(base)
-            .map_err(|_| super::GitError::CommitNotFound(base.to_string()))?
+            .map_err(|e| map_commit_lookup_err(e, base))?
             .peel_to_commit()
-            .map_err(|_| super::GitError::CommitNotFound(base.to_string()))?;
+            .map_err(|e| map_commit_lookup_err(e, base))?;
         let base_tree = base_commit.tree()?;
         let head_commit = self
             .repo
             .revparse_single(head)
-            .map_err(|_| super::GitError::CommitNotFound(head.to_string()))?
+            .map_err(|e| map_commit_lookup_err(e, head))?
             .peel_to_commit()
-            .map_err(|_| super::GitError::CommitNotFound(head.to_string()))?;
+            .map_err(|e| map_commit_lookup_err(e, head))?;
         let head_tree = head_commit.tree()?;
         let diff = self
             .repo

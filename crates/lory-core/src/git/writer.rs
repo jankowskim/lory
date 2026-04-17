@@ -141,9 +141,19 @@ pub fn write_lory_note(
     let oid = git2::Oid::from_str(commit_hash)
         .map_err(|_| super::GitError::CommitNotFound(commit_hash.to_string()))?;
 
-    // Skip if a note already exists (never overwrite)
-    if repo.find_note(Some(super::LORY_NOTES_REF), oid).is_ok() {
-        return Ok(());
+    // Skip if a note already exists (never overwrite). Match explicitly
+    // on `ErrorCode::NotFound` rather than `is_ok()`: the stated contract
+    // is "skip if a note exists, proceed if it doesn't", but `is_ok() ==
+    // false` catches BOTH "no note ref yet" AND transient errors (corrupt
+    // notes index, permission denied). The old code worked only because
+    // `repo.note(..., false)` would then surface the real error — which
+    // is fragile and unclear. Transient errors now propagate cleanly
+    // while the expected "no note" path falls through to the write below
+    // (lory-c6f8).
+    match repo.find_note(Some(super::LORY_NOTES_REF), oid) {
+        Ok(_) => return Ok(()),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => {}
+        Err(e) => return Err(super::GitError::Git2(e)),
     }
 
     let sig = repo.signature()?;
