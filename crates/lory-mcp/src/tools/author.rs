@@ -44,9 +44,10 @@ fn check_entry_len(clean: &str, field_desc: &'static str, max: usize) -> Result<
 /// are sanitized here (sanitize_line / sanitize_text) before the builder
 /// sees them.
 pub fn lory_commit(repo_root: &Path, req: CommitRequest) -> Result<CallToolResult, McpError> {
-    const MAX_INTENT_LEN: usize = 5000;
-    const MAX_BODY_LEN: usize = 50000;
-    const MAX_ENTRY_LEN: usize = 5000;
+    // Caps shared with the CLI `lory commit --from-json` path via
+    // `lory_core::author` public constants — both adapters enforce
+    // identical per-field limits (lory-amos).
+    use lory_core::author::{MAX_BODY_LEN, MAX_ENTRY_LEN, MAX_INTENT_LEN};
 
     let intent_clean = sanitize_line(&req.intent);
     if intent_clean.trim().is_empty() {

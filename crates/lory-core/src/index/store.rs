@@ -187,6 +187,34 @@ const ALL_TABLES: &[&str] = &[
     "atoms",
 ];
 
+/// Assert that a string is a safe SQL identifier (ASCII alphanumeric + `_`,
+/// non-empty, max 64 chars) before it is interpolated into a `format!()`
+/// SQL template.
+///
+/// Used by migration and drop-and-rebuild paths that splice table / column
+/// names into SQL — every other query uses `?` placeholders and `params!`
+/// binding, but `ALTER TABLE`, `DROP TABLE`, and `PRAGMA table_info` take
+/// identifiers as syntax rather than data, so they must be template-
+/// interpolated. The code has always used compile-time string literals at
+/// those call sites, but a future contributor plumbing a runtime value
+/// in would silently enable SQL injection. This helper panics loudly if
+/// anything non-identifier slips in (lory-xbhe).
+///
+/// Panics rather than returns Result because the only legitimate trigger
+/// is a programmer bug; recovery would mean continuing with corrupt SQL.
+fn assert_safe_sql_identifier(s: &str) {
+    assert!(!s.is_empty(), "SQL identifier must not be empty");
+    assert!(
+        s.len() <= 64,
+        "SQL identifier too long: {} bytes (limit 64)",
+        s.len()
+    );
+    assert!(
+        s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "SQL identifier {s:?} contains non-[A-Za-z0-9_] characters — potential injection"
+    );
+}
+
 // ── IndexStore ───────────────────────────────────────────────────────────
 
 /// SQLite-backed store for the local Lory index.
@@ -493,11 +521,18 @@ impl IndexStore {
         // the schema migration, not runtime data. Do NOT imitate this
         // pattern with any value sourced from the CLI, MCP, or SQL rows;
         // use `?` placeholders and bind via `params![]` instead.
+        //
+        // Defense-in-depth: `assert_safe_sql_identifier` panics if any
+        // value drifts to contain non-identifier characters (e.g. if a
+        // future contributor plumbs a runtime value into the tuple).
+        // Runtime panic over silent SQL injection (lory-xbhe).
         for (table, col) in [
             ("constraints", "content_hash"),
             ("rejections", "content_hash"),
             ("directives", "content_hash"),
         ] {
+            assert_safe_sql_identifier(table);
+            assert_safe_sql_identifier(col);
             let has_col = conn
                 .prepare(&format!("PRAGMA table_info({table})"))?
                 .query_map([], |row| row.get::<_, String>(1))?
@@ -944,6 +979,7 @@ impl IndexStore {
         // MCP payload, SQL row) through this code path — use `?` bindings
         // and `params![]` for any value that is not a compile-time literal.
         for table in ALL_TABLES {
+            assert_safe_sql_identifier(table);
             self.conn
                 .execute_batch(&format!("DROP TABLE IF EXISTS {table};"))?;
         }
@@ -1575,10 +1611,18 @@ fn path_where_clause_batch(paths: &[&str]) -> (String, Vec<String>) {
             }
         }
     }
-    let combined = if clauses.len() == 1 {
-        clauses.into_iter().next().unwrap_or_default()
-    } else {
-        format!("({})", clauses.join(" OR "))
+    // `.len() == 1` guarantees `.next()` is Some; use `.expect(...)`
+    // rather than `.unwrap_or_default()` so a future refactor that breaks
+    // the length invariant panics loudly instead of silently returning
+    // an empty WHERE fragment (which would cause the SQL to match all
+    // rows) (lory-84ti).
+    let combined = match clauses.len() {
+        0 => String::new(),
+        1 => clauses
+            .into_iter()
+            .next()
+            .expect("len == 1 guarantees first element present"),
+        _ => format!("({})", clauses.join(" OR ")),
     };
     (combined, params)
 }

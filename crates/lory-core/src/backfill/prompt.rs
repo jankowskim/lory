@@ -189,19 +189,26 @@ pub fn parse_llm_response(response: &str) -> Vec<(String, String)> {
         .filter_map(|line| {
             let colon_pos = line.find(": ")?;
             let key = &line[..colon_pos];
-            let value = &line[colon_pos + 2..];
+            let raw_value = &line[colon_pos + 2..];
 
             // Only accept known trailer keys to prevent injection.
             // Normalize to canonical casing so trailers_to_atom matches exactly.
-            if let Some(canonical) = valid_keys.iter().find(|k| k.eq_ignore_ascii_case(key)) {
-                if !value.is_empty() && value.len() <= MAX_TRAILER_VALUE_LEN {
-                    Some((canonical.to_string(), value.to_string()))
-                } else {
-                    None
-                }
-            } else {
-                None
+            let canonical = valid_keys.iter().find(|k| k.eq_ignore_ascii_case(key))?;
+            if raw_value.is_empty() || raw_value.len() > MAX_TRAILER_VALUE_LEN {
+                return None;
             }
+            // Route every value through the canonical trailer sanitizer so
+            // stray control characters (NUL, BEL, CR, ANSI/BiDi) from a
+            // prompt-injected LLM response cannot land in git notes and
+            // corrupt downstream rendering (lory-0s8j). Other control
+            // chars beyond \r and \0 are handled by `crate::output::sanitize`
+            // at display time, but values that feed back into git notes or
+            // the index deserve to be clean at the source.
+            let value = crate::author::sanitize_line(raw_value);
+            if value.is_empty() {
+                return None;
+            }
+            Some((canonical.to_string(), value))
         })
         .collect()
 }

@@ -205,9 +205,18 @@ pub(crate) fn contradiction_score(
     atom: &LoryAtom,
     newer_atoms: &[&LoryAtom],
 ) -> Option<(String, String)> {
-    // Pre-compute lowercase text for all newer atoms once, sorted by
-    // timestamp descending so the first match is the most recent (lory-47d).
-    let mut newer_with_text: Vec<(&LoryAtom, String)> = newer_atoms
+    // Pre-compute lowercase text AND the tokenized word set for all
+    // newer atoms once, sorted by timestamp descending so the first
+    // match is the most recent (lory-47d). Hoisting the tokenization
+    // out of the inner loop reduces the asymptotic cost from
+    // O(R × N × L) to O(N × L + R × N × K) where R is rejections per
+    // atom, N is newer atoms, L is text length, K is keywords —
+    // non-trivial when a single commit has many Rejected: trailers
+    // against a large newer-atom set (lory-s5nb).
+    //
+    // Note: `text_words` borrows from `text`, so we keep `text` alive
+    // by storing it alongside the borrowed set in the same tuple.
+    let mut newer_with_words: Vec<(&LoryAtom, String)> = newer_atoms
         .iter()
         .map(|&a| {
             let mut text = a.intent.to_lowercase();
@@ -218,7 +227,17 @@ pub(crate) fn contradiction_score(
             (a, text)
         })
         .collect();
-    newer_with_text.sort_by(|a, b| b.0.timestamp.cmp(&a.0.timestamp));
+    newer_with_words.sort_by(|a, b| b.0.timestamp.cmp(&a.0.timestamp));
+    let newer_with_words: Vec<(&LoryAtom, HashSet<&str>)> = newer_with_words
+        .iter()
+        .map(|(atom, text)| {
+            let words: HashSet<&str> = text
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() > 2)
+                .collect();
+            (*atom, words)
+        })
+        .collect();
 
     for rejection in &atom.rejected {
         let keywords = extract_keywords(&rejection.alternative);
@@ -226,14 +245,10 @@ pub(crate) fn contradiction_score(
             continue; // Not enough keywords for reliable matching
         }
 
-        for (newer, text) in &newer_with_text {
-            let text_words: HashSet<&str> = text
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|w| w.len() > 2)
-                .collect();
+        for (newer, text_words) in &newer_with_words {
             let matched = keywords
                 .iter()
-                .filter(|kw| keyword_matches(kw, &text_words))
+                .filter(|kw| keyword_matches(kw, text_words))
                 .count();
             let ratio = matched as f64 / keywords.len() as f64;
 
@@ -268,21 +283,24 @@ fn code_drift_score(parser: &GitParser, atom: &LoryAtom, threshold: f64) -> f64 
 /// Resolve the tree snapshot for a given commit hash.
 ///
 /// Returns `None` (with a warning) if the OID is invalid, the commit is
-/// missing, or the tree cannot be read.
+/// missing, or the tree cannot be read. Each warning now includes the
+/// full `git2::Error` (not just a fixed label) so operators tracing a
+/// "stale analysis skipped commit X" report can distinguish a corrupt
+/// object store from a simple "not found" and act accordingly (lory-mn7j).
 fn resolve_commit_tree<'a>(
     repo: &'a git2::Repository,
     commit_hash: &str,
 ) -> Option<git2::Tree<'a>> {
     let oid = git2::Oid::from_str(commit_hash)
-        .map_err(|_| warn!(commit = %commit_hash, "resolve_commit_tree: invalid OID"))
+        .map_err(|e| warn!(commit = %commit_hash, error = %e, "resolve_commit_tree: invalid OID"))
         .ok()?;
     let commit = repo
         .find_commit(oid)
-        .map_err(|_| warn!(commit = %commit_hash, "resolve_commit_tree: commit not found"))
+        .map_err(|e| warn!(commit = %commit_hash, error = %e, "resolve_commit_tree: commit lookup failed"))
         .ok()?;
     commit
         .tree()
-        .map_err(|_| warn!(commit = %commit_hash, "resolve_commit_tree: cannot read tree"))
+        .map_err(|e| warn!(commit = %commit_hash, error = %e, "resolve_commit_tree: cannot read tree"))
         .ok()
 }
 

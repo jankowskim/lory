@@ -94,6 +94,13 @@ pub struct Trailer {
 }
 
 /// Check if a line matches the trailer pattern `^([A-Za-z-]+): (.+)$`.
+///
+/// Embedded NUL bytes in the value are stripped rather than preserved.
+/// `format_trailers` already strips them on the write side (see
+/// `author::sanitize_line`), but a parser that doesn't match the writer's
+/// discipline allows display inconsistencies between tools that consume
+/// raw note bytes (git notes show, git log) and those that go through
+/// the index. Symmetric stripping closes that gap (lory-oow9).
 fn parse_trailer_line(line: &str) -> Option<Trailer> {
     let colon_pos = line.find(": ")?;
     let key = &line[..colon_pos];
@@ -107,14 +114,24 @@ fn parse_trailer_line(line: &str) -> Option<Trailer> {
         return None;
     }
 
-    let value = &line[colon_pos + 2..];
+    let raw_value = &line[colon_pos + 2..];
+    if raw_value.is_empty() {
+        return None;
+    }
+    // Strip NUL bytes if any are present. Fast path: only allocate when
+    // we actually find one (the common case is NUL-free).
+    let value = if raw_value.contains('\0') {
+        raw_value.replace('\0', "")
+    } else {
+        raw_value.to_string()
+    };
     if value.is_empty() {
         return None;
     }
 
     Some(Trailer {
         key: key.to_string(),
-        value: value.to_string(),
+        value,
     })
 }
 
@@ -1025,11 +1042,17 @@ Confidence: high";
     }
 
     #[test]
-    fn parse_trailers_handles_null_bytes() {
+    fn parse_trailers_strips_null_bytes() {
+        // After lory-oow9 the parser matches the writer's sanitization —
+        // NUL bytes are stripped rather than preserved. Symmetric with
+        // `author::sanitize_line` on the write side; closes the display-
+        // inconsistency gap between tools reading raw notes and tools
+        // reading the index.
         let msg = "Subject\n\nConstraint: before\0after";
         let trailers = parse_trailers(msg);
         assert_eq!(trailers.len(), 1);
-        assert!(trailers[0].value.contains('\0'));
+        assert_eq!(trailers[0].value, "beforeafter");
+        assert!(!trailers[0].value.contains('\0'));
     }
 
     #[test]

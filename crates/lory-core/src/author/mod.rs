@@ -11,6 +11,26 @@ pub mod validator;
 
 use crate::atom::{Confidence, Reversibility, ScopeRisk};
 
+/// Maximum length for a commit intent (subject line).
+///
+/// Shared between the MCP `lory_commit` tool and the CLI `lory commit
+/// --from-json` path so both adapters enforce the same per-field caps.
+/// Previously MCP had these caps inline and the CLI relied only on the
+/// 1 MB total-stdin guard, so a 900 KB `intent` value in a 999 KB JSON
+/// payload would slip past the MCP-style defense-in-depth (lory-amos).
+pub const MAX_INTENT_LEN: usize = 5000;
+
+/// Maximum length for the commit body (prose between intent and trailers).
+pub const MAX_BODY_LEN: usize = 50_000;
+
+/// Maximum length for any single trailer-bound entry (constraint,
+/// directive, tested, not_tested, rejected alt/reason).
+pub const MAX_ENTRY_LEN: usize = 5000;
+
+/// Maximum number of entries in any trailer-bound `Vec<String>` field.
+/// Defends against a pathological 100000-entry `constraints` array.
+pub const MAX_COMMIT_ENTRIES: usize = 100;
+
 /// Canonical sanitizer for any string destined for a commit message or
 /// git-note trailer value.
 ///

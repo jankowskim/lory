@@ -57,6 +57,24 @@ use lory_core::query::engine::QueryEngine;
 /// and safe for C FFI boundaries (rusqlite/git2 pass paths through C strings,
 /// which truncate at the first null byte — a path like "safe\0/../etc/passwd"
 /// would otherwise pass the `..` check but be seen as "safe" by the C layer).
+///
+/// # What this function does NOT reject
+///
+/// Empty string (`""`) and dot (`"."`) are intentionally **accepted**.
+/// Three tools (`lory_stale`, `lory_coverage`, `lory_export`) use an
+/// `Option<String>` path and treat `Some("")`/`Some(".")` as "whole
+/// repo" — both forms expand to a match-everything LIKE pattern
+/// downstream (see `store::escape_like_path`). The four required-path
+/// tools (`lory_context`, `lory_constraints`, `lory_rejected`,
+/// `lory_directives`) layer empty-string rejection on top via
+/// `validate_query_prelude` rather than baking it into this low-level
+/// validator — keeping this permissive is what lets the two policies
+/// coexist in one codebase (lory-wvjh).
+///
+/// Callers that accept the match-all semantics are responsible for
+/// gating the resulting query with an appropriate cap — see
+/// `DEFAULT_MAX_STALE_ATOMS`, `MAX_EXPORT_ATOMS`, and the SQL `LIMIT`
+/// plumbed through `query_by_path` (lory-un3).
 fn validate_path(path: &str) -> Result<(), McpError> {
     if path.contains("..") || path.starts_with('/') {
         return Err(McpError::invalid_params(
@@ -415,7 +433,7 @@ impl LoryServer {
 
     #[tool(
         name = "lory_commit",
-        description = "Create a lory-enriched git commit. Pass the structured decision context. The tool formats it into proper git trailers and creates the commit."
+        description = "Create a lory-enriched git commit. Pass the structured decision context; the tool formats it into proper git trailers and creates the commit. Rate-limited to 20 commits per minute per session by default (configurable via `mcp.commit_rate_limit_per_minute` in `.lory/config.toml`). Batch multiple logical changes into one commit rather than committing after every edit."
     )]
     async fn lory_commit(
         &self,
@@ -529,7 +547,7 @@ impl LoryServer {
 
     #[tool(
         name = "lory_preflight",
-        description = "Run the combined pre-PR quality gate: validate, stale, coverage, and review. Returns a structured pass/fail report. Call before opening a pull request."
+        description = "Run the combined pre-PR quality gate: validate, stale, coverage, and review. Returns a structured pass/fail report. This is a heavyweight check (seconds on a large repo) — call at most once before opening a pull request, not after every edit. Use `lory_review` for lighter incremental checks."
     )]
     async fn lory_preflight(
         &self,

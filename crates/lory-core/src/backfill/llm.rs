@@ -348,8 +348,24 @@ impl LlmProvider for OpenAIClient {
 fn sanitize_error_body(body: &str) -> String {
     const MAX_ERROR_LEN: usize = 200;
 
-    // Redact common credential patterns that may be echoed back in error responses.
-    if body.contains("sk-") || body.contains("Bearer ") || body.contains("api_key") {
+    // Redact common credential patterns that may be echoed back in error
+    // responses. The substring list covers the canonical Anthropic /
+    // OpenAI / generic forms plus the underscore variant `sk_` (some
+    // self-hosted providers rewrite the prefix) and a lowercase
+    // `x-api-key` header fragment. lory-ivm1 widened the original set
+    // (`sk-`, `Bearer `, `api_key`) to catch more defensive patterns.
+    // We deliberately stay conservative — false positives only cost a
+    // redacted error string; false negatives could leak credentials.
+    let lower_body = body.to_ascii_lowercase();
+    let credential_markers = [
+        "sk-",
+        "sk_",
+        "bearer ",
+        "api_key",
+        "api-key",
+        "x-api-key",
+    ];
+    if credential_markers.iter().any(|m| lower_body.contains(m)) {
         return "[error details redacted — may contain credentials]".to_string();
     }
 

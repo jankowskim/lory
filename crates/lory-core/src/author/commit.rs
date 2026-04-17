@@ -92,6 +92,17 @@ pub enum CommitError {
     /// so operators can see how far over they went.
     #[error("stdin input exceeds {limit} byte limit")]
     StdinTooLarge { limit: usize },
+
+    /// A `JsonInput` field exceeded its per-field cap (see
+    /// [`crate::author::MAX_INTENT_LEN`] etc.). Enforced before the
+    /// value reaches the builder so CLI callers see the same
+    /// defense-in-depth bounds as MCP (lory-amos).
+    #[error("JSON field {field} too large: {actual} bytes (max {max})")]
+    JsonFieldTooLarge {
+        field: String,
+        actual: usize,
+        max: usize,
+    },
 }
 
 impl From<crate::git::GitError> for CommitError {
@@ -115,9 +126,82 @@ impl From<crate::git::GitError> for CommitError {
 }
 
 /// Parse a JSON string into a `CommitBuilder` ready for `build()`.
+///
+/// Enforces the same per-field length caps as the MCP `lory_commit`
+/// tool (`MAX_INTENT_LEN`, `MAX_BODY_LEN`, `MAX_ENTRY_LEN`,
+/// `MAX_COMMIT_ENTRIES`). Previously the CLI path relied only on the
+/// 1 MB total-stdin guard, so a 900 KB intent in a 999 KB payload slipped
+/// past MCP-style defense-in-depth (lory-amos).
 pub fn from_json(json: &str) -> Result<CommitBuilder, CommitError> {
     let input: JsonInput = serde_json::from_str(json)?;
+    validate_json_input_sizes(&input)?;
     Ok(json_input_to_builder(input))
+}
+
+/// Enforce per-field length caps on `JsonInput` before it reaches the builder.
+/// Kept separate from `json_input_to_builder` so the validation layer is
+/// testable and grep-able on its own.
+fn validate_json_input_sizes(input: &JsonInput) -> Result<(), CommitError> {
+    use crate::author::{MAX_BODY_LEN, MAX_COMMIT_ENTRIES, MAX_ENTRY_LEN, MAX_INTENT_LEN};
+    fn cap_err(field: &str, actual: usize, max: usize) -> CommitError {
+        CommitError::JsonFieldTooLarge {
+            field: field.to_string(),
+            actual,
+            max,
+        }
+    }
+    if input.intent.len() > MAX_INTENT_LEN {
+        return Err(cap_err("intent", input.intent.len(), MAX_INTENT_LEN));
+    }
+    if let Some(body) = &input.body
+        && body.len() > MAX_BODY_LEN
+    {
+        return Err(cap_err("body", body.len(), MAX_BODY_LEN));
+    }
+    for (name, list) in [
+        ("constraints", input.constraints.len()),
+        ("directives", input.directives.len()),
+        ("tested", input.tested.len()),
+        ("not_tested", input.not_tested.len()),
+        ("rejected", input.rejected.len()),
+    ] {
+        if list > MAX_COMMIT_ENTRIES {
+            return Err(cap_err(name, list, MAX_COMMIT_ENTRIES));
+        }
+    }
+    for c in &input.constraints {
+        if c.len() > MAX_ENTRY_LEN {
+            return Err(cap_err("constraint entry", c.len(), MAX_ENTRY_LEN));
+        }
+    }
+    for d in &input.directives {
+        if d.len() > MAX_ENTRY_LEN {
+            return Err(cap_err("directive entry", d.len(), MAX_ENTRY_LEN));
+        }
+    }
+    for t in &input.tested {
+        if t.len() > MAX_ENTRY_LEN {
+            return Err(cap_err("tested entry", t.len(), MAX_ENTRY_LEN));
+        }
+    }
+    for n in &input.not_tested {
+        if n.len() > MAX_ENTRY_LEN {
+            return Err(cap_err("not_tested entry", n.len(), MAX_ENTRY_LEN));
+        }
+    }
+    for r in &input.rejected {
+        if r.alternative.len() > MAX_ENTRY_LEN {
+            return Err(cap_err(
+                "rejected alternative",
+                r.alternative.len(),
+                MAX_ENTRY_LEN,
+            ));
+        }
+        if r.reason.len() > MAX_ENTRY_LEN {
+            return Err(cap_err("rejected reason", r.reason.len(), MAX_ENTRY_LEN));
+        }
+    }
+    Ok(())
 }
 
 /// Interactively prompt the user for each `LoryAtom` field.

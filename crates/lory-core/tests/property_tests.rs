@@ -144,12 +144,15 @@ proptest! {
     /// every generated input reaches the round-trip assertion — the previous
     /// `.filter()` silently discarded whitespace-edged cases, leaving them
     /// untested. Whitespace-edge behavior is exercised separately below.
+    /// NUL bytes are also excluded because the parser strips them (matching
+    /// the writer's `sanitize_line`); including `\0` in the generator would
+    /// produce inputs that legitimately don't round-trip (lory-oow9).
     #[test]
     fn parse_format_trailers_round_trip(
         trailers in proptest::collection::vec(
             (
                 "[A-Za-z][A-Za-z-]{0,20}",
-                "\\S([^\\n\\r]{0,58}\\S)?",
+                "[^\\n\\r\\x00\\s][^\\n\\r\\x00]{0,58}[^\\n\\r\\x00\\s]|[^\\n\\r\\x00\\s]",
             ),
             0..5,
         )
@@ -172,10 +175,12 @@ proptest! {
     #[test]
     fn parse_format_trailers_round_trip_whitespace_edges(
         // At least one non-whitespace char so the value is not effectively empty,
-        // surrounded by arbitrary spaces on either side.
+        // surrounded by arbitrary spaces on either side. NUL bytes are
+        // excluded from `core` because the parser strips them (lory-oow9);
+        // the property about leading/trailing spaces surviving is orthogonal.
         key in "[A-Za-z][A-Za-z-]{0,20}",
         leading in " {0,5}",
-        core in "\\S([^\\n\\r]{0,20}\\S)?",
+        core in "[^\\n\\r\\x00\\s][^\\n\\r\\x00]{0,20}[^\\n\\r\\x00\\s]|[^\\n\\r\\x00\\s]",
         trailing in " {0,5}",
     ) {
         let value = format!("{leading}{core}{trailing}");
