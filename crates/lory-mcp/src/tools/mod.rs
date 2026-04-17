@@ -120,6 +120,35 @@ fn internal_error_with_detail(context: &'static str, err: impl std::fmt::Display
     )
 }
 
+/// Shared prelude for the four required-path query tools
+/// (`lory_context`, `lory_constraints`, `lory_rejected`, `lory_directives`).
+///
+/// Each of those tools started with the same 4-line ritual: `validate_path`,
+/// reject empty-path, `validate_max_tokens`, then `parse_since`. The checks
+/// are not interchangeable with the optional-path tools (`lory_stale`,
+/// `lory_coverage`, `lory_export`), which deliberately accept `Some("")`
+/// (and `None`) to mean "whole repo" — so `validate_path` intentionally
+/// allows the empty string and the empty-path rejection lives HERE, gated
+/// to the required-path callers, rather than being folded into
+/// `validate_path` where it would break those other three tools
+/// (lory-0mkc, option A: helper-only extraction, no `validate_path`
+/// semantic change).
+///
+/// Returns the parsed `since` datetime on success so the caller can feed
+/// it straight into `QueryOpts` without redoing the parse.
+fn validate_query_prelude(
+    path: &str,
+    max_tokens: Option<u32>,
+    since: Option<&str>,
+) -> Result<Option<chrono::DateTime<chrono::Utc>>, McpError> {
+    validate_path(path)?;
+    if path.trim().is_empty() {
+        return Err(McpError::invalid_params("path must not be empty", None));
+    }
+    validate_max_tokens(max_tokens)?;
+    query::parse_since(since)
+}
+
 /// Reject `max_tokens == 0` and `max_tokens > 32_000` with a consistent
 /// error message. `lory_context` used to be the only tool that validated
 /// the bound, while `lory_constraints`, `lory_rejected`, and `lory_directives`
@@ -222,12 +251,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ContextParams>,
     ) -> Result<CallToolResult, McpError> {
-        validate_path(&params.path)?;
-        if params.path.trim().is_empty() {
-            return Err(McpError::invalid_params("path must not be empty", None));
-        }
-        let since_dt = query::parse_since(params.since.as_deref())?;
-        validate_max_tokens(params.max_tokens)?;
+        let since_dt = validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
         let max_tokens = params.max_tokens;
         let opts = lory_core::query::engine::QueryOpts {
             max_tokens,
@@ -245,12 +269,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<ConstraintsParams>,
     ) -> Result<CallToolResult, McpError> {
-        validate_path(&params.path)?;
-        if params.path.trim().is_empty() {
-            return Err(McpError::invalid_params("path must not be empty", None));
-        }
-        validate_max_tokens(params.max_tokens)?;
-        let since_dt = query::parse_since(params.since.as_deref())?;
+        let since_dt = validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
         let results = self.with_engine(|e| {
             e.constraints(
                 &params.path,
@@ -273,10 +292,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<RejectedParams>,
     ) -> Result<CallToolResult, McpError> {
-        validate_path(&params.path)?;
-        if params.path.trim().is_empty() {
-            return Err(McpError::invalid_params("path must not be empty", None));
-        }
+        let since_dt = validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
         const MAX_KEYWORD_LEN: usize = 256;
         if let Some(ref kw) = params.keyword
             && kw.len() > MAX_KEYWORD_LEN
@@ -286,8 +302,6 @@ impl LoryServer {
                 None,
             ));
         }
-        validate_max_tokens(params.max_tokens)?;
-        let since_dt = query::parse_since(params.since.as_deref())?;
         let results =
             self.with_engine(|e| e.rejected(&params.path, params.keyword.as_deref(), since_dt))?;
         let mut result =
@@ -306,12 +320,7 @@ impl LoryServer {
         &self,
         Parameters(params): Parameters<DirectivesParams>,
     ) -> Result<CallToolResult, McpError> {
-        validate_path(&params.path)?;
-        if params.path.trim().is_empty() {
-            return Err(McpError::invalid_params("path must not be empty", None));
-        }
-        validate_max_tokens(params.max_tokens)?;
-        let since_dt = query::parse_since(params.since.as_deref())?;
+        let since_dt = validate_query_prelude(&params.path, params.max_tokens, params.since.as_deref())?;
         let results = self.with_engine(|e| e.directives(&params.path, since_dt))?;
         let mut result = query::format_directives_result(results, &params.path)?;
         if let Some(max_tokens) = params.max_tokens {
