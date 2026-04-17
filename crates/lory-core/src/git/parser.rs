@@ -1342,32 +1342,35 @@ Confidence: low";
     // ── Test: Empty Repository ─────────────────────────────────────────
 
     #[test]
-    fn empty_repo_walk_all_returns_empty_or_error() {
-        // An empty repo has no commits and no HEAD.
+    fn empty_repo_walk_all_returns_empty_ok() {
+        // An empty repo (no commits, no HEAD) must yield Ok(empty). The
+        // old test accepted either Ok or Err — a future refactor that
+        // swapped the semantics would have gone unnoticed. The contract
+        // is pinned by `head_commit_hash` treating UnbornBranch as
+        // `Ok(None)` (parser.rs:100-109) and by `IndexSync::full_scan`
+        // returning an empty report on empty repos (sync.rs) — the
+        // parser must match (lory-7mq4).
         let test_repo = TestRepo::new();
         // Do NOT add any commits.
 
         let parser = GitParser::open(test_repo.path()).unwrap();
-        let result = parser.walk_all();
-
-        // Either Ok(empty vec) or Err — both are acceptable as long as
-        // we don't panic. The implementation should decide which.
-        if let Ok(atoms) = result {
-            assert!(atoms.is_empty(), "empty repo should yield no atoms");
-        }
-        // Err is also acceptable — empty repo may be an error condition
+        let atoms = parser
+            .walk_all()
+            .expect("empty repo must yield Ok(empty), not an error");
+        assert!(atoms.is_empty(), "empty repo must yield no atoms");
     }
 
     #[test]
-    fn empty_repo_walk_path_returns_empty_or_error() {
+    fn empty_repo_walk_path_returns_empty_ok() {
+        // Same contract as walk_all: empty-repo path walk is Ok(empty),
+        // not an error (lory-7mq4).
         let test_repo = TestRepo::new();
 
         let parser = GitParser::open(test_repo.path()).unwrap();
-        let result = parser.walk_path(Path::new("anything"));
-
-        if let Ok(atoms) = result {
-            assert!(atoms.is_empty());
-        }
+        let atoms = parser
+            .walk_path(Path::new("anything"))
+            .expect("empty repo path walk must yield Ok(empty), not an error");
+        assert!(atoms.is_empty());
     }
 
     // ── Test: Author and Timestamp Extraction ──────────────────────────
