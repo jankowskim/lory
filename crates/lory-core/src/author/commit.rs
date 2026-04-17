@@ -19,8 +19,12 @@ pub const MAX_STDIN_SIZE: usize = 1_048_576;
 /// JSON input schema for `lory commit --from-json`.
 ///
 /// Only `intent` is required; all other fields are optional and default
-/// to empty/None when omitted from the JSON.
+/// to empty/None when omitted from the JSON. Unknown fields are rejected
+/// so a misspelling like `confidense` or a future field like `supersedes`
+/// surfaces a clear parse error instead of silently dropping data
+/// (lory-0x5). MCP's parameter structs already enforce this.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JsonInput {
     pub intent: String,
     #[serde(default)]
@@ -483,10 +487,13 @@ mod tests {
     }
 
     #[test]
-    fn from_json_ignores_unknown_fields() {
-        let builder = from_json(r#"{"intent": "test", "unknown_field": true}"#).unwrap();
-        let msg = builder.build().unwrap();
-        assert_eq!(msg, "test");
+    fn from_json_rejects_unknown_fields() {
+        // Was `from_json_ignores_unknown_fields` before lory-0x5 added
+        // `#[serde(deny_unknown_fields)]` to `JsonInput`. A misspelled
+        // `confidense` or a future field like `supersedes` now surfaces
+        // as a parse error instead of silently dropping the data.
+        let result = from_json(r#"{"intent": "test", "unknown_field": true}"#);
+        assert!(result.is_err(), "unknown fields must be rejected");
     }
 
     #[test]
