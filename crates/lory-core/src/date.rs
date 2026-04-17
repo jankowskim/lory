@@ -25,6 +25,17 @@ pub enum DateError {
 ///
 /// Month/year calculations use calendar arithmetic via chrono::Months.
 pub fn parse_date(s: &str) -> Result<NaiveDate, DateError> {
+    parse_date_at(s, Utc::now().date_naive())
+}
+
+/// Same as [`parse_date`] but accepts an explicit `today` anchor instead
+/// of calling `Utc::now()` internally.
+///
+/// Tests use this variant so natural-language expressions ("yesterday",
+/// "2 weeks ago") can be validated without a second `Utc::now()` call
+/// racing the one inside the parser — a midnight-UTC flip between the
+/// two calls would otherwise produce a one-day mismatch (lory-er3q).
+pub fn parse_date_at(s: &str, today: NaiveDate) -> Result<NaiveDate, DateError> {
     // Try ISO 8601 date
     if let Ok(date) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
         return Ok(date);
@@ -35,7 +46,6 @@ pub fn parse_date(s: &str) -> Result<NaiveDate, DateError> {
         return Ok(ndt.date());
     }
 
-    let today = Utc::now().date_naive();
     let lower = s.trim().to_lowercase();
 
     // Simple natural language expressions
@@ -134,16 +144,20 @@ mod tests {
 
     #[test]
     fn parse_yesterday() {
-        let d = parse_date("yesterday").unwrap();
-        let expected = Utc::now().date_naive() - chrono::Duration::days(1);
-        assert_eq!(d, expected);
+        // Use parse_date_at with a fixed anchor so the test cannot race
+        // against a midnight-UTC rollover between the parser's internal
+        // Utc::now() and the test's own (lory-er3q).
+        let today = NaiveDate::from_ymd_opt(2024, 3, 15).unwrap();
+        let d = parse_date_at("yesterday", today).unwrap();
+        assert_eq!(d, NaiveDate::from_ymd_opt(2024, 3, 14).unwrap());
     }
 
     #[test]
     fn parse_n_weeks_ago() {
-        let d = parse_date("2 weeks ago").unwrap();
-        let expected = Utc::now().date_naive() - chrono::Duration::weeks(2);
-        assert_eq!(d, expected);
+        // Fixed anchor avoids the midnight-UTC race (lory-er3q).
+        let today = NaiveDate::from_ymd_opt(2024, 3, 15).unwrap();
+        let d = parse_date_at("2 weeks ago", today).unwrap();
+        assert_eq!(d, NaiveDate::from_ymd_opt(2024, 3, 1).unwrap());
     }
 
     #[test]
