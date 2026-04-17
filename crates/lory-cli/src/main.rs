@@ -64,10 +64,15 @@ pub enum Commands {
 
 fn main() {
     // Initialize tracing subscriber so warnings from lory-core are visible.
-    // Default to WARN level; override with LORY_LOG env var (e.g. LORY_LOG=debug).
+    // Default to WARN level. LORY_LOG (project-specific) takes precedence
+    // over RUST_LOG (conventional Rust env var) so users who set either
+    // get the expected behaviour; previously only LORY_LOG was honored
+    // and `RUST_LOG=debug lory ...` silently did nothing (lory-4he6).
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_from_env("LORY_LOG").unwrap_or_else(|_| EnvFilter::new("warn")),
+            EnvFilter::try_from_env("LORY_LOG")
+                .or_else(|_| EnvFilter::try_from_env("RUST_LOG"))
+                .unwrap_or_else(|_| EnvFilter::new("warn")),
         )
         .with_writer(std::io::stderr)
         .without_time()
@@ -108,9 +113,7 @@ fn run(cli: &Cli) -> Result<commands::CommandOutcome, lory_core::LoryError> {
         Commands::Coverage(ref args) => {
             commands::coverage::run(args, cli.no_index).map(|()| CommandOutcome::Success)
         }
-        Commands::Stale(ref args) => {
-            commands::stale::run(args, cli.no_index).map(|()| CommandOutcome::Success)
-        }
+        Commands::Stale(ref args) => commands::stale::run(args, cli.no_index),
         Commands::Review(ref args) => commands::review::run(args, cli.no_index),
         Commands::Commit(ref args) => commands::commit::run(args).map(|()| CommandOutcome::Success),
         Commands::Validate(ref args) => commands::validate::run(args),
@@ -124,7 +127,7 @@ fn run(cli: &Cli) -> Result<commands::CommandOutcome, lory_core::LoryError> {
         Commands::Init(ref args) => {
             commands::init::run(args, cli.quiet).map(|()| CommandOutcome::Success)
         }
-        Commands::Doctor(ref args) => commands::doctor::run(args).map(|()| CommandOutcome::Success),
+        Commands::Doctor(ref args) => commands::doctor::run(args),
         Commands::Completions(ref args) => {
             commands::completions::run(args);
             Ok(CommandOutcome::Success)

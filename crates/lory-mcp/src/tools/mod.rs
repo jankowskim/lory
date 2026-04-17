@@ -176,9 +176,9 @@ pub struct LoryServer {
 impl LoryServer {
     /// Create a new `LoryServer` from a repository path.
     pub fn new(repo_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        eprintln!("lory-mcp: syncing index...");
+        tracing::info!("syncing index...");
         let (engine, repo_root) = QueryEngine::from_repo(repo_path, false)?;
-        eprintln!("lory-mcp: index sync complete, server ready");
+        tracing::info!("index sync complete, server ready");
 
         let commit_rate_limit = engine.config().mcp.commit_rate_limit_per_minute;
         let commit_rate_limiter = Arc::new(Mutex::new(rate_limit::CommitRateLimiter::new(

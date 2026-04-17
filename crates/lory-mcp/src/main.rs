@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use rmcp::ServiceExt;
+use tracing_subscriber::EnvFilter;
 
 use tools::LoryServer;
 
@@ -30,13 +31,28 @@ struct Cli {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Install the tracing subscriber FIRST so every event from lory-core
+    // and the tool handlers is visible. Without this, the carefully-
+    // redacted `tracing::error!` calls in internal_error_with_detail
+    // silently vanish and operators have no way to see server-side
+    // failures (lory-3ait). Writer must be stderr — stdout is reserved
+    // for JSON-RPC frames on the stdio transport. Env filter prefers
+    // LORY_LOG (project-specific) with a RUST_LOG fallback so the
+    // conventional Rust env var also works (lory-4he6).
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_env("LORY_LOG")
+                .or_else(|_| EnvFilter::try_from_env("RUST_LOG"))
+                .unwrap_or_else(|_| EnvFilter::new("warn")),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .without_time()
+        .init();
+
     let cli = Cli::parse();
 
-    // Log to stderr so stdout stays clean for JSON-RPC
-    eprintln!(
-        "lory-mcp: starting MCP server (transport: {})",
-        cli.transport
-    );
+    tracing::info!(transport = %cli.transport, "starting MCP server");
 
     let server = LoryServer::new(&cli.repo)?;
 

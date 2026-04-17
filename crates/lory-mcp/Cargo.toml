@@ -23,8 +23,12 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # Date handling
 chrono = { workspace = true }
-# Structured logging
+# Structured logging. tracing-subscriber is installed in main.rs to
+# route tracing::error!/warn!/info! from lory-core and the tool handlers
+# to stderr (stdout is reserved for the JSON-RPC protocol). Without a
+# subscriber, every log event silently vanishes (lory-3ait).
 tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # CLI argument parsing
 clap = { version = "4", features = ["derive"] }
 # Schema generation for tool parameters (must match rmcp's schemars version)
