@@ -7,33 +7,8 @@
 use crate::atom::{
     Confidence, Rejection, Relationship, RelationshipKind, Reversibility, ScopeRisk,
 };
+use crate::init::BUILTIN_TRAILER_KEYS;
 use crate::trailer::{Trailer, format_trailers};
-
-/// Known Lory trailer keys that `strip_trailing_trailers` will recognise.
-///
-/// Only these keys are stripped from the body to prevent trailer injection.
-/// Generic `Key: Value` lines (e.g. "See: https://example.com") are left
-/// intact so they are not falsely removed.
-///
-/// Includes all built-in trailers from [`crate::init::BUILTIN_TRAILER_KEYS`]
-/// plus relationship trailer keys (Supersedes, Duplicates, Contradicts).
-const KNOWN_TRAILER_KEYS: &[&str] = &[
-    // Base trailers — keep in sync with crate::init::BUILTIN_TRAILER_KEYS
-    "Constraint",
-    "Rejected",
-    "Confidence",
-    "Scope-risk",
-    "Reversibility",
-    "Directive",
-    "Tested",
-    "Not-tested",
-    "Related",
-    // Relationship trailers (not in BUILTIN_TRAILER_KEYS because they're
-    // not user-visible custom trailer conflicts — they're structural).
-    "Supersedes",
-    "Duplicates",
-    "Contradicts",
-];
 
 /// Strip newlines, carriage returns, and NUL bytes from a trailer value.
 ///
@@ -109,12 +84,18 @@ fn strip_trailing_trailers(body: &str) -> (String, bool) {
     (lines[..end].join("\n"), was_stripped)
 }
 
+/// True if `line` starts with one of the built-in Lory trailer keys.
+///
+/// Used by `strip_trailing_trailers` to recognise (and remove) body lines
+/// that could otherwise be re-parsed as trailers. The key list comes from
+/// [`BUILTIN_TRAILER_KEYS`] — single source of truth shared with init.rs
+/// so a new reserved trailer is added in exactly one place (lory-ma1t).
 fn is_known_trailer_line(line: &str) -> bool {
     let Some(colon) = line.find(": ") else {
         return false;
     };
     let key = &line[..colon];
-    KNOWN_TRAILER_KEYS
+    BUILTIN_TRAILER_KEYS
         .iter()
         .any(|k| k.eq_ignore_ascii_case(key))
 }

@@ -149,6 +149,42 @@ pub struct LoryAtom {
     pub source: AtomSource,
 }
 
+impl LoryAtom {
+    /// True if this atom carries any Lory decision-context field — the
+    /// full 8-field check: any constraint, rejection, directive, test
+    /// record, confidence, scope-risk, or reversibility scalar.
+    ///
+    /// Used by the commit validator, backfill skip logic, and prompt
+    /// post-processor to answer "is there anything Lory about this atom
+    /// beyond the metadata?". Added in lory-2y01 to replace three
+    /// open-coded copies that had begun to drift.
+    #[must_use]
+    pub fn has_any_trailer(&self) -> bool {
+        !self.constraints.is_empty()
+            || !self.rejected.is_empty()
+            || self.confidence.is_some()
+            || self.scope_risk.is_some()
+            || self.reversibility.is_some()
+            || !self.directives.is_empty()
+            || !self.tested.is_empty()
+            || !self.not_tested.is_empty()
+    }
+
+    /// True if this atom carries at least one child-record trailer
+    /// (constraint, rejection, or directive) — the narrower predicate
+    /// used by stale detection and preflight coverage where the scalar
+    /// fields don't indicate knowledge content on their own.
+    ///
+    /// Deliberately distinct from [`Self::has_any_trailer`]: a commit
+    /// with only `Confidence: high` is valid but carries no rule to
+    /// age out. lory-2y01 names this decision explicitly instead of
+    /// leaving it buried in open-coded conditionals.
+    #[must_use]
+    pub fn has_child_records(&self) -> bool {
+        !self.constraints.is_empty() || !self.rejected.is_empty() || !self.directives.is_empty()
+    }
+}
+
 /// Commit author identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Author {

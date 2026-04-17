@@ -120,7 +120,7 @@ impl ValidationSummary {
 /// when `strict` is true.
 #[must_use]
 pub fn validate_commit(atom: &LoryAtom, strict: bool) -> CommitValidation {
-    let is_lory = has_any_lory_trailer(atom);
+    let is_lory = atom.has_any_trailer();
 
     let mut rules = vec![
         check_has_intent(atom),
@@ -153,17 +153,9 @@ pub fn validate_commit(atom: &LoryAtom, strict: bool) -> CommitValidation {
     }
 }
 
-/// Check if the atom has any known Lory trailer content.
-fn has_any_lory_trailer(atom: &LoryAtom) -> bool {
-    !atom.constraints.is_empty()
-        || !atom.rejected.is_empty()
-        || atom.confidence.is_some()
-        || atom.scope_risk.is_some()
-        || atom.reversibility.is_some()
-        || !atom.directives.is_empty()
-        || !atom.tested.is_empty()
-        || !atom.not_tested.is_empty()
-}
+// `has_any_lory_trailer` was inlined into `LoryAtom::has_any_trailer`
+// (lory-2y01) so the validator, backfill skip check, and LLM-response
+// parser all consult a single definition.
 
 // ── Format checks (always run) ──────────────────────────────────────
 
@@ -194,7 +186,7 @@ fn check_has_intent(atom: &LoryAtom) -> RuleResult {
 }
 
 fn check_has_trailers(atom: &LoryAtom) -> RuleResult {
-    if has_any_lory_trailer(atom) {
+    if atom.has_any_trailer() {
         RuleResult {
             rule_id: "has_trailers",
             passed: true,

@@ -288,26 +288,9 @@ pub fn trailers_to_atom(
         }
     }
 
-    // Require at least one meaningful field
-    let has_content = !constraints.is_empty()
-        || !rejected.is_empty()
-        || confidence.is_some()
-        || scope_risk.is_some()
-        || reversibility.is_some()
-        || !directives.is_empty()
-        || !tested.is_empty()
-        || !not_tested.is_empty();
-
-    if !has_content {
-        return Err(super::BackfillError::Parse {
-            context: commit_hash.to_string(),
-            message: "LLM response contained no meaningful trailer fields".to_string(),
-        });
-    }
-
     let intent = message.lines().next().unwrap_or("").to_string();
 
-    Ok(LoryAtom {
+    let atom = LoryAtom {
         commit_hash: commit_hash.to_string(),
         timestamp,
         author,
@@ -325,7 +308,20 @@ pub fn trailers_to_atom(
         related: vec![],
         extensions: vec![],
         source: AtomSource::Backfilled,
-    })
+    };
+
+    // Require at least one meaningful field — a response with only the
+    // boilerplate header is not worth writing as a note. Uses the shared
+    // predicate so this stays aligned with the validator / skip logic
+    // (lory-2y01).
+    if !atom.has_any_trailer() {
+        return Err(super::BackfillError::Parse {
+            context: commit_hash.to_string(),
+            message: "LLM response contained no meaningful trailer fields".to_string(),
+        });
+    }
+
+    Ok(atom)
 }
 
 #[cfg(test)]

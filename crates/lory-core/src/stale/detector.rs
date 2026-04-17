@@ -80,7 +80,10 @@ pub fn detect_stale<'a>(
 
     for (i, &atom) in sorted_atoms.iter().enumerate() {
         // Skip atoms with no decision content — there's nothing to go stale.
-        if atom.constraints.is_empty() && atom.rejected.is_empty() && atom.directives.is_empty() {
+        // `has_child_records` names this narrower predicate (child-record
+        // trailers only, ignoring scalars) so the decision isn't buried
+        // in an open-coded conditional (lory-2y01).
+        if !atom.has_child_records() {
             continue;
         }
 

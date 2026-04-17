@@ -60,9 +60,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         Ok(recent) => {
             let with_trailers = recent
                 .iter()
-                .filter(|a| {
-                    !a.constraints.is_empty() || !a.rejected.is_empty() || !a.directives.is_empty()
-                })
+                .filter(|a| a.has_child_records())
                 .count();
             let without = recent.len() - with_trailers;
             let status = if without == 0 {

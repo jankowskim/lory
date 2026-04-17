@@ -342,17 +342,10 @@ impl BackfillEngine {
 
     /// Check if a commit should be skipped for backfill.
     fn check_skip_reason(atom: &LoryAtom) -> Option<String> {
-        // Skip if already has meaningful trailer content
-        let has_trailers = !atom.constraints.is_empty()
-            || !atom.rejected.is_empty()
-            || atom.confidence.is_some()
-            || atom.scope_risk.is_some()
-            || atom.reversibility.is_some()
-            || !atom.directives.is_empty()
-            || !atom.tested.is_empty()
-            || !atom.not_tested.is_empty();
-
-        if has_trailers {
+        // Skip if already has meaningful trailer content. Uses the shared
+        // predicate so this stays aligned with the validator and the
+        // LLM-response parser (lory-2y01).
+        if atom.has_any_trailer() {
             return Some("already has Lory trailers".to_string());
         }
 
