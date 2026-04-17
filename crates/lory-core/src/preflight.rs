@@ -9,6 +9,25 @@ use crate::git::parser::GitParser;
 use crate::query::engine::{QueryEngine, QueryOpts};
 use crate::review::ReviewSeverity;
 
+/// Render a structured error plus its full `source()` chain as a single
+/// multi-line string, so JSON consumers of `CheckResult::detail` see the
+/// same "caused by" trail that `main.rs` prints to stderr.
+///
+/// Without this, every `Err` branch in `run_preflight` stringified only
+/// the top-level `e` — the chained causes (e.g. an `IndexError::Git`
+/// wrapping a `git2::Error`) were dropped at the boundary, making JSON
+/// output less useful than the corresponding human output (lory-a96k).
+fn render_error_chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        out.push_str("\n  caused by: ");
+        out.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    out
+}
+
 /// Status of a single preflight check.
 ///
 /// `Err` is fieldless: the underlying error message belongs in the sibling
@@ -82,7 +101,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         Err(e) => checks.push(CheckResult {
             name: "validate",
             status: CheckStatus::Err,
-            detail: e.to_string(),
+            detail: render_error_chain(&e),
             issue_count: 0,
         }),
     }
@@ -110,7 +129,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         Err(e) => checks.push(CheckResult {
             name: "stale",
             status: CheckStatus::Err,
-            detail: e.to_string(),
+            detail: render_error_chain(&e),
             issue_count: 0,
         }),
     }
@@ -140,7 +159,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         Err(e) => checks.push(CheckResult {
             name: "coverage",
             status: CheckStatus::Err,
-            detail: e.to_string(),
+            detail: render_error_chain(&e),
             issue_count: 0,
         }),
     }
@@ -185,7 +204,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
             checks.push(CheckResult {
                 name: "review",
                 status: CheckStatus::Err,
-                detail: e.to_string(),
+                detail: render_error_chain(&e),
                 issue_count: 0,
             });
             skip_reason = None;
@@ -220,7 +239,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
         Some(Err(e)) => checks.push(CheckResult {
             name: "review",
             status: CheckStatus::Err,
-            detail: e.to_string(),
+            detail: render_error_chain(&e),
             issue_count: 0,
         }),
         None => {

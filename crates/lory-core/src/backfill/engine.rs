@@ -94,7 +94,15 @@ impl BackfillEngine {
     /// than running `discover` four times.
     #[must_use]
     pub fn new(repo_path: PathBuf, index_path: PathBuf, config: BackfillConfig) -> Self {
-        let repo_path = std::fs::canonicalize(&repo_path).unwrap_or(repo_path);
+        // Canonicalize upfront to save the FS walk on every spawn_blocking;
+        // fall back to the input path if the canonicalization fails (the
+        // later GitParser::open call will surface a proper RepoNotFound).
+        // Log the failure at debug so operators tracing a "weird path"
+        // report can see why the canonical form wasn't used (lory-8kc9).
+        let repo_path = std::fs::canonicalize(&repo_path).unwrap_or_else(|e| {
+            tracing::debug!(error = %e, path = %repo_path.display(), "canonicalize failed, using input path");
+            repo_path
+        });
         Self {
             repo_path,
             index_path,

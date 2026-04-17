@@ -112,10 +112,17 @@ pub fn load_atoms_for_stale(
         None => store.all_atoms(Some(max_atoms))?,
     };
 
-    // Apply older-than-days pre-filter
+    // Apply older-than-days pre-filter. `days` is `u64` but
+    // `chrono::Duration::days` wants `i64`. Validate inside this function
+    // rather than relying on callers to never pass a value >= 2^63 — one
+    // wrap-around would silently produce a cutoff far in the future and
+    // treat every atom as stale (lory-xh1z).
     let atoms = if let Some(days) = older_than_days {
-        #[allow(clippy::cast_possible_wrap)] // days validated by callers
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(days as i64);
+        let days_i64 = i64::try_from(days).map_err(|_| IndexError::SyncError {
+            operation: "load_atoms_for_stale",
+            details: format!("older_than_days too large: {days}"),
+        })?;
+        let cutoff = chrono::Utc::now() - chrono::Duration::days(days_i64);
         atoms.into_iter().filter(|a| a.timestamp < cutoff).collect()
     } else {
         atoms
