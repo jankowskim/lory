@@ -11,6 +11,7 @@ mod common;
 
 use assert_cmd::Command;
 use common::{FixtureRepo, run_git};
+use predicates::prelude::PredicateBooleanExt;
 use std::time::{Duration, Instant};
 
 /// Return a timing budget that respects the `LORY_PERF_SLACK` env var.
@@ -129,12 +130,16 @@ fn stale_detection_1000_commits_under_6s() {
     let repo = FixtureRepo::large().expect("failed to create large fixture repo");
 
     let start = Instant::now();
+    // Large fixture seeds 10 backdated stale constraints by design, so
+    // `lory stale` always reports findings and exits 1 as a CI-gating
+    // signal (see commit 7ef1fae). Accept 0 or 1; only a crash/error is
+    // a real perf-test failure.
     Command::cargo_bin("lory")
         .expect("binary not found")
         .current_dir(repo.path())
         .args(["stale"])
         .assert()
-        .success();
+        .code(predicates::ord::eq(0).or(predicates::ord::eq(1)));
     let elapsed = start.elapsed();
 
     eprintln!("Elapsed: {elapsed:?}");
