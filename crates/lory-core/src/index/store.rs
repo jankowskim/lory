@@ -584,29 +584,67 @@ impl IndexStore {
         Ok(())
     }
 
-    /// Bulk-insert atoms and update sync state in a single transaction.
+    /// Move the index from one commit's history to another's in a single
+    /// transaction: delete the atoms of the `removed` commits, insert
+    /// `added`, and record `last_commit` with the resulting atom count.
     ///
-    /// This ensures the sync state is always consistent with the indexed
-    /// atoms, even if the process crashes mid-operation.
-    pub fn insert_atoms_and_update_sync(
+    /// Deleting an atom cascades to its files, constraints, rejections and
+    /// other child rows. Returns the number of atoms deleted and the total
+    /// afterwards (lory-mzs6).
+    pub fn apply_sync(
         &mut self,
-        atoms: &[LoryAtom],
-        state: &SyncState,
-    ) -> Result<(), super::IndexError> {
+        removed: &[String],
+        added: &[LoryAtom],
+        last_commit: &str,
+        last_sync: &str,
+    ) -> Result<(usize, usize), super::IndexError> {
         let tx = self.conn.transaction()?;
-        for atom in atoms {
+        let mut deleted = 0;
+        for chunk in removed.chunks(Self::BATCH_CHUNK_SIZE) {
+            // Only `?` placeholders are interpolated; the hashes are bound.
+            let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+            deleted += tx.execute(
+                &format!("DELETE FROM atoms WHERE commit_hash IN ({placeholders})"),
+                rusqlite::params_from_iter(chunk),
+            )?;
+        }
+        for atom in added {
             Self::insert_atom_in_tx(&tx, atom)?;
         }
+        let total: i64 = tx.query_row("SELECT COUNT(*) FROM atoms", [], |row| row.get(0))?;
         tx.execute(
             "INSERT OR REPLACE INTO sync_state (id, last_commit, last_sync, total_atoms)
              VALUES (1, ?1, ?2, ?3)",
-            (
-                &state.last_commit,
-                &state.last_sync,
-                i64_from_usize(state.total_atoms),
-            ),
+            (last_commit, last_sync, total),
         )?;
         tx.commit()?;
+        Ok((deleted, usize_from_i64(total)))
+    }
+
+    /// Delete every atom, keeping the schema and the sync state.
+    ///
+    /// Used by a full scan, which indexes HEAD's history exactly and so must
+    /// not keep atoms an earlier sync left behind (lory-mzs6).
+    pub fn clear_atoms(&mut self) -> Result<(), super::IndexError> {
+        self.conn.execute("DELETE FROM atoms", [])?;
+        Ok(())
+    }
+
+    /// Version of the sync semantics this index was built with, stored in
+    /// SQLite's `PRAGMA user_version`. Indexes written before lory-mzs6
+    /// report 0.
+    pub fn sync_version(&self) -> Result<u32, super::IndexError> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))?)
+    }
+
+    /// Record the sync semantics this index was built with. See
+    /// [`sync_version`](Self::sync_version).
+    pub fn set_sync_version(&mut self, version: u32) -> Result<(), super::IndexError> {
+        // PRAGMA takes no bound parameters; `version` is an integer.
+        self.conn
+            .execute_batch(&format!("PRAGMA user_version = {version};"))?;
         Ok(())
     }
 
@@ -1647,6 +1685,64 @@ fn path_where_clause_batch(paths: &[&str]) -> (String, Vec<String>) {
 mod tests {
     use super::*;
     use crate::test_fixtures::TestAtomBuilder;
+
+    #[test]
+    fn apply_sync_deletes_across_chunks_and_cascades() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+        let count = IndexStore::BATCH_CHUNK_SIZE * 2 + 50;
+        let atoms: Vec<LoryAtom> = (0..count)
+            .map(|i| {
+                TestAtomBuilder::new()
+                    .commit_hash(&format!("{i:040x}"))
+                    .files(&[&format!("src/f{i}.rs")])
+                    .constraints(&["Keep it"])
+                    .build()
+            })
+            .collect();
+        store.insert_atoms(&atoms).unwrap();
+
+        // Remove all but the last 10, plus a hash the index never held.
+        let mut removed: Vec<String> = atoms[..count - 10]
+            .iter()
+            .map(|a| a.commit_hash.clone())
+            .collect();
+        removed.push("f".repeat(40));
+        let added = TestAtomBuilder::new().commit_hash(&"e".repeat(40)).build();
+
+        let (deleted, total) = store
+            .apply_sync(&removed, &[added], "head", "2026-12-10T00:00:00+00:00")
+            .unwrap();
+
+        assert_eq!((deleted, total), (count - 10, 11));
+        assert_eq!(store.atom_count().unwrap(), 11);
+        assert!(store.query_constraints("src/f0.rs").unwrap().is_empty());
+        for table in ["atom_files", "constraints"] {
+            let orphans: i64 = store
+                .conn
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {table} WHERE atom_id NOT IN (SELECT id FROM atoms)"
+                    ),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(orphans, 0, "{table} rows of deleted atoms must cascade");
+        }
+        let state = store.get_sync_state().unwrap().unwrap();
+        assert_eq!(
+            (state.last_commit.as_str(), state.total_atoms),
+            ("head", 11)
+        );
+    }
+
+    #[test]
+    fn sync_version_defaults_to_zero_and_round_trips() {
+        let mut store = IndexStore::open_in_memory().unwrap();
+        assert_eq!(store.sync_version().unwrap(), 0);
+        store.set_sync_version(7).unwrap();
+        assert_eq!(store.sync_version().unwrap(), 7);
+    }
 
     // ── Helper: build a test atom ────────────────────────────────────
 

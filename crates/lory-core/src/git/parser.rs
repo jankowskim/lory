@@ -217,6 +217,36 @@ impl GitParser {
         self.walk_revwalk(Some(oid), None, None, false)
     }
 
+    /// Hashes of the commits reachable from `since_hash` but not from HEAD.
+    ///
+    /// After an amend, rebase, reset or branch switch, these are the commits
+    /// an index synced at `since_hash` holds that HEAD's history no longer
+    /// contains (lory-mzs6). Empty when `since_hash` is an ancestor of HEAD.
+    /// The old commits usually still exist after such a rewrite, because the
+    /// reflog keeps them, so [`walk_since`](Self::walk_since) alone does not
+    /// notice that history changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::GitError::CommitNotFound`] if `since_hash` is not a
+    /// commit in this repository, for example after garbage collection.
+    pub fn commits_left_behind(&self, since_hash: &str) -> Result<Vec<String>, super::GitError> {
+        let oid = git2::Oid::from_str(since_hash)
+            .map_err(|_| super::GitError::CommitNotFound(since_hash.to_string()))?;
+        self.repo
+            .find_commit(oid)
+            .map_err(|e| map_commit_lookup_err(e, since_hash))?;
+
+        let mut revwalk = self.repo.revwalk()?;
+        revwalk.push(oid)?;
+        if let Some(head) = self.head_commit_hash()? {
+            revwalk.hide(git2::Oid::from_str(&head)?)?;
+        }
+        revwalk
+            .map(|oid| oid.map(|o| o.to_string()).map_err(super::GitError::from))
+            .collect()
+    }
+
     /// Walk commits in a range specified as `"A..B"` (commits reachable from B
     /// but not from A).
     ///

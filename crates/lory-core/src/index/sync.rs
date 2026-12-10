@@ -13,11 +13,24 @@ use crate::git::parser::GitParser;
 /// If the process crashes mid-scan, recovery can detect this marker and rebuild.
 const SCAN_IN_PROGRESS_MARKER: &str = "SCAN_IN_PROGRESS";
 
+/// Sync semantics recorded in the index (see [`IndexStore::sync_version`]).
+///
+/// Version 1: the index holds exactly the atoms of HEAD's history, because
+/// incremental syncs also delete atoms of commits HEAD no longer reaches
+/// (lory-mzs6). Indexes from earlier versions only ever added atoms, so they
+/// may still hold amended or rebased commits; [`IndexSync::ensure_current`]
+/// rebuilds them once.
+pub const SYNC_VERSION: u32 = 1;
+
 /// Report returned after a sync operation completes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncReport {
     /// Number of new atoms added during this sync.
     pub atoms_added: usize,
+    /// Number of atoms an incremental sync deleted because HEAD no longer
+    /// reaches their commits (amend, rebase, reset, branch switch). Always 0
+    /// for a full scan, which starts from an empty index.
+    pub atoms_removed: usize,
     /// Total atoms in the index after this sync.
     pub total_atoms: usize,
     /// Hash of the latest indexed commit (HEAD at sync time).
@@ -70,6 +83,10 @@ impl IndexSync {
 
     /// Perform a full scan of the entire git history.
     ///
+    /// The index ends up holding exactly the atoms of HEAD's history: atoms
+    /// already in it are deleted first, so re-running `lory init` without
+    /// `--rebuild` does not keep commits HEAD no longer reaches (lory-mzs6).
+    ///
     /// Uses [`GitParser::walk_all_chunked`] to process atoms in batches of
     /// [`FULL_SCAN_CHUNK_SIZE`](Self::FULL_SCAN_CHUNK_SIZE), keeping peak
     /// memory bounded regardless of repository size. Each chunk is inserted
@@ -80,6 +97,7 @@ impl IndexSync {
             // Empty repo — nothing to index.
             return Ok(SyncReport {
                 atoms_added: 0,
+                atoms_removed: 0,
                 total_atoms: 0,
                 head_commit: String::new(),
                 full_scan: true,
@@ -92,6 +110,7 @@ impl IndexSync {
             last_sync: crate::time::to_rfc3339(crate::time::now()),
             total_atoms: 0,
         })?;
+        self.store.clear_atoms()?;
 
         let mut atoms_added: usize = 0;
 
@@ -118,9 +137,11 @@ impl IndexSync {
             last_sync: crate::time::to_rfc3339(crate::time::now()),
             total_atoms,
         })?;
+        self.store.set_sync_version(SYNC_VERSION)?;
 
         Ok(SyncReport {
             atoms_added,
+            atoms_removed: 0,
             total_atoms,
             head_commit,
             full_scan: true,
@@ -142,6 +163,7 @@ impl IndexSync {
         let Some(head_commit) = self.parser.head_commit_hash()? else {
             return Ok(SyncReport {
                 atoms_added: 0,
+                atoms_removed: 0,
                 total_atoms: state.total_atoms,
                 head_commit: state.last_commit,
                 full_scan: false,
@@ -152,17 +174,28 @@ impl IndexSync {
         if head_commit == state.last_commit {
             return Ok(SyncReport {
                 atoms_added: 0,
+                atoms_removed: 0,
                 total_atoms: state.total_atoms,
                 head_commit,
                 full_scan: false,
             });
         }
 
-        let atoms = match self.parser.walk_since(&state.last_commit) {
-            Ok(a) => a,
+        // Move the index from last_commit's history to HEAD's: drop the
+        // commits only the old history had (amended, rebased away, reset,
+        // or on another branch) and add the ones only HEAD has. Checking
+        // only for new commits kept atoms of rewritten commits forever,
+        // because the reflog keeps the old commit alive (lory-mzs6).
+        let diverged = self
+            .parser
+            .commits_left_behind(&state.last_commit)
+            .and_then(|removed| Ok((removed, self.parser.walk_since(&state.last_commit)?)));
+        let (removed, atoms) = match diverged {
+            Ok(diverged) => diverged,
             Err(crate::git::GitError::CommitNotFound(_)) => {
-                // The last indexed commit no longer exists — likely a force-push
-                // or rebase. Fall back to a full rebuild.
+                // The last indexed commit no longer exists (garbage
+                // collected after a force-push or rebase), so the old
+                // history cannot be walked. Rebuild from scratch.
                 tracing::warn!(
                     "last indexed commit {} no longer exists, performing full rescan",
                     state.last_commit
@@ -172,31 +205,23 @@ impl IndexSync {
             }
             Err(e) => return Err(e.into()),
         };
-        let atoms_added = atoms.len();
 
-        let existing = self.store.atom_count()?;
-        let total_estimate = existing + atoms_added;
-
-        self.store.insert_atoms_and_update_sync(
+        let (atoms_removed, total_atoms) = self.store.apply_sync(
+            &removed,
             &atoms,
-            &SyncState {
-                last_commit: head_commit.clone(),
-                last_sync: crate::time::to_rfc3339(crate::time::now()),
-                total_atoms: total_estimate,
-            },
+            &head_commit,
+            &crate::time::to_rfc3339(crate::time::now()),
         )?;
-
-        let total_atoms = self.store.atom_count()?;
-        if total_atoms != total_estimate {
-            self.store.update_sync_state(&SyncState {
-                last_commit: head_commit.clone(),
-                last_sync: crate::time::to_rfc3339(crate::time::now()),
-                total_atoms,
-            })?;
+        if atoms_removed > 0 {
+            tracing::info!(
+                atoms_removed,
+                "dropped atoms of commits HEAD no longer reaches"
+            );
         }
 
         Ok(SyncReport {
-            atoms_added,
+            atoms_added: atoms.len(),
+            atoms_removed,
             total_atoms,
             head_commit,
             full_scan: false,
@@ -206,6 +231,7 @@ impl IndexSync {
     /// Auto-detect whether to perform a full scan or incremental sync.
     ///
     /// - If `sync_state` is `None` → `full_scan()`
+    /// - If the index predates [`SYNC_VERSION`] → `full_scan()`, once
     /// - If `sync_state` exists → `incremental_sync()`
     pub fn ensure_current(&mut self) -> Result<SyncReport, super::IndexError> {
         match self.store.get_sync_state()? {
@@ -213,6 +239,12 @@ impl IndexSync {
             Some(state) if state.last_commit == SCAN_IN_PROGRESS_MARKER => {
                 // Previous scan was interrupted — rebuild from scratch.
                 self.store.drop_and_rebuild()?;
+                self.full_scan()
+            }
+            Some(_) if self.store.sync_version()? < SYNC_VERSION => {
+                // Written by a lory that never deleted atoms, so it may hold
+                // commits HEAD no longer reaches. Rebuild once (lory-mzs6).
+                tracing::info!("index predates sync version {SYNC_VERSION}, rebuilding");
                 self.full_scan()
             }
             Some(_) => self.incremental_sync(),
@@ -227,7 +259,7 @@ impl IndexSync {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_fixtures::TestRepo;
+    use crate::test_fixtures::{TestAtomBuilder, TestRepo};
 
     /// Build an IndexSync for a TestRepo.
     fn make_sync(test_repo: &TestRepo) -> IndexSync {
@@ -343,6 +375,7 @@ Related: b2c3d4e";
         let report = sync.incremental_sync().unwrap();
 
         assert_eq!(report.atoms_added, 1);
+        assert_eq!(report.atoms_removed, 0, "a fast-forward removes nothing");
         assert_eq!(report.total_atoms, 3);
         assert!(!report.full_scan);
         assert_eq!(report.head_commit, hash3);
@@ -414,6 +447,153 @@ Related: b2c3d4e";
             matches!(err, super::super::IndexError::SyncError { .. }),
             "expected SyncError, got {err:?}"
         );
+    }
+
+    // ── Test: history rewrites (lory-mzs6) ───────────────────────────
+
+    /// Commit hashes of the atoms in `store`, sorted.
+    fn indexed_commits(store: &IndexStore) -> Vec<String> {
+        let mut hashes: Vec<String> = store
+            .all_atoms(None)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.commit_hash)
+            .collect();
+        hashes.sort();
+        hashes
+    }
+
+    /// Commit hashes a fresh full scan of HEAD indexes, sorted.
+    fn full_scan_commits(test_repo: &TestRepo) -> Vec<String> {
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let mut fresh = IndexSync::new(parser, IndexStore::open_in_memory().unwrap());
+        fresh.full_scan().unwrap();
+        indexed_commits(fresh.store())
+    }
+
+    /// Sync again after the repository changed underneath `sync`.
+    fn resync(sync: &mut IndexSync, test_repo: &TestRepo) -> SyncReport {
+        sync.parser = GitParser::open(test_repo.path()).unwrap();
+        sync.ensure_current().unwrap()
+    }
+
+    #[test]
+    fn incremental_sync_drops_the_atom_of_an_amended_commit() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("First\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let old = test_repo.commit(
+            "Second\n\nRejected: Polling the queue | wastes cycles",
+            &[("src/b.rs", "b")],
+        );
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+
+        let new =
+            test_repo.amend_head("Second\n\nRejected: Pushing to subscribers | needs a broker");
+        let report = resync(&mut sync, &test_repo);
+
+        assert!(!report.full_scan, "an amend must not force a rebuild");
+        assert_eq!(
+            (report.atoms_added, report.atoms_removed, report.total_atoms),
+            (1, 1, 2)
+        );
+        let commits = indexed_commits(sync.store());
+        assert!(
+            !commits.contains(&old),
+            "atom of the amended commit is still indexed"
+        );
+        assert!(commits.contains(&new));
+        let rejections = sync.store().query_rejections("src/").unwrap();
+        assert_eq!(rejections.len(), 1);
+        assert_eq!(rejections[0].alternative, "Pushing to subscribers");
+        assert_eq!(commits, full_scan_commits(&test_repo));
+    }
+
+    #[test]
+    fn incremental_sync_drops_commits_removed_by_a_reset() {
+        let test_repo = TestRepo::new();
+        let c1 = test_repo.commit("One\n\nConstraint: c1", &[("a.txt", "1")]);
+        test_repo.commit("Two\n\nConstraint: c2", &[("b.txt", "2")]);
+        test_repo.commit("Three\n\nConstraint: c3", &[("c.txt", "3")]);
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+
+        test_repo.reset_hard(&c1);
+        test_repo.commit("Four\n\nConstraint: c4", &[("d.txt", "4")]);
+        let report = resync(&mut sync, &test_repo);
+
+        assert!(!report.full_scan);
+        assert_eq!(
+            (report.atoms_added, report.atoms_removed, report.total_atoms),
+            (1, 2, 2)
+        );
+        assert_eq!(indexed_commits(sync.store()), full_scan_commits(&test_repo));
+    }
+
+    #[test]
+    fn incremental_sync_follows_branch_switches() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("Base\n\nConstraint: c1", &[("a.txt", "1")]);
+        test_repo.create_branch("trunk");
+        test_repo.create_branch("feature");
+        test_repo.checkout_branch("feature");
+        let f = test_repo.commit("Feature\n\nConstraint: f1", &[("f.txt", "f")]);
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+        assert!(indexed_commits(sync.store()).contains(&f));
+
+        // Leave the feature branch: its commit is not in trunk's history.
+        test_repo.checkout_branch("trunk");
+        let t = test_repo.commit("Trunk\n\nConstraint: t1", &[("t.txt", "t")]);
+        let report = resync(&mut sync, &test_repo);
+        assert_eq!((report.atoms_added, report.atoms_removed), (1, 1));
+        assert_eq!(indexed_commits(sync.store()), full_scan_commits(&test_repo));
+
+        // And back: the feature commit returns, the trunk commit goes.
+        test_repo.checkout_branch("feature");
+        let report = resync(&mut sync, &test_repo);
+        assert_eq!((report.atoms_added, report.atoms_removed), (1, 1));
+        let commits = indexed_commits(sync.store());
+        assert!(commits.contains(&f) && !commits.contains(&t));
+        assert_eq!(commits, full_scan_commits(&test_repo));
+    }
+
+    #[test]
+    fn full_scan_deletes_atoms_already_in_the_index() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
+        let mut sync = make_sync(&test_repo);
+        sync.full_scan().unwrap();
+        let stray = TestAtomBuilder::new().commit_hash(&"d".repeat(40)).build();
+        sync.store_mut().insert_atom(&stray).unwrap();
+
+        // What `lory init` without --rebuild does on an existing index.
+        sync.full_scan().unwrap();
+
+        assert_eq!(indexed_commits(sync.store()), full_scan_commits(&test_repo));
+    }
+
+    #[test]
+    fn ensure_current_rebuilds_an_index_from_before_sync_version_1() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+        assert_eq!(sync.store().sync_version().unwrap(), SYNC_VERSION);
+
+        // An index written by an older lory: version 0, holding an atom of
+        // a commit that HEAD no longer reaches.
+        let stray = TestAtomBuilder::new().commit_hash(&"d".repeat(40)).build();
+        sync.store_mut().insert_atom(&stray).unwrap();
+        sync.store_mut().set_sync_version(0).unwrap();
+
+        let report = sync.ensure_current().unwrap();
+        assert!(report.full_scan);
+        assert_eq!(indexed_commits(sync.store()), full_scan_commits(&test_repo));
+        assert_eq!(sync.store().sync_version().unwrap(), SYNC_VERSION);
+
+        // Only once: the next sync is incremental again.
+        assert!(!sync.ensure_current().unwrap().full_scan);
     }
 
     // ── Test: ensure_current ─────────────────────────────────────────

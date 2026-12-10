@@ -760,3 +760,48 @@ fn lifecycle_commit_missing_json_value_errors() {
         .assert()
         .failure();
 }
+
+// ---------------------------------------------------------------------------
+// The persistent index forgets amended commits (lory-mzs6)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn lifecycle_index_drops_rejection_of_amended_commit() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+    std::fs::write(repo.path().join("queue.rs"), "// queue\n").unwrap();
+    run_git(repo.path(), &["add", "queue.rs"]);
+    run_git(
+        repo.path(),
+        &[
+            "commit",
+            "-m",
+            "Pick a queue\n\nRejected: Polling the inbox | wastes cycles",
+        ],
+    );
+
+    // First run builds .lory/index.db and indexes the commit.
+    lory_cmd(&repo)
+        .args(["rejected", "queue.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Polling the inbox"));
+
+    run_git(
+        repo.path(),
+        &[
+            "commit",
+            "--amend",
+            "-m",
+            "Pick a queue\n\nRejected: Pushing to subscribers | needs a broker",
+        ],
+    );
+
+    // Second run syncs the same index: the amended commit's rejection is
+    // gone even though the old commit object still exists.
+    lory_cmd(&repo)
+        .args(["rejected", "queue.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Pushing to subscribers"))
+        .stdout(predicate::str::contains("Polling the inbox").not());
+}
