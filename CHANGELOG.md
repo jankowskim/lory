@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+- MSRV raised from 1.88 to 1.89 (required by rusqlite 0.41+, which carries the SQLite fix below)
+
+### Security
+- Bundled SQLite updated via rusqlite 0.43 / libsqlite3-sys 0.40 (RUSTSEC-2026-0459, uninitialized page-cache read with crafted `-wal` files)
+
 ## [v0.1.1] — 2026-04-17
 
 ### Added

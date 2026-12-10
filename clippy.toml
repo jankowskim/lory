@@ -1,2 +1,2 @@
 doc-valid-idents = ["LoryAtom", "LoryAtoms", "GitNote", "SQLite"]
-msrv = "1.88"
+msrv = "1.89"

@@ -30,7 +30,7 @@ Available platforms: Linux (amd64, arm64), macOS (Intel, Apple Silicon), Windows
 ### Build from source
 
 ```bash
-# Requires Rust 1.88+
+# Requires Rust 1.89+
 git clone https://github.com/jankowskim/lory.git
 cd lory && cargo build --release --workspace
 sudo cp target/release/lory target/release/lory-mcp /usr/local/bin/
@@ -146,7 +146,7 @@ Copy `.env.example` to `.env` and fill in the appropriate key, or export the var
 
 ## Build & Run
 
-Requires Rust 1.88+ (2024 edition).
+Requires Rust 1.89+ (2024 edition).
 
 ```bash
 # Build all crates

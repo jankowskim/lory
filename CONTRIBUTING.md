@@ -15,7 +15,7 @@ https://docs.github.com/en/get-started/quickstart/contributing-to-projects
 
 ## Development Setup
 
-1. Install Rust via [rustup](https://rustup.rs/) (1.88+ required, 2024 edition)
+1. Install Rust via [rustup](https://rustup.rs/) (1.89+ required, 2024 edition)
 2. Fork the repository
 3. Create a feature branch (`git checkout -b feature/my-feature`)
 4. Make your changes
