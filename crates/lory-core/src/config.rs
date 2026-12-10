@@ -91,13 +91,16 @@ impl Default for McpConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IndexConfig {
-    /// Automatically initialize index on first query
+    /// Build the index on first use. When `false`, commands that read the
+    /// index fail with [`IndexError::NotBuilt`](crate::index::IndexError::NotBuilt)
+    /// until `lory init` has completed a scan, and create nothing
+    /// (lory-0bs3).
     #[serde(default = "default_true")]
     pub auto_init: bool,
     /// Bring the index up to date with HEAD and lory notes before every
     /// command that reads it. When `false`, the index is still built on
-    /// first use, but is otherwise only refreshed by `lory init`
-    /// (lory-1o7v).
+    /// first use (if `auto_init` allows), but is otherwise only refreshed
+    /// by `lory init` (lory-1o7v).
     #[serde(default = "default_true")]
     pub auto_sync: bool,
 }

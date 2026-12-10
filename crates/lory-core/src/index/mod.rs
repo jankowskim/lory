@@ -69,6 +69,13 @@ pub enum IndexError {
         #[source]
         source: std::io::Error,
     },
+
+    /// `[index] auto_init = false` and there is no complete index: `lory
+    /// init` has not run, or its scan was interrupted (lory-0bs3).
+    #[error(
+        "the index has not been built and [index] auto_init = false in .lory/config.toml: run `lory init` first"
+    )]
+    NotBuilt,
 }
 
 impl IndexError {

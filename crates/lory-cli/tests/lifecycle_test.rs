@@ -897,6 +897,43 @@ fn lifecycle_auto_sync_off_waits_for_lory_init() {
         .stdout(predicate::str::contains("At most eight workers"));
 }
 
+/// With `auto_init = false`, queries refuse to build a missing index and
+/// point at `lory init` instead of creating one (lory-0bs3).
+#[test]
+fn lifecycle_auto_init_off_waits_for_lory_init() {
+    // The fixture has already run `lory init`: undo that.
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+    let lory_dir = repo.path().join(".lory");
+    for file in ["index.db", "index.db-wal", "index.db-shm"] {
+        let _ = std::fs::remove_file(lory_dir.join(file));
+    }
+    std::fs::write(lory_dir.join("config.toml"), "[index]\nauto_init = false\n").unwrap();
+    std::fs::write(repo.path().join("pool.rs"), "// pool\n").unwrap();
+    run_git(repo.path(), &["add", "pool.rs"]);
+    run_git(
+        repo.path(),
+        &[
+            "commit",
+            "-m",
+            "Add a pool\n\nConstraint: At most eight workers",
+        ],
+    );
+
+    lory_cmd(&repo)
+        .args(["constraints", "pool.rs"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("run `lory init` first"));
+    assert!(!lory_dir.join("index.db").exists());
+
+    lory_cmd(&repo).args(["init"]).assert().success();
+    lory_cmd(&repo)
+        .args(["constraints", "pool.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("At most eight workers"));
+}
+
 /// A commit's own `Rejected:` trailer is not a finding against that commit,
 /// even when its diff repeats the rejected alternative's words, as when
 /// a TODO names the deferred approach (lory-r4m7).

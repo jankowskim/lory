@@ -407,6 +407,12 @@ fn check_or_create_index_db(db_path: &Path) -> Result<(), super::IndexError> {
 }
 
 impl IndexStore {
+    /// Path of the index database that [`open_or_create`](Self::open_or_create)
+    /// opens in `lory_dir`.
+    pub(crate) fn db_path(lory_dir: &Path) -> PathBuf {
+        lory_dir.join("index.db")
+    }
+
     /// Open (or create) the SQLite index database at `lory_dir/index.db`.
     ///
     /// Creates the `.lory/` directory if it doesn't exist. Runs schema
@@ -470,7 +476,7 @@ impl IndexStore {
             ));
         }
 
-        let db_path = lory_dir.join("index.db");
+        let db_path = Self::db_path(lory_dir);
         check_or_create_index_db(&db_path)?;
 
         let conn = rusqlite::Connection::open(&db_path)?;

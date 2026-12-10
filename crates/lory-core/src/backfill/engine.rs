@@ -323,21 +323,27 @@ impl BackfillEngine {
             })??;
         }
 
-        // Run incremental index sync if we wrote any notes
-        if !result.atoms.is_empty() {
+        // Refresh the index if we wrote any notes, the way a query would
+        // under the [index] settings. Never create one: with auto_init off
+        // that is the user's call, and otherwise the next query builds it
+        // (lory-0bs3).
+        let index_exists = crate::index::store::IndexStore::db_path(&self.index_path).is_file();
+        if !result.atoms.is_empty() && index_exists {
             let repo_path = self.repo_path.clone();
             let index_path = self.index_path.clone();
-            let sync_result = tokio::task::spawn_blocking(move || {
-                let parser = GitParser::open(&repo_path)?;
-                let store = crate::index::store::IndexStore::open_or_create(&index_path)?;
-                let mut sync = crate::index::sync::IndexSync::new(parser, store);
-                sync.ensure_current()
-            })
-            .await
-            .map_err(|source| super::BackfillError::TaskJoin {
-                context: "index sync",
-                source,
-            })?;
+            let sync_result =
+                tokio::task::spawn_blocking(move || -> Result<(), crate::LoryError> {
+                    let parser = GitParser::open(&repo_path)?;
+                    let config = crate::config::load_config(&index_path)?;
+                    let store = crate::index::store::IndexStore::open_or_create(&index_path)?;
+                    crate::query::engine::QueryEngine::new(store, config).sync(parser)?;
+                    Ok(())
+                })
+                .await
+                .map_err(|source| super::BackfillError::TaskJoin {
+                    context: "index sync",
+                    source,
+                })?;
 
             if let Err(e) = sync_result {
                 warn!(error = %e, "index sync after backfill failed (notes were written successfully)");
@@ -604,6 +610,63 @@ mod tests {
             .map(|c| c.content)
             .collect();
         assert_eq!(constraints, ["Learned by backfill"]);
+    }
+
+    #[tokio::test]
+    async fn backfill_never_creates_an_index() {
+        // Creating the index is the first query's job, or `lory init`'s
+        // with auto_init off (lory-0bs3).
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit("Plain commit", &[("src/a.rs", "a")]);
+        let mock = MockLlmProvider::new();
+        mock.add_response(&hash, "Constraint: Learned by backfill\nConfidence: low");
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+        engine.run(&mock, None, None).await.unwrap();
+
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        assert!(parser.read_note(&hash).unwrap().is_some());
+        assert!(!crate::index::store::IndexStore::db_path(&test_repo.lory_dir()).exists());
+    }
+
+    #[tokio::test]
+    async fn backfill_leaves_the_index_alone_when_auto_sync_is_off() {
+        // Backfill refreshes the index as a query would: with auto_sync
+        // off, only `lory init` does (lory-1o7v, lory-0bs3).
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit("Plain commit", &[("src/a.rs", "a")]);
+        let lory_dir = test_repo.lory_dir();
+        {
+            let parser = GitParser::open(test_repo.path()).unwrap();
+            let store = crate::index::store::IndexStore::open_or_create(&lory_dir).unwrap();
+            crate::index::sync::IndexSync::new(parser, store)
+                .full_scan()
+                .unwrap();
+        }
+        std::fs::write(lory_dir.join("config.toml"), "[index]\nauto_sync = false\n").unwrap();
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&hash, "Constraint: Learned by backfill\nConfidence: low");
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            lory_dir.clone(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+        engine.run(&mock, None, None).await.unwrap();
+
+        let store = crate::index::store::IndexStore::open_or_create(&lory_dir).unwrap();
+        assert!(store.query_constraints("src/a.rs").unwrap().is_empty());
     }
 
     #[tokio::test]

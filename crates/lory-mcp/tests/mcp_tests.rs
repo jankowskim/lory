@@ -509,6 +509,28 @@ fn shared_read_only_repo() -> &'static Path {
         .path()
 }
 
+/// With `[index] auto_init = false` and no index, the server does not
+/// start, and says why in words (lory-0bs3).
+#[test]
+fn server_without_an_index_asks_for_lory_init_when_auto_init_is_off() {
+    let repo = setup_test_repo();
+    let lory_dir = repo.path().join(".lory");
+    std::fs::create_dir_all(&lory_dir).unwrap();
+    std::fs::write(lory_dir.join("config.toml"), "[index]\nauto_init = false\n").unwrap();
+
+    let output = Command::new(assert_cmd::cargo::cargo_bin("lory-mcp"))
+        .arg("--repo")
+        .arg(repo.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("failed to run lory-mcp");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("run `lory init` first"), "stderr: {stderr}");
+    assert!(!lory_dir.join("index.db").exists());
+}
+
 #[test]
 fn server_starts_and_responds_to_initialize() {
     let mut child = start_server(shared_read_only_repo());
