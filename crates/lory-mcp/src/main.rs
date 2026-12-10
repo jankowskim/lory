@@ -65,7 +65,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!(transport = ?cli.transport, "starting MCP server");
 
-    let server = LoryServer::new(&cli.repo)?;
+    // Print startup errors with Display, like the CLI: returning them from
+    // main would print their Debug form, which hides advice such as "run
+    // `lory init` first" (lory-0bs3).
+    let server = match LoryServer::new(&cli.repo) {
+        Ok(server) => server,
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    };
 
     match cli.transport {
         Transport::Stdio => {

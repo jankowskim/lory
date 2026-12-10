@@ -734,7 +734,10 @@ auto_sync = false
 ```
 
 Queries then show decisions up to the last `lory init`. The index is still
-built automatically the first time a command needs it.
+built automatically the first time a command needs it. To keep that first
+full scan under your control too, add `auto_init = false`: until `lory init`
+has run, commands that read the index stop with an error telling you to run
+it.
 
 **Cost-conscious backfill** — Use a cheaper model and smaller batches:
 

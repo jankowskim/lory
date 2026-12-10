@@ -356,6 +356,15 @@ impl<S: BorrowMut<IndexStore>> IndexSync<S> {
             Some(_) => Ok(None),
         }
     }
+
+    /// Whether a full scan has completed: there is a sync state, and it
+    /// is not the marker an interrupted scan leaves behind.
+    pub(crate) fn is_built(&self) -> Result<bool, super::IndexError> {
+        Ok(self
+            .store()
+            .get_sync_state()?
+            .is_some_and(|state| state.last_commit != SCAN_IN_PROGRESS_MARKER))
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -834,6 +843,27 @@ Related: b2c3d4e";
         assert_eq!(sync.store().atom_count().unwrap(), 1, "no sync happened");
 
         assert_eq!(sync.ensure_current().unwrap().total_atoms, 2);
+    }
+
+    #[test]
+    fn is_built_only_after_a_completed_scan() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
+        let mut sync = make_sync(&test_repo);
+        assert!(!sync.is_built().unwrap(), "never scanned");
+
+        sync.store_mut()
+            .update_sync_state(&SyncState {
+                last_commit: SCAN_IN_PROGRESS_MARKER.to_string(),
+                last_sync: "2024-01-01T00:00:00Z".to_string(),
+                total_atoms: 0,
+                notes_commit: None,
+            })
+            .unwrap();
+        assert!(!sync.is_built().unwrap(), "interrupted scan");
+
+        sync.full_scan().unwrap();
+        assert!(sync.is_built().unwrap());
     }
 
     #[test]

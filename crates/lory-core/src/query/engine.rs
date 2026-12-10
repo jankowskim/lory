@@ -82,6 +82,12 @@ impl QueryEngine {
     /// This is the shared bootstrap used by both the CLI and MCP server.
     /// When `in_memory` is true the index is built from a full git scan
     /// into an ephemeral SQLite database (nothing written to disk).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::NotBuilt`] when `[index] auto_init = false` and `lory
+    /// init` has not built the persistent index: nothing is created then,
+    /// not even `.lory/` (lory-0bs3). The in-memory index is always built.
     pub fn from_repo(repo_path: &Path, in_memory: bool) -> Result<(Self, PathBuf), LoryError> {
         let parser = GitParser::open(repo_path)?;
         let repo_root = parser.workdir()?;
@@ -110,10 +116,13 @@ impl QueryEngine {
         }
 
         let lory_dir = repo_root.join(".lory");
+        let config = crate::config::load_config(&lory_dir)?;
+        if !config.index.auto_init && !IndexStore::db_path(&lory_dir).is_file() {
+            return Err(IndexError::NotBuilt.into());
+        }
         std::fs::create_dir_all(&lory_dir)
             .map_err(|e| crate::index::IndexError::io(&lory_dir, "create_dir_all", e))?;
 
-        let config = crate::config::load_config(&lory_dir)?;
         let store = IndexStore::open_or_create(&lory_dir)?;
         let mut engine = Self::new(store, config);
         engine.sync(parser)?;
@@ -125,12 +134,19 @@ impl QueryEngine {
     /// when `[index] auto_sync = false`, where the user refreshes the index
     /// with `lory init` instead (lory-1o7v).
     ///
+    /// With `[index] auto_init = false` the first build is the user's too:
+    /// an index that `lory init` has not completed is an
+    /// [`IndexError::NotBuilt`] error rather than a full scan (lory-0bs3).
+    ///
     /// [`from_repo`](Self::from_repo) calls this once. A long-lived engine,
     /// like the MCP server's, calls it again before each query so it sees
     /// commits and notes made since it started (lory-2m0u). When nothing
     /// moved, that costs a sync-state read and two ref lookups.
     pub fn sync(&mut self, parser: GitParser) -> Result<(), IndexError> {
         let mut sync = IndexSync::new(parser, &mut self.store);
+        if !self.config.index.auto_init && !sync.is_built()? {
+            return Err(IndexError::NotBuilt);
+        }
         if self.config.index.auto_sync {
             sync.ensure_current()?;
         } else {
@@ -1778,6 +1794,40 @@ mod tests {
         // On, the default: the next query catches up.
         std::fs::remove_file(&config_path).unwrap();
         assert_eq!(atom_count(), 2);
+    }
+
+    #[test]
+    fn from_repo_waits_for_lory_init_when_auto_init_is_off() {
+        let test_repo = crate::test_fixtures::TestRepo::new();
+        test_repo.commit("First\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let lory_dir = test_repo.path().join(".lory");
+        std::fs::create_dir_all(&lory_dir).unwrap();
+        std::fs::write(lory_dir.join("config.toml"), "[index]\nauto_init = false\n").unwrap();
+        let open = || QueryEngine::from_repo(test_repo.path(), false).map(|(e, _)| e);
+        let refused = |result: Result<QueryEngine, LoryError>| {
+            matches!(result, Err(LoryError::Index(IndexError::NotBuilt)))
+        };
+
+        // No index: refused, and nothing is created (lory-0bs3).
+        assert!(refused(open()));
+        assert!(!IndexStore::db_path(&lory_dir).exists());
+
+        // --no-index builds its throwaway index as always.
+        let (in_memory, _) = QueryEngine::from_repo(test_repo.path(), true).unwrap();
+        assert_eq!(in_memory.store().atom_count().unwrap(), 1);
+
+        // An index that `lory init` never finished is refused too.
+        let store = IndexStore::open_or_create(&lory_dir).unwrap();
+        let mut sync = IndexSync::new(GitParser::open(test_repo.path()).unwrap(), store);
+        assert!(refused(open()));
+
+        // After the scan `lory init` runs, queries work and keep the index
+        // current, since auto_sync is still on.
+        sync.full_scan().unwrap();
+        drop(sync);
+        assert_eq!(open().unwrap().store().atom_count().unwrap(), 1);
+        test_repo.commit("Second\n\nConstraint: c2", &[("src/b.rs", "b")]);
+        assert_eq!(open().unwrap().store().atom_count().unwrap(), 2);
     }
 
     #[test]
