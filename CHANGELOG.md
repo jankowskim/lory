@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - `lory-mcp` upgraded from rmcp 1.3 to rmcp 3.13
 - `lory-mcp` now reports malformed tool arguments (e.g. an unknown `confidence` value) as an in-band tool error (`isError: true`) instead of a JSON-RPC error, so the calling model can see and correct them
 - Dates and timestamps use jiff instead of chrono. `lory-core` public types that carried `chrono::DateTime<Utc>` / `chrono::NaiveDate` (e.g. `LoryAtom::timestamp`, `QueryOpts::since`, `date::parse_since`, `date::parse_date`) now carry `jiff::Timestamp` / `jiff::civil::Date`, re-exported from the new `lory_core::time` module. Every timestamp string lory writes (`index.db`, JSON/JSONL, text output) is unchanged, and existing index databases are read as before
+- `lory constraints`, `rejected` and `directives` with `--format json` print `{"path": "...", "<list>": []}` when nothing matches, instead of a bare `[]`. With results they always printed that object, so `jq .constraints` and similar consumers failed exactly on the empty case. Human and compact output are unchanged, and `lory context` and `lory stale` still print an array
 - `--since` no longer accepts ISO 8601 expanded years with a sign and more than four digits (e.g. `+002024-03-15`). `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS` and the natural-language forms are unchanged
 
 ### Fixed

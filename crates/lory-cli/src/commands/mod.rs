@@ -184,7 +184,10 @@ where
     results.sort_by(&cmp);
     results.dedup_by(|a, b| eq(a, b));
 
-    if results.is_empty() {
+    // JSON goes through the formatter even when nothing matched, so it keeps
+    // its object shape with an empty list: a consumer reading `.constraints`
+    // would otherwise break exactly when the list is empty (lory-lu9z).
+    if results.is_empty() && !matches!(format, Format::Json) {
         let paths_display = paths.join(", ");
         println!(
             "{}",

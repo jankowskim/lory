@@ -241,6 +241,11 @@ Three formats are available via `--format`:
 | `json`    | `--format json`   | Structured data for parsing       |
 | `compact` | `--format compact`| Minimal text for agent context    |
 
+In JSON, `lory constraints`, `rejected` and `directives` print one object,
+`{"path": "...", "constraints": [...]}` (the list is named after the command).
+When nothing matches, the list is empty and the object stays the same.
+`lory context` and `lory stale` print an array, `[]` when nothing matches.
+
 The `compact` format is optimized for agent context windows:
 
 ```
