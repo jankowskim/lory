@@ -725,13 +725,16 @@ staleness_threshold_days = 90
 drift_threshold = 0.50
 ```
 
-**Large repo with slow queries** — Disable auto-sync and rebuild manually:
+**Large repo with slow queries** — Disable auto-sync and refresh manually:
 
 ```toml
 [index]
 auto_sync = false
-# Then run: lory init --rebuild periodically
+# Then run: lory init periodically (it rescans the whole history)
 ```
+
+Queries then show decisions up to the last `lory init`. The index is still
+built automatically the first time a command needs it.
 
 **Cost-conscious backfill** — Use a cheaper model and smaller batches:
 

@@ -859,3 +859,40 @@ fn lifecycle_index_picks_up_notes_written_after_a_sync() {
         .stdout(predicate::str::contains("Entries expire after an hour"))
         .stdout(predicate::str::contains("Entries are bounded").not());
 }
+
+/// With `[index] auto_sync = false`, queries answer from the index as of
+/// the last `lory init`, which is how the docs tell large repos to refresh
+/// it (lory-1o7v).
+#[test]
+fn lifecycle_auto_sync_off_waits_for_lory_init() {
+    // The fixture has already run `lory init`.
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+    std::fs::write(
+        repo.path().join(".lory/config.toml"),
+        "[index]\nauto_sync = false\n",
+    )
+    .unwrap();
+    std::fs::write(repo.path().join("pool.rs"), "// pool\n").unwrap();
+    run_git(repo.path(), &["add", "pool.rs"]);
+    run_git(
+        repo.path(),
+        &[
+            "commit",
+            "-m",
+            "Add a pool\n\nConstraint: At most eight workers",
+        ],
+    );
+
+    lory_cmd(&repo)
+        .args(["constraints", "pool.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("At most eight workers").not());
+
+    lory_cmd(&repo).args(["init"]).assert().success();
+    lory_cmd(&repo)
+        .args(["constraints", "pool.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("At most eight workers"));
+}
