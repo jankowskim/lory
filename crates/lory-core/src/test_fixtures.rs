@@ -480,7 +480,7 @@ impl TestRepo {
             .repo
             .head()
             .ok()
-            .and_then(|h| h.shorthand().map(str::to_string))
+            .and_then(|h| h.shorthand().ok().map(str::to_string))
             .unwrap_or_else(|| "main".to_string());
 
         // Side A: modify rel_path on the current branch.
@@ -564,7 +564,9 @@ mod tests {
         repo.stage_file("staged.txt", "staged content");
         // The file should be staged but not committed
         let statuses = repo.repo.statuses(None).unwrap();
-        let staged_entry = statuses.iter().find(|s| s.path() == Some("staged.txt"));
+        let staged_entry = statuses
+            .iter()
+            .find(|s| s.path().ok() == Some("staged.txt"));
         assert!(staged_entry.is_some(), "staged.txt should appear in status");
     }
 
@@ -575,7 +577,7 @@ mod tests {
         repo.create_branch("feature");
         repo.checkout_branch("feature");
         let head = repo.repo.head().unwrap();
-        assert!(head.shorthand() == Some("feature"));
+        assert!(head.shorthand().ok() == Some("feature"));
     }
 
     #[test]
@@ -586,7 +588,7 @@ mod tests {
         let statuses = repo.repo.statuses(None).unwrap();
         let entry = statuses
             .iter()
-            .find(|s| s.path() == Some("untracked.txt"))
+            .find(|s| s.path().ok() == Some("untracked.txt"))
             .expect("untracked file should appear in status");
         assert!(
             entry.status().is_wt_new(),
