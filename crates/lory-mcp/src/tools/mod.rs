@@ -203,11 +203,12 @@ fn apply_max_tokens(mut result: CallToolResult, max_tokens: u32) -> CallToolResu
 /// not `Sync` — `RwLock<T>` requires `T: Send + Sync`, so a direct swap
 /// to `RwLock` won't compile.
 ///
-/// All current tool calls are read-only, so the serialisation is purely a
-/// Rust type-system constraint, not a logical one. If concurrency becomes
-/// a bottleneck, the upgrade path is `r2d2_sqlite` connection pooling: each
-/// reader gets its own `Connection`, and SQLite WAL mode already supports
-/// concurrent reads at the database level.
+/// Tool calls only read the index, apart from the sync
+/// [`lock_engine`](Self::lock_engine) runs first, so the serialisation is
+/// mostly a Rust type-system constraint, not a logical one. If concurrency
+/// becomes a bottleneck, the upgrade path is `r2d2_sqlite` connection
+/// pooling: each reader gets its own `Connection`, and SQLite WAL mode
+/// already supports concurrent reads at the database level.
 #[derive(Clone)]
 pub struct LoryServer {
     engine: Arc<Mutex<QueryEngine>>,
@@ -241,11 +242,25 @@ impl LoryServer {
         })
     }
 
-    /// Lock the engine mutex. Convenience wrapper.
+    /// Lock the engine mutex and bring its index up to date, as the CLI
+    /// does before every command.
+    ///
+    /// The server lives for a whole session. Without this, commits made
+    /// during the session (including through `lory_commit`), amends,
+    /// rebases and lory notes stayed invisible to the query tools until a
+    /// restart (lory-2m0u). When nothing moved, the sync costs a
+    /// sync-state read and two ref lookups.
     fn lock_engine(&self) -> Result<std::sync::MutexGuard<'_, QueryEngine>, McpError> {
-        self.engine
+        let mut engine = self
+            .engine
             .lock()
-            .map_err(|e| internal_error_with_detail("engine lock poisoned", e))
+            .map_err(|e| internal_error_with_detail("engine lock poisoned", e))?;
+        let parser = lory_core::git::parser::GitParser::open(&self.repo_root)
+            .map_err(|e| internal_error("git error", e))?;
+        engine
+            .sync(parser)
+            .map_err(|e| internal_error("index sync error", e))?;
+        Ok(engine)
     }
 
     /// Acquire the engine lock and run a query, mapping errors to MCP errors.

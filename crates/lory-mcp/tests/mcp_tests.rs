@@ -1391,3 +1391,115 @@ fn lory_directives_with_since_past_includes_all() {
     drop(stdin);
     let _ = child.wait();
 }
+
+/// Call `name` with `arguments` and return the first text block of the
+/// result.
+fn call_tool_text(
+    stdin: &mut impl Write,
+    stdout: &MessageReader,
+    id: u64,
+    name: &str,
+    arguments: serde_json::Value,
+) -> String {
+    let msg = serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+        "id": id,
+    });
+    let response = send_and_receive(stdin, stdout, &msg.to_string());
+    response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected text content from {name}: {response}"))
+        .to_string()
+}
+
+/// The server syncs its index before each query, so decisions made after
+/// it started show up without a restart: committed through `lory_commit`,
+/// committed with plain git, or added as a lory note (lory-2m0u).
+#[test]
+fn query_tools_see_decisions_made_after_startup() {
+    // Mutating test: commits and writes notes, so it needs its own repo.
+    let fresh = setup_test_repo();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(fresh.path())
+            .output()
+            .expect("failed to spawn git");
+        assert!(
+            output.status.success(),
+            "`git {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let mut child = start_server(fresh.path());
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = MessageReader::new(child.stdout.take().unwrap());
+    initialize_session(&mut stdin, &stdout);
+    let constraints = |stdin: &mut std::process::ChildStdin, id: u64, path: &str| {
+        call_tool_text(
+            stdin,
+            &stdout,
+            id,
+            "lory_constraints",
+            serde_json::json!({"path": path}),
+        )
+    };
+
+    let before = constraints(&mut stdin, 10, "src/");
+    assert!(!before.contains("Queue stays bounded"), "{before}");
+
+    // A commit made with plain git.
+    std::fs::write(fresh.path().join("src/queue.rs"), "fn queue() {}").unwrap();
+    git(&["add", "src/queue.rs"]);
+    git(&[
+        "commit",
+        "-m",
+        "Add a queue\n\nConstraint: Queue stays bounded",
+    ]);
+    let after_git = constraints(&mut stdin, 11, "src/queue.rs");
+    assert!(after_git.contains("Queue stays bounded"), "{after_git}");
+
+    // A commit made through the server itself.
+    std::fs::write(fresh.path().join("src/pool.rs"), "fn pool() {}").unwrap();
+    git_add_all(fresh.path());
+    let committed = call_tool_text(
+        &mut stdin,
+        &stdout,
+        12,
+        "lory_commit",
+        serde_json::json!({
+            "intent": "Add a worker pool",
+            "constraints": ["Pool holds at most eight workers"],
+            "confidence": "high",
+            "scope_risk": "narrow",
+            "reversibility": "clean",
+        }),
+    );
+    assert!(committed.contains("Commit created"), "{committed}");
+    let after_commit = constraints(&mut stdin, 13, "src/pool.rs");
+    assert!(
+        after_commit.contains("at most eight workers"),
+        "{after_commit}"
+    );
+
+    // A lory note on the fixture's first commit, as `lory backfill` writes.
+    git(&[
+        "notes",
+        "--ref=lory",
+        "add",
+        "-m",
+        "Constraint: Auth tokens rotate daily",
+        "HEAD~2",
+    ]);
+    let after_note = constraints(&mut stdin, 14, "src/auth.rs");
+    assert!(
+        after_note.contains("Auth tokens rotate daily"),
+        "{after_note}"
+    );
+
+    drop(stdin);
+    let _ = child.wait();
+}

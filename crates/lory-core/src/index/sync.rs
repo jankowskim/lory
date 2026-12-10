@@ -6,6 +6,7 @@
 //!
 //! See spec Section 5.2 (Index Lifecycle).
 
+use std::borrow::BorrowMut;
 use std::collections::HashSet;
 
 use super::store::{IndexStore, SyncState};
@@ -48,37 +49,17 @@ pub struct SyncReport {
 }
 
 /// Orchestrates index synchronization between git history and SQLite.
-pub struct IndexSync {
+///
+/// Owns its [`IndexStore`] by default. `S` may also be `&mut IndexStore`, so
+/// a store that lives elsewhere, such as the one inside a long-lived
+/// [`QueryEngine`](crate::query::engine::QueryEngine), can be synced in
+/// place (lory-2m0u).
+pub struct IndexSync<S: BorrowMut<IndexStore> = IndexStore> {
     parser: GitParser,
-    store: IndexStore,
+    store: S,
 }
 
 impl IndexSync {
-    /// Create a new `IndexSync` from a parser and store.
-    #[must_use]
-    pub fn new(parser: GitParser, store: IndexStore) -> Self {
-        Self { parser, store }
-    }
-
-    /// Consume self and return the inner `IndexStore`.
-    ///
-    /// Useful when the caller needs continued access to the store after sync.
-    #[must_use]
-    pub fn into_store(self) -> IndexStore {
-        self.store
-    }
-
-    /// Borrow the inner `IndexStore`.
-    #[must_use]
-    pub fn store(&self) -> &IndexStore {
-        &self.store
-    }
-
-    /// Mutably borrow the inner `IndexStore`.
-    pub fn store_mut(&mut self) -> &mut IndexStore {
-        &mut self.store
-    }
-
     /// Default chunk size used by [`full_scan`](Self::full_scan) when
     /// processing atoms in batches to bound peak memory.
     ///
@@ -88,6 +69,33 @@ impl IndexSync {
     /// other made no sense (lory-ojhx). Changes here should be mirrored
     /// there.
     pub const FULL_SCAN_CHUNK_SIZE: usize = 500;
+}
+
+impl<S: BorrowMut<IndexStore>> IndexSync<S> {
+    /// Create a new `IndexSync` from a parser and store.
+    #[must_use]
+    pub fn new(parser: GitParser, store: S) -> Self {
+        Self { parser, store }
+    }
+
+    /// Consume self and return the inner store.
+    ///
+    /// Useful when the caller needs continued access to the store after sync.
+    #[must_use]
+    pub fn into_store(self) -> S {
+        self.store
+    }
+
+    /// Borrow the inner `IndexStore`.
+    #[must_use]
+    pub fn store(&self) -> &IndexStore {
+        self.store.borrow()
+    }
+
+    /// Mutably borrow the inner `IndexStore`.
+    pub fn store_mut(&mut self) -> &mut IndexStore {
+        self.store.borrow_mut()
+    }
 
     /// Perform a full scan of the entire git history.
     ///
@@ -96,7 +104,7 @@ impl IndexSync {
     /// `--rebuild` does not keep commits HEAD no longer reaches (lory-mzs6).
     ///
     /// Uses [`GitParser::walk_all_chunked`] to process atoms in batches of
-    /// [`FULL_SCAN_CHUNK_SIZE`](Self::FULL_SCAN_CHUNK_SIZE), keeping peak
+    /// [`FULL_SCAN_CHUNK_SIZE`](IndexSync::FULL_SCAN_CHUNK_SIZE), keeping peak
     /// memory bounded regardless of repository size. Each chunk is inserted
     /// via [`IndexStore::insert_atoms`] as it arrives; sync state is updated
     /// once after all chunks have been processed.
@@ -117,13 +125,13 @@ impl IndexSync {
         let notes_commit = self.parser.notes_commit()?.unwrap_or_default();
 
         // Mark scan as in-progress so recovery can detect incomplete scans.
-        self.store.update_sync_state(&SyncState {
+        self.store_mut().update_sync_state(&SyncState {
             last_commit: SCAN_IN_PROGRESS_MARKER.to_string(),
             last_sync: crate::time::to_rfc3339(crate::time::now()),
             total_atoms: 0,
             notes_commit: None,
         })?;
-        self.store.clear_atoms()?;
+        self.store_mut().clear_atoms()?;
 
         let mut atoms_added: usize = 0;
 
@@ -136,22 +144,24 @@ impl IndexSync {
         // `IndexError` directly — no round-trip through
         // `GitError::Internal(String)` that used to erase the structured
         // fields of `IndexError::Sqlite` / `IndexError::SyncError`.
-        let store = &mut self.store;
-        self.parser
-            .walk_all_chunked::<super::IndexError>(Self::FULL_SCAN_CHUNK_SIZE, |chunk| {
+        let store = self.store.borrow_mut();
+        self.parser.walk_all_chunked::<super::IndexError>(
+            IndexSync::FULL_SCAN_CHUNK_SIZE,
+            |chunk| {
                 atoms_added += chunk.len();
                 store.insert_atoms(&chunk)
-            })?;
+            },
+        )?;
 
         // Update sync state once after all chunks are processed.
-        let total_atoms = self.store.atom_count()?;
-        self.store.update_sync_state(&SyncState {
+        let total_atoms = self.store().atom_count()?;
+        self.store_mut().update_sync_state(&SyncState {
             last_commit: head_commit.clone(),
             last_sync: crate::time::to_rfc3339(crate::time::now()),
             total_atoms,
             notes_commit: Some(notes_commit),
         })?;
-        self.store.set_sync_version(SYNC_VERSION)?;
+        self.store_mut().set_sync_version(SYNC_VERSION)?;
 
         Ok(SyncReport {
             atoms_added,
@@ -172,7 +182,7 @@ impl IndexSync {
     /// indexed commit or notes commit no longer exists, or the index does
     /// not record which notes it holds.
     pub fn incremental_sync(&mut self) -> Result<SyncReport, super::IndexError> {
-        let state = self.store.get_sync_state()?.ok_or_else(|| {
+        let state = self.store().get_sync_state()?.ok_or_else(|| {
             super::IndexError::sync(
                 "incremental_sync",
                 "no sync state found — run a full scan first",
@@ -224,13 +234,13 @@ impl IndexSync {
                     tracing::warn!(
                         "{missing} recorded in the index no longer exists, performing full rescan"
                     );
-                    self.store.drop_and_rebuild()?;
+                    self.store_mut().drop_and_rebuild()?;
                     return self.full_scan();
                 }
                 Err(e) => return Err(e.into()),
             };
 
-        let applied = self.store.apply_sync(
+        let applied = self.store_mut().apply_sync(
             &removed,
             &added,
             &SyncState {
@@ -314,7 +324,7 @@ impl IndexSync {
         if let Some(report) = self.ensure_built()? {
             return Ok(report);
         }
-        if self.store.sync_version()? < SYNC_VERSION {
+        if self.store().sync_version()? < SYNC_VERSION {
             // Written by a lory that never deleted atoms, so it may hold
             // commits HEAD no longer reaches. Rebuild once (lory-mzs6).
             tracing::info!("index predates sync version {SYNC_VERSION}, rebuilding");
@@ -336,11 +346,11 @@ impl IndexSync {
     /// last `lory init`, but never from an empty or half-built one
     /// (lory-1o7v).
     pub fn ensure_built(&mut self) -> Result<Option<SyncReport>, super::IndexError> {
-        match self.store.get_sync_state()? {
+        match self.store().get_sync_state()? {
             None => self.full_scan().map(Some),
             Some(state) if state.last_commit == SCAN_IN_PROGRESS_MARKER => {
                 // Previous scan was interrupted — rebuild from scratch.
-                self.store.drop_and_rebuild()?;
+                self.store_mut().drop_and_rebuild()?;
                 self.full_scan().map(Some)
             }
             Some(_) => Ok(None),
