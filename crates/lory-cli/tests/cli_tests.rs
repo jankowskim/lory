@@ -324,6 +324,51 @@ fn context_output_does_not_contain_esc_byte() {
 }
 
 // ---------------------------------------------------------------------------
+// --format json has one shape with and without results (lory-lu9z)
+// ---------------------------------------------------------------------------
+
+/// `lory constraints|rejected|directives --format json` print the same
+/// object whether or not anything matched, so a consumer can always read
+/// the list (`jq .constraints` used to fail on the empty case's `[]`).
+#[test]
+fn json_output_keeps_its_object_shape_when_nothing_matches() {
+    let repo = FixtureRepo::new().expect("failed to create fixture repo");
+    for (command, list) in [
+        ("constraints", "constraints"),
+        ("rejected", "rejected"),
+        ("directives", "directives"),
+    ] {
+        let json_for = |path: &str| -> serde_json::Value {
+            let output = Command::cargo_bin("lory")
+                .unwrap()
+                .current_dir(repo.path())
+                .args([command, path, "--format", "json", "--max-tokens", "200000"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "`lory {command} {path}` failed");
+            serde_json::from_slice(&output.stdout)
+                .unwrap_or_else(|e| panic!("`lory {command} {path}` printed invalid JSON ({e})"))
+        };
+
+        let found = json_for("src");
+        assert_eq!(found["path"], "src", "{found}");
+        assert!(
+            found[list]
+                .as_array()
+                .is_some_and(|items| !items.is_empty()),
+            "`lory {command} src` should list results under `{list}`: {found}"
+        );
+
+        let empty = json_for("nonexistent/path");
+        assert_eq!(
+            empty,
+            serde_json::json!({"path": "nonexistent/path", list: []}),
+            "`lory {command}` without results should print the same object with an empty list"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // --format json stays valid JSON over the token budget (lory-3gto)
 // ---------------------------------------------------------------------------
 

@@ -692,14 +692,12 @@ fn lifecycle_rejected_empty_result_json_format() {
     // JSON output should actually parse as JSON, not merely be non-empty.
     let parsed: serde_json::Value =
         serde_json::from_str(stdout.trim()).expect("rejected --format json should emit valid JSON");
-    assert!(
-        parsed.is_array(),
-        "rejected --format json should emit a JSON array, got {parsed:?}"
-    );
+    // Same object shape as with results, so `.rejected` always reads
+    // (lory-lu9z).
     assert_eq!(
-        parsed.as_array().map(Vec::len),
-        Some(0),
-        "empty-result output should be an empty array"
+        parsed,
+        serde_json::json!({"path": "nonexistent/path/file.rs", "rejected": []}),
+        "empty-result output should be the usual object with an empty list"
     );
 }
 

@@ -38,6 +38,10 @@ pub fn format_no_results(paths: &str, format: Format) -> String {
 }
 
 /// Format the "no results" message for a named query type.
+///
+/// JSON is an empty array, which matches `lory context`'s array output.
+/// `constraints`, `rejected` and `directives` print objects, so they render
+/// their JSON through their own formatter instead (lory-lu9z).
 pub fn format_no_results_named(query_type: &str, paths: &str, format: Format) -> String {
     match format {
         Format::Json => "[]".to_string(),
