@@ -166,7 +166,7 @@ impl QueryEngine {
     ///    with the configured [`ScoringWeights`](crate::config::ScoringWeights).
     /// 3. Sort by score descending (highest relevance first).
     /// 4. Apply `--since` filter if `opts.since` is set.
-    /// 5. Trim to token budget via [`budget::trim_to_budget`](super::budget::trim_to_budget).
+    /// 5. Trim to token budget via `budget::trim_to_budget`.
     /// 6. If atoms were omitted, append a budget summary.
     ///
     /// # Errors
@@ -335,7 +335,7 @@ impl QueryEngine {
         self.directives_batch(&[path], since)
     }
 
-    /// Batch variant of [`constraints`] — queries all paths in a single SQL call.
+    /// Batch variant of [`constraints`](Self::constraints) — queries all paths in a single SQL call.
     ///
     /// Eliminates the N+1 query pattern when multiple paths are involved.
     pub fn constraints_batch(
@@ -361,7 +361,7 @@ impl QueryEngine {
         Ok(results)
     }
 
-    /// Batch variant of [`rejected`] — queries all paths in a single SQL call.
+    /// Batch variant of [`rejected`](Self::rejected) — queries all paths in a single SQL call.
     pub fn rejected_batch(
         &self,
         paths: &[&str],
@@ -388,7 +388,7 @@ impl QueryEngine {
         Ok(results)
     }
 
-    /// Batch variant of [`directives`] — queries all paths in a single SQL call.
+    /// Batch variant of [`directives`](Self::directives) — queries all paths in a single SQL call.
     pub fn directives_batch(
         &self,
         paths: &[&str],
@@ -402,7 +402,7 @@ impl QueryEngine {
             .collect())
     }
 
-    /// Like [`constraints_batch`] but returns results grouped by file path.
+    /// Like [`constraints_batch`](Self::constraints_batch) but returns results grouped by file path.
     ///
     /// Each key in the returned map is a file path from the index; the value
     /// is the list of constraint results whose atom includes that file.
@@ -427,7 +427,7 @@ impl QueryEngine {
         Ok(map)
     }
 
-    /// Like [`rejected_batch`] but returns results grouped by file path.
+    /// Like [`rejected_batch`](Self::rejected_batch) but returns results grouped by file path.
     pub fn rejected_batch_grouped(
         &self,
         paths: &[&str],
@@ -453,7 +453,7 @@ impl QueryEngine {
         Ok(map)
     }
 
-    /// Like [`directives_batch`] but returns results grouped by file path.
+    /// Like [`directives_batch`](Self::directives_batch) but returns results grouped by file path.
     pub fn directives_batch_grouped(
         &self,
         paths: &[&str],

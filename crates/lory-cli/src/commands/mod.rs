@@ -112,7 +112,7 @@ pub(crate) fn json_pretty_or_error<T: serde::Serialize>(value: &T) -> String {
 /// through [`run_query_command`] — not this helper — specifically so they
 /// could compare by borrowed `&str` keys without cloning (lory-czb0). This
 /// helper remains for commands whose key type is cheap-to-clone (e.g.
-/// [`stale`](self::stale), which keys by a single commit hash).
+/// [`stale`], which keys by a single commit hash).
 pub(crate) fn sort_dedup_by_key<T, K: Ord>(items: &mut Vec<T>, key_fn: impl Fn(&T) -> K) {
     items.sort_by_key(|item| key_fn(item));
     items.dedup_by(|a, b| key_fn(a) == key_fn(b));

@@ -38,7 +38,12 @@ Verify everything works:
 cargo test --workspace
 cargo clippy --workspace -- -D warnings
 cargo fmt --check
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --all-features
 ```
+
+The last command checks doc links. Public docs may only link public items:
+write private helpers as plain code (`` `xml_escape` ``) and methods as
+``[`name`](Self::name)``.
 
 ## Running Tests
 

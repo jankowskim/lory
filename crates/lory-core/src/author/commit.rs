@@ -429,7 +429,7 @@ fn prompt_enum<T: FromStr, R: BufRead, W: Write>(
 ///   `CommitBuilder` methods. The CLI commit command calls
 ///   [`sanitize_line`]/[`sanitize_text`] at the boundary before
 ///   constructing the builder.
-/// - **CLI JSON path**: [`json_input_to_builder`] sanitizes all
+/// - **CLI JSON path**: `json_input_to_builder` sanitizes all
 ///   deserialized fields before calling builder methods.
 /// - **MCP path**: `lory-mcp::tools::author::lory_commit` sanitizes
 ///   each field before calling `CommitBuilder`. It does **not** delegate

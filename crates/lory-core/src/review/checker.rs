@@ -1,7 +1,7 @@
 //! Review checker — matches diff content against decision context.
 //!
 //! Uses keyword extraction and overlap scoring (same approach as
-//! [`crate::stale::detector::contradiction_score`]) to detect potential
+//! `crate::stale::detector::contradiction_score`) to detect potential
 //! constraint violations and rejection re-implementations.
 
 use std::cmp::Ordering;
@@ -73,7 +73,7 @@ fn compare_findings(a: &ReviewFinding, b: &ReviewFinding) -> Ordering {
 /// Records from the commits in [`DiffContent::commits`] are skipped: they
 /// are part of the change under review, not context it must respect.
 ///
-/// Returns at most [`MAX_FINDINGS`] findings in [`compare_findings`] order:
+/// Returns at most `MAX_FINDINGS` (50) findings in `compare_findings` order:
 /// violations first, then by score (desc), with deterministic tiebreaks.
 #[allow(clippy::cast_precision_loss)]
 pub fn run_review(

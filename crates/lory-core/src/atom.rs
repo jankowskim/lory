@@ -81,7 +81,7 @@ pub struct LoryAtom {
     ///   (40 hex chars for SHA-1) when atoms come from real commits.
     /// - `backfill::prompt::trailers_to_atom` passes through the commit
     ///   hash it was given, which always originates from a GitParser walk.
-    /// - Tests may construct atoms via [`TestAtomBuilder`](crate::test_fixtures::TestAtomBuilder)
+    /// - Tests may construct atoms via `crate::test_fixtures::TestAtomBuilder`
     ///   with arbitrary strings; do not rely on test fixtures for format
     ///   assertions.
     /// - Callers that consume atoms from untrusted sources (e.g., parsing

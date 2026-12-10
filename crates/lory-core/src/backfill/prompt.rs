@@ -75,7 +75,7 @@ Not-tested: <what was not verified>";
 ///
 /// Contains only the commit data, wrapped in XML delimiter tags that the
 /// system prompt tells the model to treat as untrusted. User-controlled
-/// fields are XML-escaped (see [`xml_escape`]) before substitution so that
+/// fields are XML-escaped (see `xml_escape`) before substitution so that
 /// they cannot close a wrapper tag.
 pub const BACKFILL_USER_TEMPLATE: &str = r"<commit_metadata>
 COMMIT: {commit_hash}
@@ -237,7 +237,7 @@ pub fn truncate_diff(diff: &str, max_lines: usize) -> String {
 /// Bridges `parse_llm_response()` output with the `LoryAtom` struct,
 /// setting `source = AtomSource::Backfilled`.
 ///
-/// Delegates trailer dispatch to [`crate::trailer::apply_trailers`] so
+/// Delegates trailer dispatch to `crate::trailer::apply_trailers` so
 /// the backfill path and the git-commit-trailer parsing path share one
 /// definition of what each key means. Previously this function open-
 /// coded an 8-key match with case-SENSITIVE comparison, which drifted
