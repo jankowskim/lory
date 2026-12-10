@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - `--since` no longer accepts ISO 8601 expanded years with a sign and more than four digits (e.g. `+002024-03-15`). `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS` and the natural-language forms are unchanged
 
 ### Fixed
+- `--format json` output of `lory constraints`, `rejected`, `directives`, `coverage` and `review` became invalid JSON once it exceeded the token budget (default 4000 tokens): the text was cut mid-document and a notice appended. JSON now drops trailing list entries instead and reports each cut in a `truncated` field (`{"<list>": {"shown": n, "total": m}}`); output within budget is unchanged. MCP tools were not affected
 - `lory review`, the review step of `lory preflight` and the MCP `lory_review` tool returned a random subset of findings once a diff produced more than 50. The cap was applied while files were visited in hash order, before sorting, so warnings from early files could crowd out violations from later ones. The same diff could pass preflight on one run and fail it on the next. Findings are now sorted first and capped afterwards, so violations always come first and the output is byte-identical across runs
 - `lory stale --older-than-days` with a very large value (e.g. `4000000000`) panicked with a date overflow; it now reports no findings, since no commit is older than the earliest representable date
 

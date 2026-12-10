@@ -174,7 +174,7 @@ where
     Q: FnOnce(&QueryEngine, &[&str]) -> Result<Vec<T>, lory_core::index::IndexError>,
     C: Fn(&T, &T) -> std::cmp::Ordering,
     E: Fn(&T, &T) -> bool,
-    F: FnOnce(&[T], &[String], Format) -> String,
+    F: FnOnce(&[T], &[String], Format, u32) -> String,
 {
     let (engine, repo_root) = ensure_lory_ready(no_index)?;
     let query_paths = normalize_query_paths(paths, &repo_root)?;
@@ -193,8 +193,10 @@ where
         return Ok(());
     }
 
-    let output = format_results(&results, paths, format);
-    println!("{}", format::apply_token_budget(output, max_tokens));
+    // The formatter applies the budget itself: text formats are cut at a
+    // line boundary, JSON drops trailing results so it still parses
+    // (lory-3gto).
+    println!("{}", format_results(&results, paths, format, max_tokens));
     Ok(())
 }
 

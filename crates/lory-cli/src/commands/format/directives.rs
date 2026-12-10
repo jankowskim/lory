@@ -2,19 +2,35 @@
 
 use std::fmt::Write;
 
-use lory_core::output::{extract_date, format_directives_compact, sanitize, short_hash};
+use lory_core::output::{
+    apply_token_budget, extract_date, fit_json_to_budget, format_directives_compact,
+    json_truncation, sanitize, short_hash,
+};
 use lory_core::query::engine::DirectiveResult;
 
 use super::Format;
 
-/// Format directive results.
-pub fn format_directives(results: &[DirectiveResult], paths: &[String], format: Format) -> String {
-    let raw = match format {
+/// Format directive results within a token budget.
+///
+/// Text formats are cut at a line boundary with a notice. JSON drops
+/// trailing results instead and reports the cut in a `"truncated"` field,
+/// so it always parses (lory-3gto).
+pub fn format_directives(
+    results: &[DirectiveResult],
+    paths: &[String],
+    format: Format,
+    max_tokens: u32,
+) -> String {
+    let text = match format {
+        Format::Json => {
+            return fit_json_to_budget(max_tokens, results.len(), |cap| {
+                format_directives_json(&results[..cap], paths, results.len())
+            });
+        }
         Format::Human => format_directives_human(results, paths),
-        Format::Json => format_directives_json(results, paths),
         Format::Compact => format_directives_compact(results),
     };
-    raw.trim_end().to_string()
+    apply_token_budget(text.trim_end().to_string(), max_tokens)
 }
 
 fn format_directives_human(results: &[DirectiveResult], paths: &[String]) -> String {
@@ -33,7 +49,9 @@ fn format_directives_human(results: &[DirectiveResult], paths: &[String]) -> Str
     out
 }
 
-fn format_directives_json(results: &[DirectiveResult], paths: &[String]) -> String {
+/// `total` is the result count before budget trimming; when `results` is
+/// shorter, a `"truncated"` field records the cut.
+fn format_directives_json(results: &[DirectiveResult], paths: &[String], total: usize) -> String {
     let items: Vec<serde_json::Value> = results
         .iter()
         .map(|dr| {
@@ -44,10 +62,13 @@ fn format_directives_json(results: &[DirectiveResult], paths: &[String]) -> Stri
             })
         })
         .collect();
-    let obj = serde_json::json!({
+    let mut obj = serde_json::json!({
         "path": paths.join(", "),
         "directives": items,
     });
+    if let Some(truncated) = json_truncation(&[("directives", results.len(), total)]) {
+        obj["truncated"] = truncated;
+    }
     serde_json::to_string_pretty(&obj)
         .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
 }

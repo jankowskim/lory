@@ -2,23 +2,35 @@
 
 use std::fmt::Write;
 
-use lory_core::output::{extract_date, format_constraints_compact, sanitize, short_hash};
+use lory_core::output::{
+    apply_token_budget, extract_date, fit_json_to_budget, format_constraints_compact,
+    json_truncation, sanitize, short_hash,
+};
 use lory_core::query::engine::ConstraintResult;
 
 use super::Format;
 
-/// Format constraint results.
+/// Format constraint results within a token budget.
+///
+/// Text formats are cut at a line boundary with a notice. JSON drops
+/// trailing results instead and reports the cut in a `"truncated"` field,
+/// so it always parses (lory-3gto).
 pub fn format_constraints(
     results: &[ConstraintResult],
     paths: &[String],
     format: Format,
+    max_tokens: u32,
 ) -> String {
-    let raw = match format {
+    let text = match format {
+        Format::Json => {
+            return fit_json_to_budget(max_tokens, results.len(), |cap| {
+                format_constraints_json(&results[..cap], paths, results.len())
+            });
+        }
         Format::Human => format_constraints_human(results, paths),
-        Format::Json => format_constraints_json(results, paths),
         Format::Compact => format_constraints_compact(results),
     };
-    raw.trim_end().to_string()
+    apply_token_budget(text.trim_end().to_string(), max_tokens)
 }
 
 fn format_constraints_human(results: &[ConstraintResult], paths: &[String]) -> String {
@@ -44,7 +56,9 @@ fn format_constraints_human(results: &[ConstraintResult], paths: &[String]) -> S
     out
 }
 
-fn format_constraints_json(results: &[ConstraintResult], paths: &[String]) -> String {
+/// `total` is the result count before budget trimming; when `results` is
+/// shorter, a `"truncated"` field records the cut.
+fn format_constraints_json(results: &[ConstraintResult], paths: &[String], total: usize) -> String {
     let items: Vec<serde_json::Value> = results
         .iter()
         .map(|cr| {
@@ -57,10 +71,13 @@ fn format_constraints_json(results: &[ConstraintResult], paths: &[String]) -> St
             })
         })
         .collect();
-    let obj = serde_json::json!({
+    let mut obj = serde_json::json!({
         "path": paths.join(", "),
         "constraints": items,
     });
+    if let Some(truncated) = json_truncation(&[("constraints", results.len(), total)]) {
+        obj["truncated"] = truncated;
+    }
     serde_json::to_string_pretty(&obj)
         .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
 }

@@ -2,19 +2,28 @@
 
 use std::fmt::Write;
 
-use lory_core::output::sanitize;
+use lory_core::output::{apply_token_budget, fit_json_to_budget, json_truncation, sanitize};
 use lory_core::query::engine::CoverageReport;
 
 use super::Format;
 
-/// Format a coverage report.
-pub fn format_coverage(report: &CoverageReport, format: Format) -> String {
-    let raw = match format {
+/// Format a coverage report within a token budget.
+///
+/// Text formats are cut at a line boundary with a notice. JSON shortens the
+/// `covered` and `uncovered` lists instead and reports the cut in a
+/// `"truncated"` field, so it always parses (lory-3gto).
+pub fn format_coverage(report: &CoverageReport, format: Format, max_tokens: u32) -> String {
+    let text = match format {
+        Format::Json => {
+            let longest = report.covered.len().max(report.uncovered.len());
+            return fit_json_to_budget(max_tokens, longest, |cap| {
+                format_coverage_json(report, cap)
+            });
+        }
         Format::Human => format_coverage_human(report),
-        Format::Json => format_coverage_json(report),
         Format::Compact => format_coverage_compact(report),
     };
-    raw.trim_end().to_string()
+    apply_token_budget(text.trim_end().to_string(), max_tokens)
 }
 
 fn format_coverage_human(report: &CoverageReport) -> String {
@@ -39,10 +48,13 @@ fn format_coverage_human(report: &CoverageReport) -> String {
     out
 }
 
-fn format_coverage_json(report: &CoverageReport) -> String {
+/// Render the report with `covered` and `uncovered` capped at `cap` entries
+/// each. The counts stay those of the full report.
+fn format_coverage_json(report: &CoverageReport, cap: usize) -> String {
     let covered: Vec<serde_json::Value> = report
         .covered
         .iter()
+        .take(cap)
         .map(|fc| {
             serde_json::json!({
                 "path": fc.path,
@@ -51,12 +63,20 @@ fn format_coverage_json(report: &CoverageReport) -> String {
             })
         })
         .collect();
-    let obj = serde_json::json!({
+    let shown_covered = covered.len();
+    let uncovered = &report.uncovered[..cap.min(report.uncovered.len())];
+    let mut obj = serde_json::json!({
         "total_files": report.total_files,
         "covered_files": report.covered.len(),
         "covered": covered,
-        "uncovered": report.uncovered,
+        "uncovered": uncovered,
     });
+    if let Some(truncated) = json_truncation(&[
+        ("covered", shown_covered, report.covered.len()),
+        ("uncovered", uncovered.len(), report.uncovered.len()),
+    ]) {
+        obj["truncated"] = truncated;
+    }
     serde_json::to_string_pretty(&obj)
         .unwrap_or_else(|e| serde_json::json!({"error": e.to_string()}).to_string())
 }
