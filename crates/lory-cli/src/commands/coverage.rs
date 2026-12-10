@@ -5,7 +5,7 @@
 //! See spec Section 8: `lory coverage`.
 
 use super::Format;
-use crate::commands::format::{apply_token_budget, format_coverage};
+use crate::commands::format::format_coverage;
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -33,7 +33,6 @@ pub fn run(args: &Args, no_index: bool) -> Result<(), lory_core::LoryError> {
 
     let path_refs: Vec<&str> = query_paths.iter().map(String::as_str).collect();
     let report = engine.coverage_multi(&path_refs)?;
-    let output = format_coverage(&report, args.format);
-    println!("{}", apply_token_budget(output, args.max_tokens));
+    println!("{}", format_coverage(&report, args.format, args.max_tokens));
     Ok(())
 }

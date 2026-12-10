@@ -322,3 +322,51 @@ fn context_output_does_not_contain_esc_byte() {
         "Output must not contain ESC (0x1B) bytes"
     );
 }
+
+// ---------------------------------------------------------------------------
+// --format json stays valid JSON over the token budget (lory-3gto)
+// ---------------------------------------------------------------------------
+
+/// Run `lory <args> --format json --max-tokens 50` on the standard fixture
+/// and parse stdout. The exit status is not checked: `review` exits 1 when
+/// it reports violations, which is not what this test is about.
+fn json_over_budget(repo: &FixtureRepo, args: &[&str]) -> serde_json::Value {
+    let output = Command::cargo_bin("lory")
+        .unwrap()
+        .current_dir(repo.path())
+        .args(args)
+        .args(["--format", "json", "--max-tokens", "50"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    serde_json::from_str(&stdout).unwrap_or_else(|e| {
+        panic!(
+            "`lory {}` printed invalid JSON ({e}):\n{stdout}",
+            args.join(" ")
+        )
+    })
+}
+
+#[test]
+fn json_output_over_token_budget_stays_valid_for_every_budgeted_command() {
+    let repo = FixtureRepo::new().expect("failed to create fixture repo");
+    for (args, list) in [
+        (&["constraints", "src"][..], "constraints"),
+        (&["rejected", "src"][..], "rejected"),
+        (&["directives", "src"][..], "directives"),
+        (&["coverage"][..], "covered"),
+        (&["review", "--base", "HEAD~20"][..], "findings"),
+    ] {
+        let parsed = json_over_budget(&repo, args);
+        assert!(
+            parsed["truncated"].is_object(),
+            "`lory {}` should exceed 50 tokens on the fixture and report the cut: {parsed}",
+            args.join(" ")
+        );
+        assert!(
+            parsed[list].is_array(),
+            "`lory {}` should keep its `{list}` list: {parsed}",
+            args.join(" ")
+        );
+    }
+}

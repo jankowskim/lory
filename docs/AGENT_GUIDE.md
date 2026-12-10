@@ -216,6 +216,17 @@ the budget. Use this when context window space is limited:
 lory context src/auth/ --max-tokens 2000
 ```
 
+With `--format json` the output stays valid JSON at any budget. Instead of
+cutting the text, lory drops trailing list entries and adds a `truncated`
+field naming each shortened list:
+
+```json
+"truncated": { "rejected": { "shown": 46, "total": 234 } }
+```
+
+The field is absent when nothing was dropped. Counts such as
+`violation_count` or `covered_files` always describe the full result.
+
 ## Output Formats
 
 Three formats are available via `--format`:

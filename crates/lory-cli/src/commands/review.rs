@@ -8,7 +8,7 @@ use lory_core::git::parser::GitParser;
 use lory_core::review::ReviewReport;
 
 use super::{CommandOutcome, Format};
-use crate::commands::format::{apply_token_budget, format_review_report};
+use crate::commands::format::format_review_report;
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
@@ -64,9 +64,10 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
     let report = lory_core::review::checker::run_review(&engine, &diff, &base_ref, &head_ref)?;
 
     // Format and print.
-    let output = format_review_report(&report, args.format);
-    let budgeted = apply_token_budget(output, args.max_tokens);
-    println!("{budgeted}");
+    println!(
+        "{}",
+        format_review_report(&report, args.format, args.max_tokens)
+    );
 
     // Findings are data, not errors — the review ran fine and reported
     // what it found. Signal the caller via CommandOutcome::Findings so

@@ -619,6 +619,13 @@ The budget algorithm:
 5. Include atoms until budget is exhausted.
 6. If budget allows, append a summary of omitted atoms.
 
+Commands that render first and trim afterwards (`constraints`, `rejected`,
+`directives`, `coverage`, `review`) cut human and compact output at a line
+boundary and append `... (output truncated to fit token budget)`. JSON is
+never cut as text. Trailing list entries are dropped until it fits, and a
+`truncated` object reports `{"<list>": {"shown": n, "total": m}}` for every
+shortened list. `review` gives findings the budget before `changed_files`.
+
 ### 7.3 Agent Output Formats
 
 ```

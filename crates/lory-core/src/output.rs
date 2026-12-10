@@ -112,6 +112,73 @@ pub fn apply_token_budget(output: String, max_tokens: u32) -> String {
     format!("{}{notice}", &output[..cut_point])
 }
 
+/// Render JSON output within a token budget without cutting through the
+/// JSON text (lory-3gto).
+///
+/// [`apply_token_budget`] cuts at a line boundary and appends a notice,
+/// which turns JSON into an unparseable fragment. JSON callers pass
+/// `render(cap)` instead: a complete document in which every list keeps at
+/// most `cap` items. `len` is the longest list's length, so `render(len)` is
+/// the full output. See [`largest_fitting_cap`] for how `cap` is chosen.
+pub fn fit_json_to_budget(max_tokens: u32, len: usize, render: impl Fn(usize) -> String) -> String {
+    largest_fitting_cap(max_tokens, len, render).1
+}
+
+/// The largest `cap` in `0..=len` whose `render(cap)` fits the token budget,
+/// with that rendering. Callers that fill one list before another use the
+/// returned cap to spend the remaining budget on the second list.
+///
+/// Found by binary search, which relies on the output growing with `cap`.
+/// If even `render(0)` exceeds the budget, `(0, render(0))` is returned
+/// anyway: valid JSON over budget is more useful to a parser than a
+/// fragment within it.
+pub fn largest_fitting_cap(
+    max_tokens: u32,
+    len: usize,
+    render: impl Fn(usize) -> String,
+) -> (usize, String) {
+    let max_bytes = (max_tokens.saturating_mul(CHARS_PER_TOKEN)) as usize;
+    let full = render(len);
+    if full.len() <= max_bytes {
+        return (len, full);
+    }
+    // Find the first cap that does not fit; `render(len)` is known not to.
+    // `best` holds the largest cap seen to fit so far, with its output.
+    let (mut lo, mut hi) = (0, len);
+    let mut best = None;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let out = render(mid);
+        if out.len() <= max_bytes {
+            best = Some((mid, out));
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    best.unwrap_or_else(|| (0, render(0)))
+}
+
+/// The `"truncated"` value for JSON whose lists were cut by
+/// [`fit_json_to_budget`]: `{"<list>": {"shown": n, "total": m}}` for every
+/// list given as `(name, shown, total)` with `shown < total`. Returns `None`
+/// when nothing was cut, so callers can omit the key and leave untruncated
+/// output unchanged.
+#[must_use]
+pub fn json_truncation(lists: &[(&str, usize, usize)]) -> Option<serde_json::Value> {
+    let cut: serde_json::Map<String, serde_json::Value> = lists
+        .iter()
+        .filter(|(_, shown, total)| shown < total)
+        .map(|(name, shown, total)| {
+            (
+                (*name).to_string(),
+                serde_json::json!({ "shown": shown, "total": total }),
+            )
+        })
+        .collect();
+    (!cut.is_empty()).then_some(serde_json::Value::Object(cut))
+}
+
 /// Find the largest byte index `<= pos` that is a char boundary.
 ///
 /// Equivalent to `str::floor_char_boundary` (stable in Rust 1.91+, but our
@@ -489,6 +556,77 @@ mod tests {
         let output = "日本語テスト".to_string();
         let result = apply_token_budget(output, 1);
         assert!(result.contains("truncated"));
+    }
+
+    // ── fit_json_to_budget / json_truncation (lory-3gto) ─────────────────
+
+    /// A JSON object whose `items` list holds the first `cap` of `n` items.
+    fn render_items(n: usize, cap: usize) -> String {
+        let items: Vec<String> = (0..n.min(cap)).map(|i| format!("item-{i:04}")).collect();
+        let mut obj = serde_json::json!({ "items": items });
+        if let Some(t) = json_truncation(&[("items", items.len(), n)]) {
+            obj["truncated"] = t;
+        }
+        serde_json::to_string_pretty(&obj).unwrap()
+    }
+
+    #[test]
+    fn fit_json_to_budget_returns_full_output_when_it_fits() {
+        let full = render_items(3, 3);
+        assert_eq!(
+            fit_json_to_budget(10_000, 3, |cap| render_items(3, cap)),
+            full
+        );
+        assert!(!full.contains("truncated"));
+    }
+
+    #[test]
+    fn fit_json_to_budget_keeps_the_largest_cap_that_fits() {
+        let max_tokens = 40; // 160 bytes
+        let max_bytes = (max_tokens * CHARS_PER_TOKEN) as usize;
+        let out = fit_json_to_budget(max_tokens, 100, |cap| render_items(100, cap));
+
+        let parsed: serde_json::Value = serde_json::from_str(&out).expect("must stay valid JSON");
+        assert!(out.len() <= max_bytes, "{} bytes > {max_bytes}", out.len());
+        let shown = parsed["items"].as_array().unwrap().len();
+        assert!(shown > 0, "some items fit into 160 bytes");
+        assert_eq!(
+            parsed["items"][0], "item-0000",
+            "items are dropped from the end"
+        );
+        assert_eq!(parsed["truncated"]["items"]["shown"], shown);
+        assert_eq!(parsed["truncated"]["items"]["total"], 100);
+        // One more item would not have fit.
+        assert!(render_items(100, shown + 1).len() > max_bytes);
+    }
+
+    #[test]
+    fn fit_json_to_budget_returns_valid_json_even_when_nothing_fits() {
+        let out = fit_json_to_budget(1, 50, |cap| render_items(50, cap));
+        let parsed: serde_json::Value = serde_json::from_str(&out).expect("must stay valid JSON");
+        assert_eq!(parsed["items"].as_array().unwrap().len(), 0);
+        assert_eq!(parsed["truncated"]["items"]["total"], 50);
+    }
+
+    #[test]
+    fn largest_fitting_cap_reports_the_cap_it_chose() {
+        let (cap, out) = largest_fitting_cap(40, 100, |cap| render_items(100, cap));
+        let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["items"].as_array().unwrap().len(), cap);
+        assert_eq!(
+            largest_fitting_cap(10_000, 3, |cap| render_items(3, cap)).0,
+            3
+        );
+        assert_eq!(largest_fitting_cap(1, 50, |cap| render_items(50, cap)).0, 0);
+    }
+
+    #[test]
+    fn json_truncation_lists_only_cut_lists() {
+        assert_eq!(json_truncation(&[("a", 3, 3), ("b", 0, 0)]), None);
+        assert_eq!(
+            json_truncation(&[("a", 3, 3), ("b", 2, 9)]),
+            Some(serde_json::json!({ "b": { "shown": 2, "total": 9 } }))
+        );
     }
 
     // ── Compact formatter tests ──────────────────────────────────────────

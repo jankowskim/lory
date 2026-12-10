@@ -5,7 +5,7 @@ use crate::commands::format::atoms::format_human_atom;
 use lory_core::LoryAtom;
 use lory_core::atom::{AtomSource, Author, Confidence, Rejection, Reversibility, ScopeRisk};
 use lory_core::index::store::ConstraintRecord;
-use lory_core::output::format_compact_atom;
+use lory_core::output::{apply_token_budget, format_compact_atom};
 use lory_core::query::engine::ConstraintResult;
 use lory_core::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
 use std::path::PathBuf;
@@ -187,7 +187,7 @@ fn format_review_report_human_contains_summary_and_findings() {
         violation_count: 1,
         warning_count: 0,
     };
-    let output = format_review_report(&report, Format::Human);
+    let output = format_review_report(&report, Format::Human, u32::MAX);
     assert!(output.contains("Review: 1 finding"));
     assert!(output.contains("1 violation"));
     assert!(output.contains("0 warnings"));
@@ -220,7 +220,7 @@ fn format_review_report_human_with_warning() {
         violation_count: 0,
         warning_count: 1,
     };
-    let output = format_review_report(&report, Format::Human);
+    let output = format_review_report(&report, Format::Human, u32::MAX);
     assert!(output.contains("⚠ WARNING"));
     assert!(output.contains("Directive: \"Error handling intentionally broad\""));
 }
@@ -240,7 +240,7 @@ fn format_constraints_human_shows_header_and_items() {
         is_stale: false,
     }];
     let paths = vec!["src/auth.rs".to_string()];
-    let output = format_constraints(&results, &paths, Format::Human);
+    let output = format_constraints(&results, &paths, Format::Human, u32::MAX);
     assert!(output.contains("Constraints for src/auth.rs"));
     assert!(output.contains("═"));
     assert!(output.contains("  • Auth service does not support introspection"));
@@ -262,7 +262,7 @@ fn format_constraints_human_marks_stale() {
         is_stale: true,
     }];
     let paths = vec!["src/old.rs".to_string()];
-    let output = format_constraints(&results, &paths, Format::Human);
+    let output = format_constraints(&results, &paths, Format::Human, u32::MAX);
     assert!(output.contains("[stale]"));
 }
 
@@ -396,7 +396,7 @@ fn format_review_compact_covers_all_finding_kinds() {
         warning_count: 1,
     };
 
-    let output = format_review_report(&report, Format::Compact);
+    let output = format_review_report(&report, Format::Compact, u32::MAX);
 
     assert!(output.contains("VIOLATION"), "expected VIOLATION label");
     assert!(output.contains("WARNING"), "expected WARNING label");
@@ -456,7 +456,7 @@ fn format_review_report_json_has_required_fields() {
         warning_count: 1,
     };
 
-    let output = format_review_report(&report, Format::Json);
+    let output = format_review_report(&report, Format::Json, u32::MAX);
     let parsed: serde_json::Value =
         serde_json::from_str(&output).expect("output must be valid JSON");
 
@@ -496,7 +496,7 @@ fn format_review_report_human_rejection_reimplemented() {
         warning_count: 0,
     };
 
-    let output = format_review_report(&report, Format::Human);
+    let output = format_review_report(&report, Format::Human, u32::MAX);
 
     assert!(
         output.contains("Rejected: \"Use polling\""),
@@ -512,4 +512,211 @@ fn format_review_report_human_rejection_reimplemented() {
     );
     assert!(output.contains("d4e5f6a"), "expected short commit hash");
     assert!(output.contains("Score: 0.78"), "expected match score");
+}
+
+// ── JSON within a token budget (lory-3gto) ───────────────────────
+
+use lory_core::index::store::{DirectiveRecord, RejectionRecord};
+use lory_core::query::engine::{CoverageReport, DirectiveResult, FileCoverage, RejectionResult};
+
+/// Bytes per token in lory's budget estimate (spec Section 7.2; mirrors the
+/// crate-private `lory_core::query::budget::CHARS_PER_TOKEN`).
+const CHARS_PER_TOKEN: u32 = 4;
+
+/// Parse `output` as JSON, failing with the output if it does not parse,
+/// and check that it fits `max_tokens`.
+fn parse_within_budget(output: &str, max_tokens: u32) -> serde_json::Value {
+    let parsed = serde_json::from_str(output)
+        .unwrap_or_else(|e| panic!("output must stay valid JSON ({e}):\n{output}"));
+    let max_bytes = (max_tokens * CHARS_PER_TOKEN) as usize;
+    assert!(
+        output.len() <= max_bytes,
+        "{} bytes > budget {max_bytes}",
+        output.len()
+    );
+    parsed
+}
+
+/// Check that `parsed[list]` holds a non-empty prefix of a `total`-item list
+/// and that `"truncated"` reports exactly that cut.
+fn assert_list_cut(parsed: &serde_json::Value, list: &str, total: usize) -> usize {
+    let shown = parsed[list].as_array().unwrap().len();
+    assert!(
+        shown > 0 && shown < total,
+        "{list}: {shown} of {total} shown"
+    );
+    assert_eq!(parsed["truncated"][list]["shown"], shown);
+    assert_eq!(parsed["truncated"][list]["total"], total);
+    shown
+}
+
+fn constraint_results(n: usize) -> Vec<ConstraintResult> {
+    (0..n)
+        .map(|i| ConstraintResult {
+            record: ConstraintRecord {
+                content: format!("Constraint number {i:03} about the auth service"),
+                commit_hash: format!("{i:040x}"),
+                timestamp: "2024-03-15T10:30:00+00:00".to_string(),
+                confidence: Some("high".to_string()),
+                content_hash: None,
+            },
+            is_stale: false,
+        })
+        .collect()
+}
+
+fn review_report(findings: usize, files: usize) -> ReviewReport {
+    ReviewReport {
+        base_ref: "main".to_string(),
+        head_ref: "HEAD".to_string(),
+        changed_files: (0..files).map(|i| format!("src/file{i:03}.rs")).collect(),
+        findings: (0..findings)
+            .map(|i| ReviewFinding {
+                kind: FindingKind::DirectiveRelevant {
+                    content: format!("Directive number {i:03}"),
+                    commit_hash: format!("{i:040x}"),
+                    timestamp: "2024-03-15T10:30:00+00:00".to_string(),
+                },
+                severity: ReviewSeverity::Warning,
+                diff_path: "src/file000.rs".to_string(),
+                match_score: 1.0,
+                explanation: format!("Directive {i:03} applies to modified file src/file000.rs"),
+            })
+            .collect(),
+        violation_count: 0,
+        warning_count: findings,
+    }
+}
+
+#[test]
+fn constraints_json_over_budget_drops_trailing_results_and_stays_valid() {
+    let results = constraint_results(100);
+    let paths = vec!["src/".to_string()];
+    let output = format_constraints(&results, &paths, Format::Json, 300);
+
+    let parsed = parse_within_budget(&output, 300);
+    assert_list_cut(&parsed, "constraints", 100);
+    assert_eq!(
+        parsed["constraints"][0]["content"], "Constraint number 000 about the auth service",
+        "results are dropped from the end"
+    );
+}
+
+#[test]
+fn constraints_json_within_budget_has_no_truncated_field() {
+    let results = constraint_results(3);
+    let paths = vec!["src/".to_string()];
+    let output = format_constraints(&results, &paths, Format::Json, u32::MAX);
+    let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(parsed["constraints"].as_array().unwrap().len(), 3);
+    assert!(parsed.get("truncated").is_none());
+}
+
+#[test]
+fn constraints_human_over_budget_keeps_text_truncation() {
+    let results = constraint_results(100);
+    let paths = vec!["src/".to_string()];
+    let output = format_constraints(&results, &paths, Format::Human, 50);
+    assert!(output.ends_with("... (output truncated to fit token budget)"));
+}
+
+#[test]
+fn rejections_json_over_budget_stays_valid() {
+    let results: Vec<RejectionResult> = (0..100)
+        .map(|i| RejectionResult {
+            record: RejectionRecord {
+                alternative: format!("Alternative {i:03}"),
+                reason: "too complex for what it buys".to_string(),
+                commit_hash: format!("{i:040x}"),
+                timestamp: "2024-03-15T10:30:00+00:00".to_string(),
+                content_hash: None,
+            },
+        })
+        .collect();
+    let output = format_rejections(&results, &["src/".to_string()], Format::Json, 300);
+    let parsed = parse_within_budget(&output, 300);
+    assert_list_cut(&parsed, "rejected", 100);
+}
+
+#[test]
+fn directives_json_over_budget_stays_valid() {
+    let results: Vec<DirectiveResult> = (0..100)
+        .map(|i| DirectiveResult {
+            record: DirectiveRecord {
+                content: format!("Directive {i:03}: keep the retry budget in sync"),
+                commit_hash: format!("{i:040x}"),
+                timestamp: "2024-03-15T10:30:00+00:00".to_string(),
+                content_hash: None,
+            },
+        })
+        .collect();
+    let output = format_directives(&results, &["src/".to_string()], Format::Json, 300);
+    let parsed = parse_within_budget(&output, 300);
+    assert_list_cut(&parsed, "directives", 100);
+}
+
+#[test]
+fn coverage_json_over_budget_stays_valid_and_keeps_counts() {
+    let report = CoverageReport {
+        covered: (0..100)
+            .map(|i| FileCoverage {
+                path: format!("src/file{i:03}.rs"),
+                atom_count: i,
+                latest_atom: lory_core::time::parse_rfc3339("2024-03-15T10:30:00Z").unwrap(),
+            })
+            .collect(),
+        uncovered: vec![],
+        total_files: 100,
+    };
+    let output = format_coverage(&report, Format::Json, 300);
+    let parsed = parse_within_budget(&output, 300);
+    assert_list_cut(&parsed, "covered", 100);
+    assert_eq!(
+        parsed["covered_files"], 100,
+        "counts describe the full report"
+    );
+    assert!(
+        parsed["truncated"].get("uncovered").is_none(),
+        "an empty list was not cut"
+    );
+}
+
+#[test]
+fn review_json_within_budget_is_byte_identical_to_the_report() {
+    // ReviewJson mirrors ReviewReport field for field, so untrimmed output
+    // keeps the report's key order (serde_json::Value would sort the keys).
+    let report = review_report(3, 2);
+    assert_eq!(
+        format_review_report(&report, Format::Json, u32::MAX),
+        crate::commands::json_pretty_or_error(&report)
+    );
+}
+
+#[test]
+fn review_json_spends_the_budget_on_findings_before_files() {
+    // All 3 findings fit, so only the file list is cut.
+    let report = review_report(3, 200);
+    let output = format_review_report(&report, Format::Json, 400);
+    let parsed = parse_within_budget(&output, 400);
+    assert_eq!(parsed["findings"].as_array().unwrap().len(), 3);
+    assert!(parsed["truncated"].get("findings").is_none());
+    assert_list_cut(&parsed, "changed_files", 200);
+    assert_eq!(parsed["warning_count"], 3);
+}
+
+#[test]
+fn review_json_over_budget_cuts_findings_and_stays_valid() {
+    let report = review_report(100, 200);
+    let output = format_review_report(&report, Format::Json, 600);
+    let parsed = parse_within_budget(&output, 600);
+    let shown = assert_list_cut(&parsed, "findings", 100);
+    assert_eq!(
+        parsed["findings"][shown - 1]["kind"]["DirectiveRelevant"]["content"],
+        format!("Directive number {:03}", shown - 1),
+        "findings are dropped from the end"
+    );
+    assert_eq!(
+        parsed["warning_count"], 100,
+        "counts describe the full report"
+    );
 }

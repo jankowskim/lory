@@ -28,9 +28,6 @@ pub use directives::format_directives;
 pub use rejections::format_rejections;
 pub use review::format_review_report;
 
-// Re-exports from lory-core::output
-pub use lory_core::output::apply_token_budget;
-
 use super::Format;
 
 /// Format the "no results" message for a given path.
