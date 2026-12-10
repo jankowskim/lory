@@ -43,7 +43,7 @@ Replace "linux-amd64" with your platform (e.g. macos-arm64, freebsd-amd64).
 
 ## Build from source
 
-Requires Rust 1.88+ and a C compiler (for libgit2 and SQLite).
+Requires Rust 1.89+ and a C compiler (for libgit2 and SQLite).
 
     git clone https://github.com/jankowskim/lory.git
     cd lory

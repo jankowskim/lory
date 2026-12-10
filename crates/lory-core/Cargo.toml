@@ -23,7 +23,7 @@ git2 = { version = "0.20", default-features = false }
 # Security patches to SQLite are only picked up when the rusqlite crate is
 # updated in Cargo.lock. Run `cargo update -p rusqlite` periodically or after
 # any SQLite advisory is published.
-rusqlite = { version = "0.39", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 # Serialization
 serde = { workspace = true }
 serde_json = { workspace = true }
