@@ -284,7 +284,7 @@ impl GitParser {
             .map_err(|_| super::GitError::CommitNotFound(commit_hash.to_string()))?;
 
         match self.repo.find_note(Some(super::LORY_NOTES_REF), oid) {
-            Ok(note) => Ok(note.message().map(String::from)),
+            Ok(note) => Ok(note.message().ok().map(String::from)),
             Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
             Err(e) => Err(super::GitError::Git2(e)),
         }
@@ -831,7 +831,7 @@ impl GitParser {
     /// Read note by OID directly (avoids re-parsing the hash string).
     fn read_note_by_oid(&self, oid: Oid) -> Result<Option<String>, super::GitError> {
         match self.repo.find_note(Some(super::LORY_NOTES_REF), oid) {
-            Ok(note) => Ok(note.message().map(String::from)),
+            Ok(note) => Ok(note.message().ok().map(String::from)),
             Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
             Err(e) => Err(super::GitError::Git2(e)),
         }

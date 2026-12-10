@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Security
 - Bundled SQLite updated via rusqlite 0.43 / libsqlite3-sys 0.40 (RUSTSEC-2026-0459, uninitialized page-cache read with crafted `-wal` files)
 - rmcp 3.13 fixes RUSTSEC-2026-0189 and RUSTSEC-2026-0462 (`lory-mcp` uses stdio only and was not exposed to the HTTP-client issue)
+- git2 upgraded to 0.21, clearing RUSTSEC-2026-0183 and RUSTSEC-2026-0184 (unsound `Remote::list` and buffer-blame signatures; lory calls neither API)
 
 ## [v0.1.1] — 2026-04-17
 
