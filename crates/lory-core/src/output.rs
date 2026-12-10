@@ -351,11 +351,22 @@ pub fn format_directives_compact(results: &[DirectiveResult]) -> String {
 pub fn format_review_compact(report: &crate::review::ReviewReport) -> String {
     use crate::review::{FindingKind, ReviewSeverity};
     let mut out = String::new();
-    let _ = writeln!(
+    let _ = write!(
         out,
         "Review: {} violations, {} warnings",
         report.violation_count, report.warning_count,
     );
+    // Say when the list is a prefix, so an agent does not mistake the
+    // capped findings for all of them (lory-ygj1).
+    if report.dropped_findings() > 0 {
+        let _ = write!(
+            out,
+            " (showing {} of {})",
+            report.findings.len(),
+            report.total_findings
+        );
+    }
+    out.push('\n');
 
     for finding in &report.findings {
         let severity = match finding.severity {
@@ -556,6 +567,49 @@ mod tests {
         let output = "日本語テスト".to_string();
         let result = apply_token_budget(output, 1);
         assert!(result.contains("truncated"));
+    }
+
+    // ── format_review_compact: cap visibility (lory-ygj1) ────────────────
+
+    fn review_with_one_finding(total_findings: usize) -> crate::review::ReviewReport {
+        use crate::review::{FindingKind, ReviewFinding, ReviewReport, ReviewSeverity};
+        ReviewReport {
+            base_ref: "main".to_string(),
+            head_ref: "HEAD".to_string(),
+            changed_files: vec!["src/lib.rs".to_string()],
+            findings: vec![ReviewFinding {
+                kind: FindingKind::DirectiveRelevant {
+                    content: "Keep the cache warm".to_string(),
+                    commit_hash: "a1b2c3d4e5f6789".to_string(),
+                    timestamp: "2024-03-15T10:30:00+00:00".to_string(),
+                },
+                severity: ReviewSeverity::Warning,
+                diff_path: "src/lib.rs".to_string(),
+                match_score: 1.0,
+                explanation: "Directive applies".to_string(),
+            }],
+            total_findings,
+            violation_count: 0,
+            warning_count: total_findings,
+        }
+    }
+
+    #[test]
+    fn review_compact_says_when_findings_were_dropped() {
+        let out = format_review_compact(&review_with_one_finding(120));
+        assert_eq!(
+            out.lines().next().unwrap(),
+            "Review: 0 violations, 120 warnings (showing 1 of 120)"
+        );
+    }
+
+    #[test]
+    fn review_compact_header_unchanged_when_nothing_was_dropped() {
+        let out = format_review_compact(&review_with_one_finding(1));
+        assert_eq!(
+            out.lines().next().unwrap(),
+            "Review: 0 violations, 1 warnings"
+        );
     }
 
     // ── fit_json_to_budget / json_truncation (lory-3gto) ─────────────────
@@ -917,6 +971,7 @@ mod tests {
                     explanation: "Directive applies to changed file".to_string(),
                 },
             ],
+            total_findings: 3,
             violation_count: 2,
             warning_count: 1,
         };
@@ -950,6 +1005,7 @@ mod tests {
             head_ref: "HEAD".to_string(),
             changed_files: vec![],
             findings: vec![],
+            total_findings: 0,
             violation_count: 0,
             warning_count: 0,
         };

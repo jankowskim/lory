@@ -219,21 +219,23 @@ pub fn run_review(
     }
 
     // Sort before capping so the output is byte-stable across runs
-    // (lory-ze0b, lory-z1vm).
+    // (lory-ze0b, lory-z1vm). Count before capping so the report can say
+    // how many findings exist beyond the ones it lists (lory-ygj1).
     findings.sort_by(compare_findings);
-    findings.truncate(MAX_FINDINGS);
-
+    let total_findings = findings.len();
     let violation_count = findings
         .iter()
         .filter(|f| f.severity == ReviewSeverity::Violation)
         .count();
-    let warning_count = findings.len() - violation_count;
+    let warning_count = total_findings - violation_count;
+    findings.truncate(MAX_FINDINGS);
 
     Ok(ReviewReport {
         base_ref: base_ref.to_string(),
         head_ref: head_ref.to_string(),
         changed_files,
         findings,
+        total_findings,
         violation_count,
         warning_count,
     })
@@ -913,6 +915,58 @@ mod tests {
                 &format!("Directive number {i:02} for every warned file")
             );
         }
+    }
+
+    #[test]
+    fn capped_report_counts_every_finding() {
+        let (engine, entries) = crowded_review();
+        let report = run_review(&engine, &diff_from(&entries), "base", "HEAD").unwrap();
+
+        let total = 20 * MAX_FINDINGS + 1; // 20 files × 50 directives + 1 violation
+        assert_eq!(report.findings.len(), MAX_FINDINGS);
+        assert_eq!(report.total_findings, total);
+        assert_eq!(report.violation_count, 1);
+        assert_eq!(report.warning_count, total - 1);
+        assert_eq!(report.dropped_findings(), total - MAX_FINDINGS);
+    }
+
+    #[test]
+    fn violation_count_includes_violations_beyond_the_cap() {
+        let files: Vec<String> = (0..60).map(|i| format!("src/auth{i:02}.rs")).collect();
+        let atom = TestAtomBuilder::new()
+            .commit_hash("hhh8888hhh8888")
+            .files(&files.iter().map(String::as_str).collect::<Vec<_>>())
+            .constraints(&["Token introspection is not supported"])
+            .days_ago(1)
+            .build();
+        let engine = engine_with_atoms(&[atom]);
+        let entries: Vec<(String, String)> = files
+            .into_iter()
+            .map(|f| {
+                (
+                    f,
+                    "fn token_introspection() { introspection_enabled = true }".to_string(),
+                )
+            })
+            .collect();
+
+        let report = run_review(&engine, &diff_from(&entries), "base", "HEAD").unwrap();
+        assert_eq!(report.findings.len(), MAX_FINDINGS);
+        assert_eq!(
+            report.violation_count, 60,
+            "counts the 10 violations past the cap"
+        );
+        assert_eq!(report.total_findings, 60);
+    }
+
+    #[test]
+    fn uncapped_report_total_equals_listed_findings() {
+        let (engine, _) = crowded_review();
+        let diff = diff_with(&[("src/w00.rs", "some change")]);
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert_eq!(report.findings.len(), MAX_FINDINGS);
+        assert_eq!(report.total_findings, MAX_FINDINGS);
+        assert_eq!(report.dropped_findings(), 0);
     }
 
     #[test]

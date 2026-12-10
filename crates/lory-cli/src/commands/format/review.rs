@@ -38,15 +38,17 @@ pub fn format_review_report(report: &ReviewReport, format: Format, max_tokens: u
 
 /// [`ReviewReport`] with its lists capped for the token budget.
 ///
-/// The fields mirror `ReviewReport` in the same order, so output that needs
-/// no trimming is byte-identical to serializing the report itself. Going
-/// through `serde_json::Value` instead would sort the keys alphabetically.
+/// The fields mirror `ReviewReport` in the same order, so a report that
+/// dropped nothing and needs no trimming is byte-identical to serializing
+/// the report itself. Going through `serde_json::Value` instead would sort
+/// the keys alphabetically.
 #[derive(Serialize)]
 struct ReviewJson<'a> {
     base_ref: &'a str,
     head_ref: &'a str,
     changed_files: &'a [String],
     findings: &'a [ReviewFinding],
+    total_findings: usize,
     violation_count: usize,
     warning_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -54,8 +56,10 @@ struct ReviewJson<'a> {
 }
 
 /// Render the report with at most `files_cap` changed files and
-/// `findings_cap` findings. The violation and warning counts stay those of
-/// the full report.
+/// `findings_cap` findings. The counts stay those of the full review.
+/// `truncated.findings.total` is `total_findings`, so findings dropped by
+/// review's own cap are reported the same way as those dropped for the
+/// token budget (lory-ygj1).
 fn format_review_json(report: &ReviewReport, files_cap: usize, findings_cap: usize) -> String {
     let changed_files = &report.changed_files[..files_cap.min(report.changed_files.len())];
     let findings = &report.findings[..findings_cap.min(report.findings.len())];
@@ -65,13 +69,14 @@ fn format_review_json(report: &ReviewReport, files_cap: usize, findings_cap: usi
             changed_files.len(),
             report.changed_files.len(),
         ),
-        ("findings", findings.len(), report.findings.len()),
+        ("findings", findings.len(), report.total_findings),
     ]);
     crate::commands::json_pretty_or_error(&ReviewJson {
         base_ref: &report.base_ref,
         head_ref: &report.head_ref,
         changed_files,
         findings,
+        total_findings: report.total_findings,
         violation_count: report.violation_count,
         warning_count: report.warning_count,
         truncated,
@@ -80,11 +85,23 @@ fn format_review_json(report: &ReviewReport, files_cap: usize, findings_cap: usi
 
 fn format_review_human(report: &ReviewReport) -> String {
     let mut out = String::new();
+    // When the cap dropped findings, say so in the header (lory-ygj1).
+    let shown = if report.dropped_findings() > 0 {
+        format!(
+            "{} of {} findings shown",
+            report.findings.len(),
+            report.total_findings
+        )
+    } else {
+        format!(
+            "{} finding{}",
+            report.findings.len(),
+            if report.findings.len() == 1 { "" } else { "s" }
+        )
+    };
     let _ = writeln!(
         out,
-        "Review: {} finding{} ({} violation{}, {} warning{})",
-        report.findings.len(),
-        if report.findings.len() == 1 { "" } else { "s" },
+        "Review: {shown} ({} violation{}, {} warning{})",
         report.violation_count,
         if report.violation_count == 1 { "" } else { "s" },
         report.warning_count,
@@ -149,6 +166,15 @@ fn format_review_human(report: &ReviewReport) -> String {
             }
         }
         out.push('\n');
+    }
+
+    let dropped = report.dropped_findings();
+    if dropped > 0 {
+        let _ = writeln!(
+            out,
+            "... {dropped} more finding{} not shown (most severe listed first)",
+            if dropped == 1 { "" } else { "s" }
+        );
     }
 
     out.trim_end().to_string()

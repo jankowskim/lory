@@ -184,6 +184,7 @@ fn format_review_report_human_contains_summary_and_findings() {
             match_score: 0.85,
             explanation: "constraint violated".to_string(),
         }],
+        total_findings: 1,
         violation_count: 1,
         warning_count: 0,
     };
@@ -217,6 +218,7 @@ fn format_review_report_human_with_warning() {
             match_score: 0.60,
             explanation: "directive relevant".to_string(),
         }],
+        total_findings: 1,
         violation_count: 0,
         warning_count: 1,
     };
@@ -392,6 +394,7 @@ fn format_review_compact_covers_all_finding_kinds() {
                 explanation: "directive applies".to_string(),
             },
         ],
+        total_findings: 3,
         violation_count: 2,
         warning_count: 1,
     };
@@ -452,6 +455,7 @@ fn format_review_report_json_has_required_fields() {
                 explanation: "directive relevant".to_string(),
             },
         ],
+        total_findings: 2,
         violation_count: 1,
         warning_count: 1,
     };
@@ -492,6 +496,7 @@ fn format_review_report_human_rejection_reimplemented() {
             match_score: 0.78,
             explanation: "reimplements rejected approach".to_string(),
         }],
+        total_findings: 1,
         violation_count: 1,
         warning_count: 0,
     };
@@ -583,6 +588,7 @@ fn review_report(findings: usize, files: usize) -> ReviewReport {
                 explanation: format!("Directive {i:03} applies to modified file src/file000.rs"),
             })
             .collect(),
+        total_findings: findings,
         violation_count: 0,
         warning_count: findings,
     }
@@ -719,4 +725,48 @@ fn review_json_over_budget_cuts_findings_and_stays_valid() {
         parsed["warning_count"], 100,
         "counts describe the full report"
     );
+}
+
+// ── Review cap visibility (lory-ygj1) ────────────────────────────
+
+/// `review_report(listed, files)` as if review's cap had dropped findings:
+/// `total` findings exist, of which the first `listed` are in the report.
+fn capped_review_report(listed: usize, total: usize) -> ReviewReport {
+    let mut report = review_report(listed, 2);
+    report.total_findings = total;
+    report.warning_count = total;
+    report
+}
+
+#[test]
+fn review_human_says_when_findings_were_dropped() {
+    let output = format_review_report(&capped_review_report(3, 120), Format::Human, u32::MAX);
+    assert!(
+        output.starts_with("Review: 3 of 120 findings shown (0 violations, 120 warnings)"),
+        "{output}"
+    );
+    assert!(
+        output.ends_with("... 117 more findings not shown (most severe listed first)"),
+        "{output}"
+    );
+}
+
+#[test]
+fn review_human_unchanged_when_nothing_was_dropped() {
+    let output = format_review_report(&review_report(3, 2), Format::Human, u32::MAX);
+    assert!(output.starts_with("Review: 3 findings (0 violations, 3 warnings)"));
+    assert!(!output.contains("not shown"));
+}
+
+#[test]
+fn review_json_reports_findings_dropped_by_the_cap() {
+    let output = format_review_report(&capped_review_report(3, 120), Format::Json, u32::MAX);
+    let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(parsed["findings"].as_array().unwrap().len(), 3);
+    assert_eq!(parsed["total_findings"], 120);
+    assert_eq!(parsed["warning_count"], 120);
+    // Same schema as a token-budget cut (lory-3gto).
+    assert_eq!(parsed["truncated"]["findings"]["shown"], 3);
+    assert_eq!(parsed["truncated"]["findings"]["total"], 120);
+    assert!(parsed["truncated"].get("changed_files").is_none());
 }
