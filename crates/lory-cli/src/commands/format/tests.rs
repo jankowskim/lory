@@ -14,9 +14,7 @@ use std::path::PathBuf;
 fn make_full_atom() -> LoryAtom {
     LoryAtom {
         commit_hash: "a1b2c3d4e5f6789".to_string(),
-        timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc),
+        timestamp: lory_core::time::parse_rfc3339("2024-03-15T10:30:00Z").unwrap(),
         author: Author {
             name: "Alice".to_string(),
             email: "alice@example.com".to_string(),
@@ -99,9 +97,7 @@ fn format_human_atom_contains_metadata_line() {
 fn format_human_atom_omits_empty_sections() {
     let atom = LoryAtom {
         commit_hash: "a1b2c3d4e5f6789".to_string(),
-        timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc),
+        timestamp: lory_core::time::parse_rfc3339("2024-03-15T10:30:00Z").unwrap(),
         author: Author {
             name: "Alice".to_string(),
             email: "alice@example.com".to_string(),

@@ -125,15 +125,15 @@ proptest! {
         prop_assert!(result.len() <= s.len(), "short_hash exceeded input length");
     }
 
-    /// Every valid RFC3339 date-only string produced by chrono parses successfully.
+    /// Every valid RFC3339 date-only string parses back to the same date.
     #[test]
     fn rfc3339_dates_round_trip(
-        year in 1970i32..=2100,
-        month in 1u32..=12,
-        day in 1u32..=28,
+        year in 1970i16..=2100,
+        month in 1i8..=12,
+        day in 1i8..=28,
     ) {
-        let date = chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap();
-        let s = date.format("%Y-%m-%d").to_string();
+        let date = lory_core::time::Date::new(year, month, day).unwrap();
+        let s = format!("{year:04}-{month:02}-{day:02}");
         let parsed = lory_core::date::parse_date(&s);
         prop_assert!(parsed.is_ok(), "failed to parse {s}");
         prop_assert_eq!(parsed.unwrap(), date);

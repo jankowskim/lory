@@ -158,7 +158,7 @@ fn validate_query_prelude(
     path: &str,
     max_tokens: Option<u32>,
     since: Option<&str>,
-) -> Result<Option<chrono::DateTime<chrono::Utc>>, McpError> {
+) -> Result<Option<lory_core::time::Timestamp>, McpError> {
     validate_path(path)?;
     if path.trim().is_empty() {
         return Err(McpError::invalid_params("path must not be empty", None));

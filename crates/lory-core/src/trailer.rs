@@ -421,7 +421,7 @@ fn extract_body(lines: &[&str], body_end: usize) -> Option<String> {
 pub fn message_to_atom(
     message: &str,
     commit_hash: &str,
-    timestamp: chrono::DateTime<chrono::Utc>,
+    timestamp: crate::time::Timestamp,
     author: Author,
     files_changed: Vec<std::path::PathBuf>,
     source: AtomSource,
@@ -467,8 +467,6 @@ pub fn message_to_atom(
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-
-    use chrono::Utc;
 
     use super::*;
     use crate::atom::{AtomSource, Author};
@@ -537,10 +535,8 @@ Tested: Unit tests for edge cases";
         }
     }
 
-    fn test_timestamp() -> chrono::DateTime<Utc> {
-        chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
+    fn test_timestamp() -> crate::time::Timestamp {
+        crate::time::parse_rfc3339("2024-03-15T10:30:00Z").unwrap()
     }
 
     // ── parse_trailers ──────────────────────────────────────────────

@@ -22,7 +22,7 @@
 
 use tracing::warn;
 
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 
 use crate::atom::LoryAtom;
 use crate::config::StaleConfig;
@@ -46,7 +46,7 @@ pub fn detect_stale<'a>(
 ) -> Vec<StaleFinding<'a>> {
     let repo = parser.repo();
     let mut findings = Vec::new();
-    let now = Utc::now();
+    let now = crate::time::now();
 
     // Pre-sort atoms by timestamp ascending so we can slice for newer atoms
     // instead of filtering (O(N log N) sort + O(N) slices vs O(N²) filters).
@@ -164,9 +164,8 @@ pub fn detect_stale<'a>(
 
 /// Compute the number of whole days since the atom's commit timestamp.
 /// Returns 0 for future timestamps.
-fn days_since(atom: &LoryAtom, now: DateTime<Utc>) -> u64 {
-    let duration = now.signed_duration_since(atom.timestamp);
-    let days = duration.num_days();
+fn days_since(atom: &LoryAtom, now: Timestamp) -> u64 {
+    let days = crate::time::days_between(atom.timestamp, now);
     if days < 0 { 0 } else { days as u64 }
 }
 
@@ -175,7 +174,7 @@ fn days_since(atom: &LoryAtom, now: DateTime<Utc>) -> u64 {
 /// See spec Section 10.1 — Time-Based Staleness.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
-pub(crate) fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: DateTime<Utc>) -> f64 {
+pub(crate) fn time_based_score(atom: &LoryAtom, threshold_days: u64, now: Timestamp) -> f64 {
     if threshold_days == 0 {
         return 1.0;
     }
@@ -423,62 +422,62 @@ mod tests {
     //
     // FLAKINESS WINDOW NOTE (lory-smyv)
     //
-    // These tests call `Utc::now()` directly rather than injecting a clock.
+    // These tests call `crate::time::now()` directly rather than injecting a clock.
     // That is intentional — the risk window is narrow because
     // `TestAtomBuilder::days_ago(N)` constructs timestamps relative to the
     // same wall clock each test will read, and the tests never compare
     // against a constant timestamp. A test is flaky only if the monotonic
     // clock crosses an assertion boundary *between* the
     // `make_atom(N).build()` call (which captures `now - N days`) and the
-    // `time_based_score(atom, threshold, Utc::now())` call immediately
+    // `time_based_score(atom, threshold, crate::time::now())` call immediately
     // below it. That gap is microseconds, well under the one-day
     // resolution of the staleness score. We accept the sub-second window
     // rather than add clock-injection plumbing for negligible benefit.
     //
     // If these tests ever flake, the fix is to capture `let now =
-    // Utc::now();` once and pass it to both `days_ago(...)` (via a new
+    // crate::time::now();` once and pass it to both `days_ago(...)` (via a new
     // `at(now)` helper) and `time_based_score(...)` — not to add a full
     // clock trait. Filing a new bead is preferred to piecemeal changes.
 
     #[test]
     fn time_based_old_constraint_flagged() {
         let atom = make_atom(200, "aaa1111aaa1111");
-        let score = time_based_score(&atom, 180, Utc::now());
+        let score = time_based_score(&atom, 180, crate::time::now());
         assert!((score - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn time_based_recent_constraint_not_flagged() {
         let atom = make_atom(30, "bbb2222bbb2222");
-        let score = time_based_score(&atom, 180, Utc::now());
+        let score = time_based_score(&atom, 180, crate::time::now());
         assert!(score > 0.1 && score < 0.25, "score was {score}");
     }
 
     #[test]
     fn time_based_exactly_at_threshold() {
         let atom = make_atom(180, "ccc3333ccc3333");
-        let score = time_based_score(&atom, 180, Utc::now());
+        let score = time_based_score(&atom, 180, crate::time::now());
         assert!((score - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn time_based_future_atom_returns_zero() {
         let atom = make_atom(-10, "ddd4444ddd4444");
-        let score = time_based_score(&atom, 180, Utc::now());
+        let score = time_based_score(&atom, 180, crate::time::now());
         assert!((score - 0.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn time_based_zero_threshold_everything_stale() {
         let atom = make_atom(1, "eee5555eee5555");
-        let score = time_based_score(&atom, 0, Utc::now());
+        let score = time_based_score(&atom, 0, crate::time::now());
         assert!((score - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]
     fn time_based_huge_threshold_near_zero() {
         let atom = make_atom(365, "fff6666fff6666");
-        let score = time_based_score(&atom, u64::MAX, Utc::now());
+        let score = time_based_score(&atom, u64::MAX, crate::time::now());
         assert!(score < 0.001, "score was {score}");
     }
 

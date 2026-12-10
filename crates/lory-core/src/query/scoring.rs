@@ -54,12 +54,11 @@ use crate::config::ScoringWeights;
 pub fn score_atom(
     atom: &LoryAtom,
     query_paths: &[String],
-    now: chrono::DateTime<chrono::Utc>,
+    now: crate::time::Timestamp,
     weights: &ScoringWeights,
 ) -> f64 {
-    let duration = now.signed_duration_since(atom.timestamp);
     #[allow(clippy::cast_precision_loss)] // days-level precision is fine for scoring
-    let days_old = duration.num_seconds() as f64 / 86400.0;
+    let days_old = crate::time::seconds_between(atom.timestamp, now) as f64 / 86400.0;
 
     let staleness = staleness_score(days_old);
 
@@ -223,16 +222,15 @@ mod tests {
     use super::*;
     use crate::atom::{Confidence, Reversibility, ScopeRisk};
     use crate::test_fixtures::TestAtomBuilder;
-    use chrono::{TimeZone, Utc};
 
     // ── Helpers ──────────────────────────────────────────────────────
 
-    fn now() -> chrono::DateTime<chrono::Utc> {
-        Utc.with_ymd_and_hms(2024, 6, 15, 12, 0, 0).unwrap()
+    fn now() -> crate::time::Timestamp {
+        crate::time::parse_rfc3339("2024-06-15T12:00:00Z").unwrap()
     }
 
     fn atom_with_files(files: &[&str], days_ago: i64) -> LoryAtom {
-        let ts = now() - chrono::Duration::days(days_ago);
+        let ts = now() - crate::time::SignedDuration::from_hours(days_ago * 24);
         TestAtomBuilder::new()
             .files(files)
             .timestamp(ts)

@@ -33,7 +33,7 @@ pub(crate) const DEFAULT_COMPACTION_THRESHOLD: f64 = 0.7;
 #[must_use]
 pub(crate) fn compact_summary(atom: &LoryAtom) -> String {
     let short_hash = short_hash(&atom.commit_hash, 7);
-    let date = atom.timestamp.format("%Y-%m-%d");
+    let date = crate::time::format_date(atom.timestamp);
     let c = atom.constraints.len();
     let r = atom.rejected.len();
     let d = atom.directives.len();

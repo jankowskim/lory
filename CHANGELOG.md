@@ -10,12 +10,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - MSRV raised from 1.88 to 1.89 (required by rusqlite 0.41+, which carries the SQLite fix below)
 - `lory-mcp` upgraded from rmcp 1.3 to rmcp 3.13
 - `lory-mcp` now reports malformed tool arguments (e.g. an unknown `confidence` value) as an in-band tool error (`isError: true`) instead of a JSON-RPC error, so the calling model can see and correct them
+- Dates and timestamps use jiff instead of chrono. `lory-core` public types that carried `chrono::DateTime<Utc>` / `chrono::NaiveDate` (e.g. `LoryAtom::timestamp`, `QueryOpts::since`, `date::parse_since`, `date::parse_date`) now carry `jiff::Timestamp` / `jiff::civil::Date`, re-exported from the new `lory_core::time` module. Every timestamp string lory writes (`index.db`, JSON/JSONL, text output) is unchanged, and existing index databases are read as before
+- `--since` no longer accepts ISO 8601 expanded years with a sign and more than four digits (e.g. `+002024-03-15`). `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS` and the natural-language forms are unchanged
+
+### Fixed
+- `lory stale --older-than-days` with a very large value (e.g. `4000000000`) panicked with a date overflow; it now reports no findings, since no commit is older than the earliest representable date
 
 ### Security
 - Bundled SQLite updated via rusqlite 0.43 / libsqlite3-sys 0.40 (RUSTSEC-2026-0459, uninitialized page-cache read with crafted `-wal` files)
 - rmcp 3.13 fixes RUSTSEC-2026-0189 and RUSTSEC-2026-0462 (`lory-mcp` uses stdio only and was not exposed to the HTTP-client issue)
 - Lockfile refresh resolves 21 further advisories in transitive dependencies (quinn-proto, quinn-udp, rustls, rustls-webpki, serde_json, url, libz-sys, webpki-root-certs)
 - git2 upgraded to 0.21, clearing RUSTSEC-2026-0183 and RUSTSEC-2026-0184 (unsound `Remote::list` and buffer-blame signatures; lory calls neither API)
+- chrono removed from the dependency tree (RUSTSEC-2026-0543, unmaintained), including rmcp's optional `chrono` feature; the temporary `deny.toml` ignore is gone
 
 ## [v0.1.1] — 2026-04-17
 

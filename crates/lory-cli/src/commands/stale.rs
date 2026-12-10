@@ -64,7 +64,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
         // We already loaded atoms, so build the StaleAtomSet manually here
         // since we pre-merged multiple paths.
         let atoms = if let Some(days) = args.older_than_days {
-            let cutoff = chrono::Utc::now() - chrono::Duration::days(i64::from(days));
+            let cutoff = lory_core::time::days_before(lory_core::time::now(), u64::from(days));
             all.into_iter().filter(|a| a.timestamp < cutoff).collect()
         } else {
             all
@@ -126,7 +126,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
 
 fn format_finding_human(out: &mut String, f: &lory_core::stale::StaleFinding<'_>) {
     let short_hash = short_hash(&f.atom.commit_hash, 7);
-    let date = f.atom.timestamp.format("%Y-%m-%d");
+    let date = lory_core::time::format_date(f.atom.timestamp);
 
     let label = match &f.reason {
         lory_core::stale::StaleReason::Contradicted { .. } => "CONTRADICTED",
@@ -209,9 +209,7 @@ mod tests {
     fn format_finding_shows_contradicted_label() {
         let atom = lory_core::atom::LoryAtom {
             commit_hash: "aabbccdd11223344".to_string(),
-            timestamp: chrono::DateTime::parse_from_rfc3339("2024-06-15T00:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            timestamp: lory_core::time::parse_rfc3339("2024-06-15T00:00:00Z").unwrap(),
             author: lory_core::atom::Author {
                 name: "Test".to_string(),
                 email: "test@test.com".to_string(),
@@ -258,9 +256,7 @@ mod tests {
     fn format_finding_shows_stale_label_for_time_based() {
         let atom = lory_core::atom::LoryAtom {
             commit_hash: "1234567890abcdef".to_string(),
-            timestamp: chrono::DateTime::parse_from_rfc3339("2023-01-01T00:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
+            timestamp: lory_core::time::parse_rfc3339("2023-01-01T00:00:00Z").unwrap(),
             author: lory_core::atom::Author {
                 name: "Test".to_string(),
                 email: "test@test.com".to_string(),

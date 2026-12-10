@@ -47,7 +47,7 @@ fn format_coverage_json(report: &CoverageReport) -> String {
             serde_json::json!({
                 "path": fc.path,
                 "atom_count": fc.atom_count,
-                "latest_atom": fc.latest_atom.to_rfc3339(),
+                "latest_atom": lory_core::time::to_rfc3339(fc.latest_atom),
             })
         })
         .collect();
@@ -70,7 +70,7 @@ fn format_coverage_compact(report: &CoverageReport) -> String {
         report.total_files
     );
     for fc in &report.covered {
-        let date = fc.latest_atom.format("%Y-%m-%d");
+        let date = lory_core::time::format_date(fc.latest_atom);
         let _ = writeln!(
             out,
             "  {} {} atoms (latest: {date})",

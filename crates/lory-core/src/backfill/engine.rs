@@ -6,7 +6,6 @@
 
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
 use tracing::warn;
 
 use crate::atom::{AtomSource, LoryAtom};
@@ -65,7 +64,7 @@ pub struct BackfillResult {
 #[derive(Debug, Clone)]
 pub struct BackfillCandidate {
     pub commit_hash: String,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: crate::time::Timestamp,
     pub author: String,
     pub message_summary: String,
     pub diff_lines: usize,
@@ -397,7 +396,7 @@ async fn call_with_retry<P: LlmProvider>(
                 &candidate.commit_hash,
                 &candidate.message_summary,
                 diff,
-                &candidate.timestamp.to_rfc3339(),
+                &crate::time::to_rfc3339(candidate.timestamp),
                 &candidate.author,
             )
             .await
@@ -500,9 +499,8 @@ mod tests {
             match responses.get(commit_hash) {
                 Some(Ok(response_text)) => {
                     let trailers = prompt::parse_llm_response(response_text);
-                    let ts = chrono::DateTime::parse_from_rfc3339(timestamp)
-                        .map(|dt| dt.with_timezone(&chrono::Utc))
-                        .unwrap_or_else(|_| chrono::Utc::now());
+                    let ts = crate::time::parse_rfc3339(timestamp)
+                        .unwrap_or_else(|_| crate::time::now());
                     let author_parts: Vec<&str> = author.splitn(2, " <").collect();
                     let author_struct = Author {
                         name: author_parts.first().unwrap_or(&"").to_string(),
@@ -937,9 +935,7 @@ mod tests {
 
             let response_text = "Constraint: Generated after retry\nConfidence: medium";
             let trailers = prompt::parse_llm_response(response_text);
-            let ts = chrono::DateTime::parse_from_rfc3339(timestamp)
-                .map(|dt| dt.with_timezone(&chrono::Utc))
-                .unwrap_or_else(|_| chrono::Utc::now());
+            let ts = crate::time::parse_rfc3339(timestamp).unwrap_or_else(|_| crate::time::now());
             let author_parts: Vec<&str> = author.splitn(2, " <").collect();
             let author_struct = Author {
                 name: author_parts.first().unwrap_or(&"").to_string(),
@@ -1185,9 +1181,7 @@ mod tests {
                 });
             }
             let trailers = prompt::parse_llm_response("Constraint: OK\nConfidence: low");
-            let ts = chrono::DateTime::parse_from_rfc3339(timestamp)
-                .map(|dt| dt.with_timezone(&chrono::Utc))
-                .unwrap_or_else(|_| chrono::Utc::now());
+            let ts = crate::time::parse_rfc3339(timestamp).unwrap_or_else(|_| crate::time::now());
             let author_struct = Author {
                 name: author.split(" <").next().unwrap_or("").to_string(),
                 email: String::new(),

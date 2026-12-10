@@ -89,7 +89,7 @@ impl IndexSync {
         // Mark scan as in-progress so recovery can detect incomplete scans.
         self.store.update_sync_state(&SyncState {
             last_commit: SCAN_IN_PROGRESS_MARKER.to_string(),
-            last_sync: chrono::Utc::now().to_rfc3339(),
+            last_sync: crate::time::to_rfc3339(crate::time::now()),
             total_atoms: 0,
         })?;
 
@@ -115,7 +115,7 @@ impl IndexSync {
         let total_atoms = self.store.atom_count()?;
         self.store.update_sync_state(&SyncState {
             last_commit: head_commit.clone(),
-            last_sync: chrono::Utc::now().to_rfc3339(),
+            last_sync: crate::time::to_rfc3339(crate::time::now()),
             total_atoms,
         })?;
 
@@ -181,7 +181,7 @@ impl IndexSync {
             &atoms,
             &SyncState {
                 last_commit: head_commit.clone(),
-                last_sync: chrono::Utc::now().to_rfc3339(),
+                last_sync: crate::time::to_rfc3339(crate::time::now()),
                 total_atoms: total_estimate,
             },
         )?;
@@ -190,7 +190,7 @@ impl IndexSync {
         if total_atoms != total_estimate {
             self.store.update_sync_state(&SyncState {
                 last_commit: head_commit.clone(),
-                last_sync: chrono::Utc::now().to_rfc3339(),
+                last_sync: crate::time::to_rfc3339(crate::time::now()),
                 total_atoms,
             })?;
         }

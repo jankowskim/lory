@@ -79,7 +79,7 @@ pub(crate) fn ensure_lory_ready(
 /// (supports ISO 8601 and natural language like "yesterday", "2 weeks ago").
 pub(crate) fn parse_since(
     since: &Option<String>,
-) -> Result<Option<chrono::DateTime<chrono::Utc>>, lory_core::LoryError> {
+) -> Result<Option<lory_core::time::Timestamp>, lory_core::LoryError> {
     Ok(lory_core::date::parse_since(since.as_deref())?)
 }
 
@@ -256,8 +256,8 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            result.date_naive(),
-            chrono::NaiveDate::from_ymd_opt(2024, 3, 15).unwrap()
+            lory_core::time::utc_date(result),
+            jiff::civil::date(2024, 3, 15)
         );
     }
 
@@ -266,8 +266,11 @@ mod tests {
         let result = parse_since(&Some("yesterday".to_string()))
             .unwrap()
             .unwrap();
-        let today = chrono::Utc::now().date_naive();
-        assert_eq!(result.date_naive(), today - chrono::Duration::days(1));
+        let today = lory_core::time::today_utc();
+        assert_eq!(
+            lory_core::time::utc_date(result),
+            today.yesterday().unwrap()
+        );
     }
 
     #[test]

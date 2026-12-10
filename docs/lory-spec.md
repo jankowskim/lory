@@ -68,7 +68,7 @@ Lory is a Rust-based CLI tool and optional MCP server that:
 | MCP server | `rmcp` + `tokio` | Rust MCP SDK with async runtime |
 | MCP protocol | `rmcp` | Rust MCP SDK |
 | HTTP client | `reqwest` | For LLM API calls (backfill) |
-| Date/time | `chrono` | Timestamp handling |
+| Date/time | `jiff` | Timestamp handling (UTC only, no tz database) |
 | Logging | `tracing` | Structured logging with spans |
 | Testing | built-in + `tempfile` + `assert_cmd` | Unit + integration + CLI tests |
 
@@ -176,7 +176,7 @@ lory/
 ### 2.2 Dependency Flow
 
 ```
-lory-cli ──→ lory-core ──→ git2, rusqlite, serde, chrono, reqwest
+lory-cli ──→ lory-core ──→ git2, rusqlite, serde, jiff, reqwest
 lory-mcp ──→ lory-core ──→ (same)
              + rmcp, tokio
 ```
@@ -204,7 +204,7 @@ The fundamental unit of institutional knowledge. Every query, index operation, a
 revolves around this struct.
 
 ```rust
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::path::PathBuf;
 use serde::{Serialize, Deserialize};
 
@@ -214,7 +214,7 @@ pub struct LoryAtom {
     pub commit_hash: String,
 
     /// Commit timestamp
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 
     /// Author name and email
     pub author: Author,

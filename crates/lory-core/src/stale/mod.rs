@@ -112,17 +112,19 @@ pub fn load_atoms_for_stale(
         None => store.all_atoms(Some(max_atoms))?,
     };
 
-    // Apply older-than-days pre-filter. `days` is `u64` but
-    // `chrono::Duration::days` wants `i64`. Validate inside this function
-    // rather than relying on callers to never pass a value >= 2^63 — one
-    // wrap-around would silently produce a cutoff far in the future and
-    // treat every atom as stale (lory-xh1z).
+    // Apply older-than-days pre-filter. Reject values >= 2^63 explicitly
+    // rather than relying on callers: a wrap-around would silently produce a
+    // cutoff far in the future and treat every atom as stale (lory-xh1z).
+    // Smaller values that still reach past the representable range saturate
+    // in `days_before` instead of panicking (lory-sdhz).
     let atoms = if let Some(days) = older_than_days {
-        let days_i64 = i64::try_from(days).map_err(|_| IndexError::SyncError {
-            operation: "load_atoms_for_stale",
-            details: format!("older_than_days too large: {days}"),
-        })?;
-        let cutoff = chrono::Utc::now() - chrono::Duration::days(days_i64);
+        if i64::try_from(days).is_err() {
+            return Err(IndexError::SyncError {
+                operation: "load_atoms_for_stale",
+                details: format!("older_than_days too large: {days}"),
+            });
+        }
+        let cutoff = crate::time::days_before(crate::time::now(), days);
         atoms.into_iter().filter(|a| a.timestamp < cutoff).collect()
     } else {
         atoms
@@ -211,7 +213,7 @@ impl<'a> From<&StaleFinding<'a>> for StaleFindingOutput {
     fn from(f: &StaleFinding<'a>) -> Self {
         StaleFindingOutput {
             commit_hash: f.atom.commit_hash.clone(),
-            timestamp: f.atom.timestamp.to_rfc3339(),
+            timestamp: crate::time::to_rfc3339(f.atom.timestamp),
             intent: f.atom.intent.clone(),
             score: f.score,
             reason: match &f.reason {

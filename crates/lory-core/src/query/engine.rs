@@ -139,7 +139,7 @@ impl QueryEngine {
     ///
     /// Returns [`IndexError`] if the underlying SQLite query fails.
     pub fn context(&self, path: &str, opts: &QueryOpts) -> Result<QueryResult, IndexError> {
-        let now = chrono::Utc::now();
+        let now = crate::time::now();
         // NOTE: Single-element Vec allocation per request is intentional for API
         // consistency — score_atom() accepts a slice to support multi-path queries.
         // The overhead is negligible (~32 bytes + one String clone).
@@ -221,9 +221,9 @@ impl QueryEngine {
         {
             let compaction_threshold = super::compact::DEFAULT_COMPACTION_THRESHOLD;
             for sa in &mut scored {
-                let duration = now.signed_duration_since(sa.atom.timestamp);
                 #[allow(clippy::cast_precision_loss)]
-                let days_old = duration.num_seconds() as f64 / 86400.0;
+                let days_old =
+                    crate::time::seconds_between(sa.atom.timestamp, now) as f64 / 86400.0;
                 let staleness = super::scoring::staleness_score(days_old);
                 if super::compact::should_compact(staleness, compaction_threshold) {
                     super::compact::compact_atom_in_place(&mut sa.atom);
@@ -270,7 +270,7 @@ impl QueryEngine {
         &self,
         path: &str,
         include_stale: bool,
-        since: Option<chrono::DateTime<chrono::Utc>>,
+        since: Option<crate::time::Timestamp>,
     ) -> Result<Vec<ConstraintResult>, IndexError> {
         self.constraints_batch(&[path], include_stale, since)
     }
@@ -284,7 +284,7 @@ impl QueryEngine {
         &self,
         path: &str,
         keyword: Option<&str>,
-        since: Option<chrono::DateTime<chrono::Utc>>,
+        since: Option<crate::time::Timestamp>,
     ) -> Result<Vec<RejectionResult>, IndexError> {
         self.rejected_batch(&[path], keyword, since)
     }
@@ -296,7 +296,7 @@ impl QueryEngine {
     pub fn directives(
         &self,
         path: &str,
-        since: Option<chrono::DateTime<chrono::Utc>>,
+        since: Option<crate::time::Timestamp>,
     ) -> Result<Vec<DirectiveResult>, IndexError> {
         self.directives_batch(&[path], since)
     }
@@ -308,11 +308,11 @@ impl QueryEngine {
         &self,
         paths: &[&str],
         include_stale: bool,
-        since: Option<chrono::DateTime<chrono::Utc>>,
+        since: Option<crate::time::Timestamp>,
     ) -> Result<Vec<ConstraintResult>, IndexError> {
         let records = self.store.query_constraints_batch(paths)?;
         let threshold_days = self.config.stale.staleness_threshold_days;
-        let now = chrono::Utc::now();
+        let now = crate::time::now();
 
         let results = records
             .into_iter()
@@ -332,7 +332,7 @@ impl QueryEngine {
         &self,
         paths: &[&str],
         keyword: Option<&str>,
-        since: Option<chrono::DateTime<chrono::Utc>>,
+        since: Option<crate::time::Timestamp>,
     ) -> Result<Vec<RejectionResult>, IndexError> {
         let records = self.store.query_rejections_batch(paths)?;
 
@@ -358,7 +358,7 @@ impl QueryEngine {
     pub fn directives_batch(
         &self,
         paths: &[&str],
-        since: Option<chrono::DateTime<chrono::Utc>>,
+        since: Option<crate::time::Timestamp>,
     ) -> Result<Vec<DirectiveResult>, IndexError> {
         let records = self.store.query_directives_batch(paths)?;
         Ok(records
@@ -379,7 +379,7 @@ impl QueryEngine {
     ) -> Result<HashMap<String, Vec<ConstraintResult>>, IndexError> {
         let rows = self.store.query_constraints_batch_grouped(paths)?;
         let threshold_days = self.config.stale.staleness_threshold_days;
-        let now = chrono::Utc::now();
+        let now = crate::time::now();
 
         let mut map: HashMap<String, Vec<ConstraintResult>> = HashMap::new();
         for (file_path, record) in rows {
@@ -452,11 +452,10 @@ impl QueryEngine {
         let covered: Vec<FileCoverage> = rows
             .into_iter()
             .map(|row| {
-                let latest = chrono::DateTime::parse_from_rfc3339(&row.latest_timestamp)
-                    .map(|dt| dt.with_timezone(&chrono::Utc))
+                let latest = crate::time::parse_rfc3339(&row.latest_timestamp)
                     .unwrap_or_else(|_| {
                         tracing::warn!(ts = %row.latest_timestamp, "invalid timestamp in coverage row, using epoch");
-                        chrono::DateTime::UNIX_EPOCH
+                        crate::time::Timestamp::UNIX_EPOCH
                     });
                 FileCoverage {
                     path: row.file_path,
@@ -533,26 +532,21 @@ impl QueryEngine {
 /// previously inlined the same closure three times, which meant any
 /// change to the fallback policy had to be replicated everywhere and the
 /// compiler could not warn on drift.
-fn passes_since_filter(timestamp: &str, since: Option<chrono::DateTime<chrono::Utc>>) -> bool {
+fn passes_since_filter(timestamp: &str, since: Option<crate::time::Timestamp>) -> bool {
     let Some(since) = since else {
         return true;
     };
-    chrono::DateTime::parse_from_rfc3339(timestamp)
+    crate::time::parse_rfc3339(timestamp)
         .map(|t| t >= since)
         .unwrap_or(true)
 }
 
 /// Check if an RFC 3339 timestamp string is older than `threshold_days`.
-fn is_timestamp_stale(
-    timestamp: &str,
-    now: chrono::DateTime<chrono::Utc>,
-    threshold_days: u64,
-) -> bool {
-    let Ok(ts) = chrono::DateTime::parse_from_rfc3339(timestamp) else {
+fn is_timestamp_stale(timestamp: &str, now: crate::time::Timestamp, threshold_days: u64) -> bool {
+    let Ok(ts) = crate::time::parse_rfc3339(timestamp) else {
         return true; // unparseable = treat as stale (fail-safe)
     };
-    let age = now.signed_duration_since(ts.with_timezone(&chrono::Utc));
-    age.num_days() > i64::try_from(threshold_days).unwrap_or(i64::MAX)
+    crate::time::days_between(ts, now) > i64::try_from(threshold_days).unwrap_or(i64::MAX)
 }
 
 // ── Child-record deduplication ───────────────────────────────────────────
@@ -628,7 +622,7 @@ pub struct QueryOpts {
     /// `None` uses `config.query.default_max_tokens`.
     pub max_tokens: Option<u32>,
     /// Only include atoms after this date.
-    pub since: Option<chrono::DateTime<chrono::Utc>>,
+    pub since: Option<crate::time::Timestamp>,
 }
 
 /// Result of a full context query.
@@ -710,7 +704,7 @@ pub struct FileCoverage {
     /// Number of lory atoms associated with this file.
     pub atom_count: usize,
     /// Timestamp of the most recent atom touching this file.
-    pub latest_atom: chrono::DateTime<chrono::Utc>,
+    pub latest_atom: crate::time::Timestamp,
 }
 
 // ── Coverage display ─────────────────────────────────────────────────────
@@ -796,7 +790,6 @@ mod tests {
     use super::*;
     use crate::atom::{Confidence, Rejection, Reversibility, ScopeRisk};
     use crate::test_fixtures::TestAtomBuilder;
-    use chrono::Utc;
 
     // ── Helpers ──────────────────────────────────────────────────────
 
@@ -912,7 +905,7 @@ mod tests {
         engine.store.insert_atom(&old).unwrap();
         engine.store.insert_atom(&recent).unwrap();
 
-        let since = Utc::now() - chrono::Duration::days(30);
+        let since = crate::time::days_before(crate::time::now(), 30);
         let opts = QueryOpts {
             since: Some(since),
             ..Default::default()
@@ -1134,12 +1127,12 @@ mod tests {
                 FileCoverage {
                     path: "src/auth/".to_string(),
                     atom_count: 12,
-                    latest_atom: Utc::now(),
+                    latest_atom: crate::time::now(),
                 },
                 FileCoverage {
                     path: "src/api/".to_string(),
                     atom_count: 2,
-                    latest_atom: Utc::now(),
+                    latest_atom: crate::time::now(),
                 },
             ],
             uncovered: vec!["src/utils/".to_string()],
@@ -1165,7 +1158,7 @@ mod tests {
             covered: vec![FileCoverage {
                 path: "src/auth/".to_string(),
                 atom_count: 10,
-                latest_atom: Utc::now(),
+                latest_atom: crate::time::now(),
             }],
             uncovered: vec![],
             total_files: 1,
@@ -1184,12 +1177,12 @@ mod tests {
                 FileCoverage {
                     path: "src/auth/".to_string(),
                     atom_count: 12,
-                    latest_atom: Utc::now(),
+                    latest_atom: crate::time::now(),
                 },
                 FileCoverage {
                     path: "src/api/".to_string(),
                     atom_count: 2,
-                    latest_atom: Utc::now(),
+                    latest_atom: crate::time::now(),
                 },
             ],
             uncovered: vec![],
@@ -1753,7 +1746,7 @@ mod tests {
     fn context_since_includes_atom_at_exact_boundary() {
         let (mut engine, _dir) = test_engine_with_store();
         // Fix a precise timestamp and query using exactly that value.
-        let boundary = Utc::now() - chrono::Duration::days(7);
+        let boundary = crate::time::days_before(crate::time::now(), 7);
         let atom = TestAtomBuilder::new()
             .commit_hash("aaa1111aaa1111")
             .author("Alice", "alice@example.com")
@@ -1777,8 +1770,8 @@ mod tests {
     #[test]
     fn context_since_excludes_atom_one_second_before_boundary() {
         let (mut engine, _dir) = test_engine_with_store();
-        let boundary = Utc::now() - chrono::Duration::days(7);
-        let just_before = boundary - chrono::Duration::seconds(1);
+        let boundary = crate::time::days_before(crate::time::now(), 7);
+        let just_before = boundary - crate::time::SignedDuration::from_secs(1);
         let atom = TestAtomBuilder::new()
             .commit_hash("aaa1111aaa1111")
             .author("Alice", "alice@example.com")

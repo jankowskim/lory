@@ -14,7 +14,6 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 use crate::atom::{AtomSource, Author, LoryAtom};
-use chrono::{DateTime, Utc};
 // Confidence/Reversibility/ScopeRisk are used only by tests in this module
 // after lory-25u3 rerouted enum dispatch through apply_trailers.
 #[cfg(test)]
@@ -257,7 +256,7 @@ pub fn truncate_diff(diff: &str, max_lines: usize) -> String {
 /// Returns an error if no meaningful fields were extracted.
 pub fn trailers_to_atom(
     commit_hash: &str,
-    timestamp: DateTime<Utc>,
+    timestamp: crate::time::Timestamp,
     author: Author,
     files_changed: Vec<PathBuf>,
     message: &str,
@@ -504,7 +503,7 @@ mod tests {
         ];
         let atom = trailers_to_atom(
             "abc123def456789012345678901234567890abcd",
-            Utc::now(),
+            crate::time::now(),
             test_author(),
             vec!["src/main.rs".into()],
             "Fix bug\n\nSome body",
@@ -530,7 +529,7 @@ mod tests {
         let trailers = vec![("Confidence".to_string(), "low".to_string())];
         let atom = trailers_to_atom(
             "abc1234",
-            Utc::now(),
+            crate::time::now(),
             test_author(),
             vec![],
             "Some commit",
@@ -549,7 +548,7 @@ mod tests {
         ];
         let atom = trailers_to_atom(
             "abc1234",
-            Utc::now(),
+            crate::time::now(),
             test_author(),
             vec![],
             "Commit",
@@ -567,7 +566,7 @@ mod tests {
         let trailers: Vec<(String, String)> = vec![];
         let result = trailers_to_atom(
             "abc1234",
-            Utc::now(),
+            crate::time::now(),
             test_author(),
             vec![],
             "Commit",

@@ -7,9 +7,9 @@
 //!
 //! All types use serde's derive macros for JSON serialization. Enum variants
 //! are serialized as lowercase strings matching the trailer protocol values
-//! (e.g., `Confidence::Low` serializes as `"low"`). `DateTime<Utc>` uses
-//! chrono's default serde which produces RFC 3339 strings (e.g.,
-//! `"2024-03-15T10:30:00Z"`).
+//! (e.g., `Confidence::Low` serializes as `"low"`). Timestamps serialize as
+//! RFC 3339 strings in UTC with a `Z` suffix (e.g., `"2024-03-15T10:30:00Z"`)
+//! via [`crate::time`], which keeps the exact format lory emitted with chrono.
 //!
 //! # Parsing from trailer values
 //!
@@ -25,8 +25,9 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::time::Timestamp;
 
 /// The fundamental unit of institutional knowledge extracted from a git commit.
 ///
@@ -37,11 +38,10 @@ use serde::{Deserialize, Serialize};
 ///
 /// ```
 /// use lory_core::atom::{LoryAtom, Author, AtomSource};
-/// use chrono::Utc;
 ///
 /// let atom = LoryAtom {
 ///     commit_hash: "abc123def456789".to_string(),
-///     timestamp: Utc::now(),
+///     timestamp: lory_core::time::now(),
 ///     author: Author { name: "Alice".to_string(), email: "alice@example.com".to_string() },
 ///     files_changed: vec!["src/main.rs".into()],
 ///     intent: "Fix auth token refresh".to_string(),
@@ -90,7 +90,8 @@ pub struct LoryAtom {
     pub commit_hash: String,
 
     /// Commit timestamp (RFC 3339 / ISO 8601 when serialized)
-    pub timestamp: DateTime<Utc>,
+    #[serde(with = "crate::time::serde_rfc3339_z")]
+    pub timestamp: Timestamp,
 
     /// Author name and email
     pub author: Author,
@@ -466,9 +467,7 @@ mod tests {
     fn minimal_atom() -> LoryAtom {
         LoryAtom {
             commit_hash: "abc123def456".to_string(),
-            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
+            timestamp: crate::time::parse_rfc3339("2024-03-15T10:30:00Z").unwrap(),
             author: Author {
                 name: "Alice".to_string(),
                 email: "alice@example.com".to_string(),
@@ -494,9 +493,7 @@ mod tests {
     fn full_atom() -> LoryAtom {
         LoryAtom {
             commit_hash: "a1b2c3d4e5f6".to_string(),
-            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
+            timestamp: crate::time::parse_rfc3339("2024-03-15T10:30:00Z").unwrap(),
             author: Author {
                 name: "Bob".to_string(),
                 email: "bob@example.com".to_string(),

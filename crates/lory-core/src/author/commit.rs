@@ -601,7 +601,7 @@ mod tests {
         let atom = crate::trailer::message_to_atom(
             &msg,
             "abc123",
-            chrono::Utc::now(),
+            crate::time::now(),
             crate::atom::Author {
                 name: "Test".to_string(),
                 email: "test@test.com".to_string(),
@@ -767,7 +767,7 @@ mod tests {
         let atom = crate::trailer::message_to_atom(
             msg,
             &commit.id().to_string(),
-            chrono::Utc::now(),
+            crate::time::now(),
             crate::atom::Author {
                 name: "Test".to_string(),
                 email: "test@example.com".to_string(),
@@ -812,7 +812,7 @@ mod tests {
         let atom = crate::trailer::message_to_atom(
             &msg,
             "abc123",
-            chrono::Utc::now(),
+            crate::time::now(),
             crate::atom::Author {
                 name: "Test".to_string(),
                 email: "test@test.com".to_string(),

@@ -156,7 +156,7 @@ use crate::query::engine::{ConstraintResult, DirectiveResult, RejectionResult};
 /// and directives (D:). Used by the export command's "human" format.
 pub fn format_export_atom_human(out: &mut String, atom: &LoryAtom) {
     let hash = short_hash(&atom.commit_hash, 7);
-    let date = atom.timestamp.format("%Y-%m-%d");
+    let date = crate::time::format_date(atom.timestamp);
     let _ = writeln!(out, "[{date} {hash}] {}", sanitize(&atom.intent));
     for c in &atom.constraints {
         let _ = writeln!(out, "  C: {}", sanitize(c));
@@ -179,7 +179,7 @@ pub fn format_export_atom_human(out: &mut String, atom: &LoryAtom) {
 /// When `compacted` is true, a `[compacted]` marker is appended to the header.
 pub fn format_compact_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
     let hash = short_hash(&atom.commit_hash, 7);
-    let date = atom.timestamp.format("%Y-%m-%d");
+    let date = crate::time::format_date(atom.timestamp);
     let compacted_tag = if compacted { " [compacted]" } else { "" };
     let _ = writeln!(
         out,
@@ -356,7 +356,7 @@ pub fn format_stale_compact(findings: &[StaleFinding<'_>]) -> String {
     let mut out = String::new();
     for f in findings {
         let hash = short_hash(&f.atom.commit_hash, 7);
-        let date = f.atom.timestamp.format("%Y-%m-%d");
+        let date = crate::time::format_date(f.atom.timestamp);
 
         let label = match &f.reason {
             StaleReason::Contradicted { .. } => "CONTRADICTED",
@@ -380,7 +380,7 @@ pub fn format_coverage_compact(report: &CoverageReport) -> String {
     let covered_count = report.covered.len();
     let _ = writeln!(out, "coverage: {covered_count} files with lory context");
     for fc in &report.covered {
-        let date = fc.latest_atom.format("%Y-%m-%d");
+        let date = crate::time::format_date(fc.latest_atom);
         let _ = writeln!(
             out,
             "  {} {} atoms (latest: {date})",
@@ -908,9 +908,7 @@ mod tests {
 
     #[test]
     fn format_coverage_compact_with_covered_and_uncovered() {
-        let ts = chrono::DateTime::parse_from_rfc3339("2024-08-01T10:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let ts = crate::time::parse_rfc3339("2024-08-01T10:00:00Z").unwrap();
 
         let report = CoverageReport {
             covered: vec![
@@ -951,9 +949,7 @@ mod tests {
 
     #[test]
     fn format_coverage_compact_no_uncovered() {
-        let ts = chrono::DateTime::parse_from_rfc3339("2024-08-01T10:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let ts = crate::time::parse_rfc3339("2024-08-01T10:00:00Z").unwrap();
 
         let report = CoverageReport {
             covered: vec![FileCoverage {

@@ -104,7 +104,7 @@ pub fn run(args: &Args) -> Result<(), lory_core::LoryError> {
             eprintln!(
                 "  {}  {}  {}  ({} diff lines)",
                 short_hash(&c.commit_hash, 7),
-                c.timestamp.format("%Y-%m-%d"),
+                lory_core::time::format_date(c.timestamp),
                 lory_core::output::sanitize(&c.message_summary),
                 c.diff_lines
             );

@@ -57,7 +57,7 @@ pub fn format_atoms_scored(scored_atoms: &[&ScoredAtom], format: Format) -> Stri
 /// ```
 pub(crate) fn format_human_atom(out: &mut String, atom: &LoryAtom, compacted: bool) {
     let hash = short_hash(&atom.commit_hash, 7);
-    let date = atom.timestamp.format("%Y-%m-%d");
+    let date = lory_core::time::format_date(atom.timestamp);
     let compacted_tag = if compacted { " [compacted]" } else { "" };
     let _ = writeln!(out, "═══ {hash} ({date}){compacted_tag} ═══");
     let _ = writeln!(out, "{}", sanitize(&atom.intent));
