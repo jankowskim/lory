@@ -94,7 +94,10 @@ pub struct IndexConfig {
     /// Automatically initialize index on first query
     #[serde(default = "default_true")]
     pub auto_init: bool,
-    /// Automatically sync index before queries
+    /// Bring the index up to date with HEAD and lory notes before every
+    /// command that reads it. When `false`, the index is still built on
+    /// first use, but is otherwise only refreshed by `lory init`
+    /// (lory-1o7v).
     #[serde(default = "default_true")]
     pub auto_sync: bool,
 }

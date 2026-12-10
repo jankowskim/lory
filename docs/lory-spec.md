@@ -465,7 +465,7 @@ CREATE TABLE IF NOT EXISTS sync_state (
 ### 5.2 Index Lifecycle
 
 1. **Auto-init**: On first `lory` command in a repo, check for `.lory/index.db`. If absent, create it and run full history scan.
-2. **Incremental sync**: On subsequent runs, read `sync_state.last_commit`, index the commits HEAD reaches but `last_commit` does not, and delete the atoms of commits `last_commit` reaches but HEAD does not. The second set is non-empty after an amend, rebase, reset or branch switch. The index therefore always holds exactly the atoms of HEAD's history, the same set `--no-index` scans. If `last_commit` no longer exists (garbage collected), rebuild from scratch.
+2. **Incremental sync**: On subsequent runs (unless `[index] auto_sync = false`, Section 12.3), read `sync_state.last_commit`, index the commits HEAD reaches but `last_commit` does not, and delete the atoms of commits `last_commit` reaches but HEAD does not. The second set is non-empty after an amend, rebase, reset or branch switch. The index therefore always holds exactly the atoms of HEAD's history, the same set `--no-index` scans. If `last_commit` no longer exists (garbage collected), rebuild from scratch.
 3. **Rebuild**: `lory init --rebuild` drops and recreates the index from scratch. `lory init` without `--rebuild` also rescans HEAD's history and drops atoms it does not reach. Indexes written before sync version 1 (`PRAGMA user_version`) only ever added atoms; they are rebuilt once automatically.
 4. **Notes integration**: After indexing commit trailers, also scan `refs/notes/lory` for git notes and merge them (source = `git_note`). `sync_state.notes_commit` records the commit `refs/notes/lory` pointed to (empty when the ref did not exist). Writing a note moves that ref even though HEAD stays put, which is what `lory backfill` does, so incremental sync also runs when only the notes ref moved. It compares the two notes trees per annotated commit and reads every commit of HEAD's history whose note was added, changed or removed again, so the index matches `--no-index` after notes change too. A commit that lost its note and has no trailers drops out. If the recorded notes commit no longer exists, or `notes_commit` is NULL because a lory from before this rule wrote the row, the index is rebuilt.
 
@@ -1104,7 +1104,7 @@ batch_size = 10
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `auto_init` | bool | `true` | Automatically create `.lory/index.db` on the first lory command. Set to `false` if you want to require explicit `lory init`. |
-| `auto_sync` | bool | `true` | Sync the index with new commits before each query. Set to `false` if you sync manually with `lory init --rebuild` for performance in very large repos. |
+| `auto_sync` | bool | `true` | Bring the index up to date with HEAD and lory notes before each command that reads it (Section 5.2). Set to `false` to refresh it only with `lory init` or `lory init --rebuild`, for example periodically in very large repos. Queries then answer from the index as of the last `lory init`. The index is still built on first use, and an interrupted scan is still redone. |
 
 #### `[query]` — Query defaults
 

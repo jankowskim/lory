@@ -306,24 +306,44 @@ impl IndexSync {
 
     /// Auto-detect whether to perform a full scan or incremental sync.
     ///
-    /// - If `sync_state` is `None` → `full_scan()`
+    /// - If the index was never built or its last scan was interrupted →
+    ///   see [`ensure_built`](Self::ensure_built)
     /// - If the index predates [`SYNC_VERSION`] → `full_scan()`, once
-    /// - If `sync_state` exists → `incremental_sync()`
+    /// - Otherwise → `incremental_sync()`
     pub fn ensure_current(&mut self) -> Result<SyncReport, super::IndexError> {
+        if let Some(report) = self.ensure_built()? {
+            return Ok(report);
+        }
+        if self.store.sync_version()? < SYNC_VERSION {
+            // Written by a lory that never deleted atoms, so it may hold
+            // commits HEAD no longer reaches. Rebuild once (lory-mzs6).
+            tracing::info!("index predates sync version {SYNC_VERSION}, rebuilding");
+            return self.full_scan();
+        }
+        self.incremental_sync()
+    }
+
+    /// Make sure there is a complete index, without bringing an existing
+    /// one up to date.
+    ///
+    /// - If `sync_state` is `None` (never built) → `full_scan()`
+    /// - If the last scan was interrupted → rebuild from scratch, because
+    ///   the index holds only part of history
+    /// - Otherwise → `None`, the index is left as it is
+    ///
+    /// Used instead of [`ensure_current`](Self::ensure_current) when
+    /// `[index] auto_sync = false`: queries answer from the index as of the
+    /// last `lory init`, but never from an empty or half-built one
+    /// (lory-1o7v).
+    pub fn ensure_built(&mut self) -> Result<Option<SyncReport>, super::IndexError> {
         match self.store.get_sync_state()? {
-            None => self.full_scan(),
+            None => self.full_scan().map(Some),
             Some(state) if state.last_commit == SCAN_IN_PROGRESS_MARKER => {
                 // Previous scan was interrupted — rebuild from scratch.
                 self.store.drop_and_rebuild()?;
-                self.full_scan()
+                self.full_scan().map(Some)
             }
-            Some(_) if self.store.sync_version()? < SYNC_VERSION => {
-                // Written by a lory that never deleted atoms, so it may hold
-                // commits HEAD no longer reaches. Rebuild once (lory-mzs6).
-                tracing::info!("index predates sync version {SYNC_VERSION}, rebuilding");
-                self.full_scan()
-            }
-            Some(_) => self.incremental_sync(),
+            Some(_) => Ok(None),
         }
     }
 }
@@ -784,6 +804,45 @@ Related: b2c3d4e";
         assert_eq!(results[0].intent, "New");
         assert_eq!(results[1].intent, "Middle");
         assert_eq!(results[2].intent, "Old");
+    }
+
+    // ── Test: ensure_built (lory-1o7v) ───────────────────────────────
+
+    #[test]
+    fn ensure_built_builds_a_missing_index_and_otherwise_leaves_it_alone() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("First\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let mut sync = make_sync(&test_repo);
+
+        let report = sync.ensure_built().unwrap().expect("first use builds");
+        assert!(report.full_scan);
+        assert_eq!(report.total_atoms, 1);
+
+        test_repo.commit("Second\n\nConstraint: c2", &[("src/b.rs", "b")]);
+        sync.parser = GitParser::open(test_repo.path()).unwrap();
+        assert_eq!(sync.ensure_built().unwrap(), None);
+        assert_eq!(sync.store().atom_count().unwrap(), 1, "no sync happened");
+
+        assert_eq!(sync.ensure_current().unwrap().total_atoms, 2);
+    }
+
+    #[test]
+    fn ensure_built_rebuilds_an_interrupted_scan() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("A\n\nConstraint: c1", &[("a.txt", "a")]);
+        let mut sync = make_sync(&test_repo);
+        sync.store_mut()
+            .update_sync_state(&SyncState {
+                last_commit: SCAN_IN_PROGRESS_MARKER.to_string(),
+                last_sync: "2024-01-01T00:00:00Z".to_string(),
+                total_atoms: 0,
+                notes_commit: None,
+            })
+            .unwrap();
+
+        let report = sync.ensure_built().unwrap().expect("half-built index");
+        assert!(report.full_scan);
+        assert_eq!(sync.store().atom_count().unwrap(), 1);
     }
 
     // ── Test: notes written after a sync (lory-zoz6) ─────────────────

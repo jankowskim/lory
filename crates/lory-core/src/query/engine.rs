@@ -113,11 +113,17 @@ impl QueryEngine {
         std::fs::create_dir_all(&lory_dir)
             .map_err(|e| crate::index::IndexError::io(&lory_dir, "create_dir_all", e))?;
 
+        let config = crate::config::load_config(&lory_dir)?;
         let store = IndexStore::open_or_create(&lory_dir)?;
         let mut sync = IndexSync::new(parser, store);
-        sync.ensure_current()?;
+        if config.index.auto_sync {
+            sync.ensure_current()?;
+        } else {
+            // The user refreshes the index with `lory init` instead
+            // (lory-1o7v). It is still built on first use.
+            sync.ensure_built()?;
+        }
 
-        let config = crate::config::load_config(&lory_dir)?;
         Ok((Self::new(sync.into_store(), config), repo_root))
     }
 
@@ -1738,6 +1744,28 @@ mod tests {
             engine.config().query.default_max_tokens,
             defaults.query.default_max_tokens
         );
+    }
+
+    #[test]
+    fn from_repo_syncs_only_when_auto_sync_is_on() {
+        let test_repo = crate::test_fixtures::TestRepo::new();
+        test_repo.commit("First\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let config_path = test_repo.path().join(".lory").join("config.toml");
+        std::fs::create_dir_all(config_path.parent().unwrap()).unwrap();
+        std::fs::write(&config_path, "[index]\nauto_sync = false\n").unwrap();
+        let atom_count = || {
+            let (engine, _) = QueryEngine::from_repo(test_repo.path(), false).unwrap();
+            engine.store().atom_count().unwrap()
+        };
+
+        // Off: built on first use, then left alone (lory-1o7v).
+        assert_eq!(atom_count(), 1);
+        test_repo.commit("Second\n\nConstraint: c2", &[("src/b.rs", "b")]);
+        assert_eq!(atom_count(), 1);
+
+        // On, the default: the next query catches up.
+        std::fs::remove_file(&config_path).unwrap();
+        assert_eq!(atom_count(), 2);
     }
 
     // ── context() — since filter boundary ───────────────────────────
