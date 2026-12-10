@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, Content};
+use rmcp::model::{CallToolResult, ContentBlock};
 
 use lory_core::output::{format_coverage_compact, format_stale_compact, sanitize};
 
@@ -32,7 +32,7 @@ pub fn lory_stale_from_atoms(
             Some(p) => format!("No atoms found for path: {}", sanitize(p)),
             None => "No atoms found in repository.".to_string(),
         };
-        return Ok(CallToolResult::success(vec![Content::text(msg)]));
+        return Ok(CallToolResult::success(vec![ContentBlock::text(msg)]));
     }
 
     // Open git repo for code drift analysis (outside engine lock)
@@ -48,13 +48,13 @@ pub fn lory_stale_from_atoms(
         .collect();
 
     if findings.is_empty() {
-        return Ok(CallToolResult::success(vec![Content::text(
+        return Ok(CallToolResult::success(vec![ContentBlock::text(
             "No stale constraints found.",
         )]));
     }
 
     let text = format_stale_compact(&findings);
-    Ok(CallToolResult::success(vec![Content::text(
+    Ok(CallToolResult::success(vec![ContentBlock::text(
         text.trim_end(),
     )]))
 }
@@ -68,7 +68,7 @@ pub fn format_coverage_result(
     _path: Option<&str>,
 ) -> Result<CallToolResult, McpError> {
     let text = format_coverage_compact(&report);
-    Ok(CallToolResult::success(vec![Content::text(
+    Ok(CallToolResult::success(vec![ContentBlock::text(
         text.trim_end(),
     )]))
 }

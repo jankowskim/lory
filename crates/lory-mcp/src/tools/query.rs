@@ -15,7 +15,7 @@
 use std::fmt::Write;
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, Content};
+use rmcp::model::{CallToolResult, ContentBlock};
 
 use lory_core::query::engine::{ConstraintResult, DirectiveResult, QueryResult, RejectionResult};
 
@@ -34,7 +34,7 @@ pub fn format_context_result(
     max_tokens: Option<u32>,
 ) -> Result<CallToolResult, McpError> {
     if result.atoms.is_empty() {
-        return Ok(CallToolResult::success(vec![Content::text(format!(
+        return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "No decision context found for path: {}",
             sanitize(path)
         ))]));
@@ -62,7 +62,7 @@ pub fn format_context_result(
         out
     };
 
-    Ok(CallToolResult::success(vec![Content::text(
+    Ok(CallToolResult::success(vec![ContentBlock::text(
         budgeted.trim_end(),
     )]))
 }
@@ -73,14 +73,14 @@ pub fn format_constraints_result(
     path: &str,
 ) -> Result<CallToolResult, McpError> {
     if results.is_empty() {
-        return Ok(CallToolResult::success(vec![Content::text(format!(
+        return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "No constraints found for path: {}",
             sanitize(path)
         ))]));
     }
 
     let text = format_constraints_compact(&results);
-    Ok(CallToolResult::success(vec![Content::text(
+    Ok(CallToolResult::success(vec![ContentBlock::text(
         text.trim_end(),
     )]))
 }
@@ -103,11 +103,11 @@ pub fn format_rejected_result(
                 sanitize(path)
             ),
         };
-        return Ok(CallToolResult::success(vec![Content::text(msg)]));
+        return Ok(CallToolResult::success(vec![ContentBlock::text(msg)]));
     }
 
     let text = format_rejections_compact(&results);
-    Ok(CallToolResult::success(vec![Content::text(
+    Ok(CallToolResult::success(vec![ContentBlock::text(
         text.trim_end(),
     )]))
 }
@@ -118,14 +118,14 @@ pub fn format_directives_result(
     path: &str,
 ) -> Result<CallToolResult, McpError> {
     if results.is_empty() {
-        return Ok(CallToolResult::success(vec![Content::text(format!(
+        return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
             "No directives found for path: {}",
             sanitize(path)
         ))]));
     }
 
     let text = format_directives_compact(&results);
-    Ok(CallToolResult::success(vec![Content::text(
+    Ok(CallToolResult::success(vec![ContentBlock::text(
         text.trim_end(),
     )]))
 }

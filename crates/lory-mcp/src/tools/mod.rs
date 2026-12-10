@@ -47,7 +47,7 @@ use std::sync::{Arc, Mutex};
 use rmcp::handler::server::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, Implementation, ServerCapabilities, ServerInfo, ToolsCapability,
+    CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig, ToolsCapability,
 };
 use rmcp::{ErrorData as McpError, ServerHandler, tool, tool_handler, tool_router};
 
@@ -186,10 +186,11 @@ fn validate_max_tokens(max_tokens: Option<u32>) -> Result<(), McpError> {
 /// Apply a token budget to a `CallToolResult` by truncating its text content.
 fn apply_max_tokens(mut result: CallToolResult, max_tokens: u32) -> CallToolResult {
     for c in &mut result.content {
-        if let Some(text_content) = c.raw.as_text() {
-            let original = text_content.text.clone();
-            let truncated = lory_core::output::apply_token_budget(original, max_tokens);
-            c.raw = rmcp::model::RawContent::text(truncated);
+        // Truncate in place so the block's `annotations` and `_meta` survive,
+        // matching the pre-rmcp-3 behaviour where only the raw text was swapped.
+        if let ContentBlock::Text(text_content) = c {
+            let original = std::mem::take(&mut text_content.text);
+            text_content.text = lory_core::output::apply_token_budget(original, max_tokens);
         }
     }
     result
@@ -410,7 +411,7 @@ impl LoryServer {
         )?;
 
         if stale_set.truncated {
-            result.content.push(rmcp::model::Content::text(format!(
+            result.content.push(ContentBlock::text(format!(
                 "\n[Note: Results truncated to first {max_atoms} atoms. \
                  Specify a path to narrow the scope.]"
             )));
@@ -571,16 +572,12 @@ impl LoryServer {
         if params.strict.unwrap_or(false) && !report.passed() {
             let json = serde_json::to_string_pretty(&report)
                 .map_err(|e| internal_error_with_detail("serialization error", e))?;
-            return Ok(CallToolResult::error(vec![rmcp::model::Content::text(
-                json,
-            )]));
+            return Ok(CallToolResult::error(vec![ContentBlock::text(json)]));
         }
 
         let json = serde_json::to_string_pretty(&report)
             .map_err(|e| internal_error_with_detail("serialization error", e))?;
-        Ok(CallToolResult::success(vec![rmcp::model::Content::text(
-            json,
-        )]))
+        Ok(CallToolResult::success(vec![ContentBlock::text(json)]))
     }
 
     #[tool(
@@ -631,9 +628,9 @@ impl LoryServer {
         let result = self.with_engine(|e| e.context(query_path, &opts))?;
 
         if result.atoms.is_empty() {
-            return Ok(CallToolResult::success(vec![rmcp::model::Content::text(
-                format!("No decision context found for '{query_path}'."),
-            )]));
+            return Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+                "No decision context found for '{query_path}'."
+            ))]));
         }
 
         let truncated = result.atoms.len() > lory_core::export::MAX_EXPORT_ATOMS;
@@ -649,9 +646,9 @@ impl LoryServer {
                 .map_err(|e| internal_error_with_detail("JSON serialization failed", e))?;
         }
 
-        let mut content = vec![rmcp::model::Content::text(output.trim_end().to_string())];
+        let mut content = vec![ContentBlock::text(output.trim_end().to_string())];
         if truncated {
-            content.push(rmcp::model::Content::text(format!(
+            content.push(ContentBlock::text(format!(
                 "\n[{}]",
                 lory_core::export::truncation_notice()
             )));
@@ -660,13 +657,16 @@ impl LoryServer {
     }
 }
 
-#[tool_handler]
+// rmcp >= 1.8 defaults the router to `Self::tool_router()`, which would rebuild
+// the router on every list_tools/call_tool request and leave the cached field
+// unread. Point the macro at the field so the router is still built once.
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for LoryServer {
-    fn get_info(&self) -> ServerInfo {
+    fn get_info(&self) -> ServerConfig {
         let mut builder = ServerCapabilities::builder();
         builder.tools = Some(ToolsCapability::default());
         let capabilities = builder.build();
-        ServerInfo::new(capabilities)
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("lory-mcp", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Lory serves structured decision records from git commits. \

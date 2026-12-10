@@ -8,9 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 - MSRV raised from 1.88 to 1.89 (required by rusqlite 0.41+, which carries the SQLite fix below)
+- `lory-mcp` upgraded from rmcp 1.3 to rmcp 3.13
+- `lory-mcp` now reports malformed tool arguments (e.g. an unknown `confidence` value) as an in-band tool error (`isError: true`) instead of a JSON-RPC error, so the calling model can see and correct them
 
 ### Security
 - Bundled SQLite updated via rusqlite 0.43 / libsqlite3-sys 0.40 (RUSTSEC-2026-0459, uninitialized page-cache read with crafted `-wal` files)
+- rmcp 3.13 fixes RUSTSEC-2026-0189 and RUSTSEC-2026-0462 (`lory-mcp` uses stdio only and was not exposed to the HTTP-client issue)
 
 ## [v0.1.1] — 2026-04-17
 
