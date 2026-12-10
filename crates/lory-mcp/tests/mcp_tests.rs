@@ -103,18 +103,20 @@ impl Drop for MessageReader {
     /// propagates into the test that owned the reader, rather than
     /// vanishing in a detached scope (lory-jj0c).
     fn drop(&mut self) {
-        if let Some(handle) = self.handle.take() {
-            // Best-effort: if the thread is still running (e.g. test
-            // exited early before the child closed its stdout), join
-            // will block until the child is reaped. That's acceptable
-            // for a test harness and avoids silently discarding a panic.
-            if let Err(panic) = handle.join() {
-                // Only re-panic if we're not already unwinding — nested
-                // panics abort the process in an opaque way.
-                if !std::thread::panicking() {
-                    std::panic::resume_unwind(panic);
-                }
-            }
+        // Never join while unwinding from a failed assertion. Tests declare
+        // `stdin` before the reader, so it is dropped *after* us: the server
+        // never sees EOF, its stdout never closes, and join() would block
+        // forever, turning a red test into a hung `cargo test`. A reader-thread
+        // panic could not be re-raised during unwinding anyway (nested panics
+        // abort), so detaching loses nothing; the thread exits once `stdin`
+        // is dropped and the server shuts down.
+        if std::thread::panicking() {
+            return;
+        }
+        if let Some(handle) = self.handle.take()
+            && let Err(panic) = handle.join()
+        {
+            std::panic::resume_unwind(panic);
         }
     }
 }
