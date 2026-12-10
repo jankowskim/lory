@@ -15,7 +15,8 @@
 //! - [`author`] — Commit message builder for Lory-enriched commits
 //! - [`review`] — Diff review engine for constraint enforcement
 //! - [`stale`] — Stale detection heuristics (Section 10 of spec)
-//! - [`backfill`] — LLM-powered backfill engine (Layer C: Backfill Engine)
+//! - `backfill` — LLM-powered backfill engine (Layer C: Backfill Engine), behind the
+//!   `backfill` feature
 //! - [`config`] — Configuration loading and defaults
 //! - [`output`] — Output formatting and sanitization
 //! - [`date`] — Date parsing for `--since` and `--older-than-days` flags

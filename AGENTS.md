@@ -7,6 +7,7 @@ cargo build --workspace        # Build all crates
 cargo test --workspace         # Run all tests
 cargo clippy --workspace -- -D warnings  # Lint (must pass before commit)
 cargo fmt --check              # Format check
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --all-features  # Doc links
 cargo deny check               # License/advisory audit (if deny.toml exists)
 ```
 

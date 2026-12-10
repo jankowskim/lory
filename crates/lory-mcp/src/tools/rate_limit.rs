@@ -47,7 +47,7 @@ pub(crate) struct RateLimited {
 impl CommitRateLimiter {
     /// Build a limiter with the configured per-minute cap.
     ///
-    /// A cap of `0` disables rate limiting: [`check_and_record`] always
+    /// A cap of `0` disables rate limiting: [`check_and_record`](Self::check_and_record) always
     /// returns `Ok(())`. This matches the semantics documented on
     /// `McpConfig::commit_rate_limit_per_minute` so that operators can
     /// opt out entirely without special-casing the call sites.
@@ -70,7 +70,7 @@ impl CommitRateLimiter {
         self.check_and_record_at(Instant::now())
     }
 
-    /// Testable variant of [`check_and_record`] that accepts an explicit
+    /// Testable variant of [`check_and_record`](Self::check_and_record) that accepts an explicit
     /// "now" so the sliding-window logic can be driven deterministically
     /// from unit tests without `std::thread::sleep`.
     fn check_and_record_at(&mut self, now: Instant) -> Result<(), RateLimited> {
