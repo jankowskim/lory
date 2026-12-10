@@ -570,6 +570,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn backfill_results_reach_an_index_built_before() {
+        // Backfill only writes notes and HEAD stays put, so the index sync
+        // that follows must notice the notes themselves (lory-zoz6).
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit("Plain commit", &[("src/a.rs", "a")]);
+        {
+            let parser = GitParser::open(test_repo.path()).unwrap();
+            let store =
+                crate::index::store::IndexStore::open_or_create(&test_repo.lory_dir()).unwrap();
+            let mut sync = crate::index::sync::IndexSync::new(parser, store);
+            assert_eq!(sync.ensure_current().unwrap().total_atoms, 0);
+        }
+
+        let mock = MockLlmProvider::new();
+        mock.add_response(&hash, "Constraint: Learned by backfill\nConfidence: low");
+        let engine = BackfillEngine::new(
+            test_repo.path().to_path_buf(),
+            test_repo.lory_dir(),
+            BackfillConfig {
+                limit: 10,
+                rate_limit_ms: 0,
+                ..Default::default()
+            },
+        );
+        engine.run(&mock, None, None).await.unwrap();
+
+        let store = crate::index::store::IndexStore::open_or_create(&test_repo.lory_dir()).unwrap();
+        let constraints: Vec<String> = store
+            .query_constraints("src/a.rs")
+            .unwrap()
+            .into_iter()
+            .map(|c| c.content)
+            .collect();
+        assert_eq!(constraints, ["Learned by backfill"]);
+    }
+
+    #[tokio::test]
     async fn backfill_skips_existing_trailers() {
         let test_repo = TestRepo::new();
         // Commit with Lory trailers already in the message

@@ -355,7 +355,6 @@ impl TestRepo {
     /// the "note already exists" precondition without using this
     /// explicit overwrite helper (lory-kcyq).
     #[cfg(test)]
-    #[allow(dead_code)] // Available for future re-backfill tests (lory-kcyq).
     pub fn overwrite_note(&self, commit_hash: &str, note_body: &str) {
         let oid = git2::Oid::from_str(commit_hash).expect("invalid commit hash");
         let sig = self.repo.signature().expect("failed to get signature");
@@ -369,6 +368,15 @@ impl TestRepo {
                 true, // force
             )
             .expect("failed to overwrite note");
+    }
+
+    /// Delete the note `refs/notes/lory` holds for the given commit hash.
+    pub fn remove_note(&self, commit_hash: &str) {
+        let oid = git2::Oid::from_str(commit_hash).expect("invalid commit hash");
+        let sig = self.repo.signature().expect("failed to get signature");
+        self.repo
+            .note_delete(oid, Some(crate::git::LORY_NOTES_REF), &sig, &sig)
+            .expect("failed to delete note");
     }
 
     /// Write content to a file and stage it in the index (without committing).

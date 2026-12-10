@@ -18,7 +18,7 @@
 //! - **Shallow clones**: Revwalk stops at the shallow boundary; no error
 //!   is raised, but fewer atoms may be returned.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use git2::{Oid, Sort};
@@ -230,7 +230,10 @@ impl GitParser {
     ///
     /// Returns [`super::GitError::CommitNotFound`] if `since_hash` is not a
     /// commit in this repository, for example after garbage collection.
-    pub fn commits_left_behind(&self, since_hash: &str) -> Result<Vec<String>, super::GitError> {
+    pub(crate) fn commits_left_behind(
+        &self,
+        since_hash: &str,
+    ) -> Result<Vec<String>, super::GitError> {
         let oid = git2::Oid::from_str(since_hash)
             .map_err(|_| super::GitError::CommitNotFound(since_hash.to_string()))?;
         self.repo
@@ -245,6 +248,125 @@ impl GitParser {
         revwalk
             .map(|oid| oid.map(|o| o.to_string()).map_err(super::GitError::from))
             .collect()
+    }
+
+    /// Hash of the commit `refs/notes/lory` points to, or `None` while no
+    /// lory note exists.
+    ///
+    /// Every note write moves this ref to a new notes commit. An index that
+    /// records the hash can therefore tell that notes changed even though
+    /// HEAD did not move, which is what `lory backfill` does (lory-zoz6).
+    pub(crate) fn notes_commit(&self) -> Result<Option<String>, super::GitError> {
+        match self.repo.refname_to_id(super::LORY_NOTES_REF) {
+            Ok(oid) => Ok(Some(oid.to_string())),
+            Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Hashes of the commits whose lory note was added, changed or removed
+    /// between two notes commits, sorted.
+    ///
+    /// `None` on either side means no notes. Notes are compared per
+    /// annotated commit, not per path: when git moves a note into a fan-out
+    /// directory (`ab/cdef…` instead of `abcdef…`, done once a notes tree
+    /// grows large), the note itself has not changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::GitError::CommitNotFound`] if either notes commit
+    /// does not exist, for example because the notes ref was force-updated
+    /// and the old notes commit garbage collected.
+    pub(crate) fn notes_changed_between(
+        &self,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<Vec<String>, super::GitError> {
+        let old_tree = old.map(|hash| self.notes_tree(hash)).transpose()?;
+        let new_tree = new.map(|hash| self.notes_tree(hash)).transpose()?;
+        let diff = self
+            .repo
+            .diff_tree_to_tree(old_tree.as_ref(), new_tree.as_ref(), None)?;
+
+        // Annotated commit -> note blob on each side, for the entries the
+        // diff touches. A zero id marks the side a file is missing from.
+        let mut before: HashMap<Oid, Oid> = HashMap::new();
+        let mut after: HashMap<Oid, Oid> = HashMap::new();
+        for delta in diff.deltas() {
+            for (file, side) in [
+                (delta.old_file(), &mut before),
+                (delta.new_file(), &mut after),
+            ] {
+                if !file.id().is_zero()
+                    && let Some(target) = file.path().and_then(note_target)
+                {
+                    side.insert(target, file.id());
+                }
+            }
+        }
+
+        let mut changed: Vec<String> = before
+            .keys()
+            .chain(after.keys())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .filter(|target| before.get(target) != after.get(target))
+            .map(Oid::to_string)
+            .collect();
+        changed.sort();
+        Ok(changed)
+    }
+
+    /// Tree of the notes commit `hash`.
+    fn notes_tree(&self, hash: &str) -> Result<git2::Tree<'_>, super::GitError> {
+        let oid =
+            Oid::from_str(hash).map_err(|_| super::GitError::CommitNotFound(hash.to_string()))?;
+        let commit = self
+            .repo
+            .find_commit(oid)
+            .map_err(|e| map_commit_lookup_err(e, hash))?;
+        Ok(commit.tree()?)
+    }
+
+    /// The atoms a full scan of HEAD indexes for `commits`, read with their
+    /// current notes.
+    ///
+    /// Leaves out the commits HEAD does not reach and, like
+    /// [`walk_all`](Self::walk_all), those with neither trailers nor a lory
+    /// note. Used to read the commits whose note changed since the last
+    /// sync again (lory-zoz6). Walks HEAD's history until every commit is
+    /// found, so a commit off HEAD's history costs a walk to the root.
+    pub(crate) fn head_atoms_for(
+        &self,
+        commits: &[String],
+    ) -> Result<Vec<LoryAtom>, super::GitError> {
+        let mut wanted: HashSet<Oid> = commits
+            .iter()
+            .filter_map(|hash| Oid::from_str(hash).ok())
+            .collect();
+        let head = match self.head_commit_hash()? {
+            Some(head) if !wanted.is_empty() => Oid::from_str(&head)?,
+            _ => return Ok(Vec::new()),
+        };
+
+        let noted = self.noted_oids();
+        let mut revwalk = self.repo.revwalk()?;
+        revwalk.push(head)?;
+        let mut atoms = Vec::new();
+        for oid in revwalk {
+            let oid = oid?;
+            if !wanted.remove(&oid) {
+                continue;
+            }
+            let commit = self.repo.find_commit(oid)?;
+            if let Some(atom) = self.commit_atom(&commit, noted.contains(&oid), false, None)? {
+                atoms.push(atom);
+            }
+            if wanted.is_empty() {
+                break;
+            }
+        }
+        Ok(atoms)
     }
 
     /// Walk commits in a range specified as `"A..B"` (commits reachable from B
@@ -619,29 +741,7 @@ impl GitParser {
             revwalk.hide(oid).map_err(g2e::<E>)?;
         }
 
-        let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
-
-        let noted_oids: HashSet<Oid> = if has_notes_ref {
-            self.repo
-                .notes(Some(super::LORY_NOTES_REF))
-                .map(|iter| {
-                    iter.filter_map(|r| match r {
-                        Ok(v) => Some(v),
-                        Err(e) => {
-                            tracing::debug!("skipping unreadable git note: {e}");
-                            None
-                        }
-                    })
-                    .map(|(_note, target)| target)
-                    .collect()
-                })
-                .unwrap_or_else(|e| {
-                    warn!("failed to iterate git notes: {e}");
-                    HashSet::new()
-                })
-        } else {
-            HashSet::new()
-        };
+        let noted_oids = self.noted_oids();
 
         let mut chunk = Vec::with_capacity(chunk_size);
         let mut total_emitted: usize = 0;
@@ -650,36 +750,15 @@ impl GitParser {
             let oid = oid_result.map_err(g2e::<E>)?;
             let commit = self.repo.find_commit(oid).map_err(g2e::<E>)?;
 
-            let message = commit.message().unwrap_or("");
-            let trailers = crate::trailer::parse_trailers(message);
-            let has_note = noted_oids.contains(&oid);
-            let note_body = if has_note {
-                self.read_note_by_oid(oid)?
-            } else {
-                None
+            let Some(atom) = self.commit_atom(
+                &commit,
+                noted_oids.contains(&oid),
+                include_unannotated,
+                filter_path,
+            )?
+            else {
+                continue;
             };
-
-            if !include_unannotated && trailers.is_empty() && !has_note {
-                continue;
-            }
-
-            let files = self.files_changed(&commit)?;
-
-            if let Some(path) = filter_path
-                && !files_touch_path(&files, path)
-            {
-                continue;
-            }
-
-            let mut atom = Self::commit_to_atom(&commit, files);
-
-            if let Some(ref note_body) = note_body {
-                let note_trailers = crate::trailer::parse_trailers(note_body);
-                if !note_trailers.is_empty() {
-                    crate::trailer::apply_trailers(&mut atom, &note_trailers);
-                    atom.source = AtomSource::GitNote;
-                }
-            }
 
             chunk.push(atom);
             total_emitted += 1;
@@ -704,6 +783,75 @@ impl GitParser {
         }
 
         Ok(())
+    }
+
+    /// The atom a walk emits for `commit`, with its lory note applied, or
+    /// `None` when the walk skips the commit: it has neither trailers nor a
+    /// note (unless `include_unannotated`), or it touches nothing under
+    /// `filter_path`.
+    ///
+    /// Shared by the walks and [`head_atoms_for`](Self::head_atoms_for), so
+    /// an atom read again after its note changed equals the one a full scan
+    /// produces (lory-zoz6).
+    fn commit_atom(
+        &self,
+        commit: &git2::Commit<'_>,
+        has_note: bool,
+        include_unannotated: bool,
+        filter_path: Option<&Path>,
+    ) -> Result<Option<LoryAtom>, super::GitError> {
+        let message = commit.message().unwrap_or("");
+        if !include_unannotated && !has_note && crate::trailer::parse_trailers(message).is_empty() {
+            return Ok(None);
+        }
+
+        let files = self.files_changed(commit)?;
+        if let Some(path) = filter_path
+            && !files_touch_path(&files, path)
+        {
+            return Ok(None);
+        }
+
+        let mut atom = Self::commit_to_atom(commit, files);
+        let note_body = if has_note {
+            self.read_note_by_oid(commit.id())?
+        } else {
+            None
+        };
+        if let Some(note_body) = note_body {
+            let note_trailers = crate::trailer::parse_trailers(&note_body);
+            if !note_trailers.is_empty() {
+                crate::trailer::apply_trailers(&mut atom, &note_trailers);
+                atom.source = AtomSource::GitNote;
+            }
+        }
+        Ok(Some(atom))
+    }
+
+    /// The commits that carry a note in `refs/notes/lory`, read once per
+    /// walk so each commit is an O(1) lookup (lory-rt35). Unreadable notes
+    /// are skipped.
+    fn noted_oids(&self) -> HashSet<Oid> {
+        if self.repo.find_reference(super::LORY_NOTES_REF).is_err() {
+            return HashSet::new();
+        }
+        self.repo
+            .notes(Some(super::LORY_NOTES_REF))
+            .map(|iter| {
+                iter.filter_map(|r| match r {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        tracing::debug!("skipping unreadable git note: {e}");
+                        None
+                    }
+                })
+                .map(|(_note, target)| target)
+                .collect()
+            })
+            .unwrap_or_else(|e| {
+                warn!("failed to iterate git notes: {e}");
+                HashSet::new()
+            })
     }
 
     /// Convert a `git2::Commit` into a [`LoryAtom`].
@@ -799,30 +947,7 @@ impl GitParser {
         revwalk.push(to_oid)?;
         revwalk.hide(from_oid)?;
 
-        let has_notes_ref = self.repo.find_reference(super::LORY_NOTES_REF).is_ok();
-
-        // Pre-read noted OIDs for O(1) lookup (lory-rt35).
-        let noted_oids: HashSet<Oid> = if has_notes_ref {
-            self.repo
-                .notes(Some(super::LORY_NOTES_REF))
-                .map(|iter| {
-                    iter.filter_map(|r| match r {
-                        Ok(v) => Some(v),
-                        Err(e) => {
-                            tracing::debug!("skipping unreadable git note: {e}");
-                            None
-                        }
-                    })
-                    .map(|(_note, target)| target)
-                    .collect()
-                })
-                .unwrap_or_else(|e| {
-                    warn!("failed to iterate git notes: {e}");
-                    HashSet::new()
-                })
-        } else {
-            HashSet::new()
-        };
+        let noted_oids = self.noted_oids();
 
         let mut atoms = Vec::new();
         for oid_result in revwalk {
@@ -865,6 +990,16 @@ impl GitParser {
             Err(e) => Err(super::GitError::Git2(e)),
         }
     }
+}
+
+/// The object a path in a notes tree annotates: its hex digits with the
+/// fan-out slashes removed, so `ab/cdef…` and `abcdef…` name the same
+/// commit. `None` for anything that is not a full object id.
+fn note_target(path: &Path) -> Option<Oid> {
+    let hex: String = path.to_str()?.chars().filter(|&c| c != '/').collect();
+    let oid = Oid::from_str(&hex).ok()?;
+    // from_str also accepts a short prefix and pads it with zeros.
+    (oid.to_string() == hex).then_some(oid)
 }
 
 /// Check whether any file in `files` falls under `dir_path`.
@@ -1116,6 +1251,127 @@ Related: b2c3d4e";
         files.sort();
         // Without rename detection: shows as delete + add (both paths present)
         assert_eq!(files, vec!["src/new_name.rs", "src/old_name.rs"]);
+    }
+
+    // ── Test: notes_changed_between (lory-zoz6) ──────────────────────────
+
+    /// Write a notes commit whose tree maps each commit to a note, fanned
+    /// out into `ab/cdef…` directories when `fanout` is set, plus a file
+    /// that is not a note and differs between the two layouts.
+    fn notes_commit_with(test_repo: &TestRepo, notes: &[(&str, &str)], fanout: bool) -> String {
+        let repo = &test_repo.repo;
+        let mut root = repo.treebuilder(None).unwrap();
+        let mut dirs: std::collections::BTreeMap<&str, Vec<(&str, Oid)>> = Default::default();
+        for (target, body) in notes {
+            let blob = repo.blob(body.as_bytes()).unwrap();
+            if fanout {
+                dirs.entry(&target[..2])
+                    .or_default()
+                    .push((&target[2..], blob));
+            } else {
+                root.insert(target, blob, 0o100_644).unwrap();
+            }
+        }
+        for (dir, entries) in dirs {
+            let mut sub = repo.treebuilder(None).unwrap();
+            for (name, blob) in entries {
+                sub.insert(name, blob, 0o100_644).unwrap();
+            }
+            root.insert(dir, sub.write().unwrap(), 0o040_000).unwrap();
+        }
+        let stray = repo.blob(format!("fanout: {fanout}").as_bytes()).unwrap();
+        root.insert("README", stray, 0o100_644).unwrap();
+        let tree = repo.find_tree(root.write().unwrap()).unwrap();
+        let sig = repo.signature().unwrap();
+        repo.commit(None, &sig, &sig, "notes", &tree, &[])
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn notes_changed_between_compares_notes_per_commit() {
+        let test_repo = TestRepo::new();
+        let a = test_repo.commit("A", &[("a.txt", "a")]);
+        let b = test_repo.commit("B", &[("b.txt", "b")]);
+        let c = test_repo.commit("C", &[("c.txt", "c")]);
+        let flat = notes_commit_with(
+            &test_repo,
+            &[(&a, "Constraint: a"), (&b, "Constraint: b")],
+            false,
+        );
+        // a moves into a fan-out directory unchanged, b's note changes and
+        // c gains one. README changes too but is not a note.
+        let fanned = notes_commit_with(
+            &test_repo,
+            &[
+                (&a, "Constraint: a"),
+                (&b, "Constraint: b2"),
+                (&c, "Constraint: c"),
+            ],
+            true,
+        );
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let sorted = |mut hashes: Vec<&String>| {
+            hashes.sort();
+            hashes.into_iter().cloned().collect::<Vec<_>>()
+        };
+
+        let changed =
+            |old: Option<&str>, new: Option<&str>| parser.notes_changed_between(old, new).unwrap();
+        assert_eq!(changed(Some(&flat), Some(&fanned)), sorted(vec![&b, &c]));
+        assert_eq!(changed(Some(&fanned), Some(&flat)), sorted(vec![&b, &c]));
+        assert_eq!(changed(None, Some(&flat)), sorted(vec![&a, &b]));
+        assert_eq!(changed(Some(&flat), None), sorted(vec![&a, &b]));
+        assert!(changed(Some(&fanned), Some(&fanned)).is_empty());
+    }
+
+    #[test]
+    fn notes_changed_between_reports_a_missing_notes_commit() {
+        let test_repo = TestRepo::new();
+        test_repo.commit("A", &[("a.txt", "a")]);
+        let parser = GitParser::open(test_repo.path()).unwrap();
+
+        let err = parser
+            .notes_changed_between(Some(&"1".repeat(40)), None)
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::git::GitError::CommitNotFound(_)),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
+    fn note_target_accepts_only_full_object_ids() {
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        let expected = Oid::from_str(hash).unwrap();
+        assert_eq!(note_target(Path::new(hash)), Some(expected));
+        assert_eq!(
+            note_target(Path::new(&format!("01/23/{}", &hash[4..]))),
+            Some(expected)
+        );
+        assert_eq!(note_target(Path::new("0123")), None, "short prefix");
+        assert_eq!(note_target(Path::new(&hash.to_uppercase())), None);
+        assert_eq!(note_target(Path::new("README")), None);
+    }
+
+    #[test]
+    fn notes_commit_follows_the_notes_ref() {
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit("A", &[("a.txt", "a")]);
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        assert_eq!(parser.notes_commit().unwrap(), None);
+
+        test_repo.add_note(&hash, "Constraint: c1");
+        let first = parser.notes_commit().unwrap().expect("notes ref exists");
+        test_repo.overwrite_note(&hash, "Constraint: c2");
+        let second = parser.notes_commit().unwrap().expect("notes ref exists");
+        assert_ne!(first, second, "every note write moves the ref");
+        assert_eq!(
+            parser
+                .notes_changed_between(Some(&first), Some(&second))
+                .unwrap(),
+            [hash]
+        );
     }
 
     // ── Test: Git Notes from refs/notes/lory ───────────────────────────
