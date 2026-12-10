@@ -465,8 +465,8 @@ CREATE TABLE IF NOT EXISTS sync_state (
 ### 5.2 Index Lifecycle
 
 1. **Auto-init**: On first `lory` command in a repo, check for `.lory/index.db`. If absent, create it and run full history scan.
-2. **Incremental sync**: On subsequent runs, read `sync_state.last_commit`, walk commits from HEAD back to that hash, index only new commits.
-3. **Rebuild**: `lory init --rebuild` drops and recreates the index from scratch.
+2. **Incremental sync**: On subsequent runs, read `sync_state.last_commit`, index the commits HEAD reaches but `last_commit` does not, and delete the atoms of commits `last_commit` reaches but HEAD does not. The second set is non-empty after an amend, rebase, reset or branch switch. The index therefore always holds exactly the atoms of HEAD's history, the same set `--no-index` scans. If `last_commit` no longer exists (garbage collected), rebuild from scratch.
+3. **Rebuild**: `lory init --rebuild` drops and recreates the index from scratch. `lory init` without `--rebuild` also rescans HEAD's history and drops atoms it does not reach. Indexes written before sync version 1 (`PRAGMA user_version`) only ever added atoms; they are rebuilt once automatically.
 4. **Notes integration**: After indexing commit trailers, also scan `refs/notes/lory` for git notes and merge them (source = `git_note`).
 
 ### 5.3 Path-Scoped Queries

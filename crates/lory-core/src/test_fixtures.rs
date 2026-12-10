@@ -383,6 +383,31 @@ impl TestRepo {
         index.write().expect("failed to write index");
     }
 
+    /// Replace HEAD with a commit that has the same parents and tree but a
+    /// new message, like `git commit --amend`. The old commit stays in the
+    /// object database, as it does after a real amend.
+    pub fn amend_head(&self, message: &str) -> String {
+        let head = self
+            .repo
+            .head()
+            .expect("no HEAD")
+            .peel_to_commit()
+            .expect("HEAD not a commit");
+        head.amend(Some("HEAD"), None, None, None, Some(message), None)
+            .expect("failed to amend HEAD")
+            .to_string()
+    }
+
+    /// Move the current branch and working tree to `commit_hash`, like
+    /// `git reset --hard`.
+    pub fn reset_hard(&self, commit_hash: &str) {
+        let oid = git2::Oid::from_str(commit_hash).expect("invalid commit hash");
+        let obj = self.repo.find_object(oid, None).expect("commit not found");
+        self.repo
+            .reset(&obj, git2::ResetType::Hard, None)
+            .expect("failed to reset");
+    }
+
     /// Create a new branch pointing at HEAD.
     pub fn create_branch(&self, name: &str) {
         let head = self.repo.head().expect("failed to get HEAD");
