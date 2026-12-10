@@ -60,6 +60,22 @@ impl FindingKind {
             | FindingKind::DirectiveRelevant { commit_hash, .. } => commit_hash,
         }
     }
+
+    /// Variant rank plus the source record's own text: the last tiebreak
+    /// when sorting findings (lory-z1vm). One commit can carry several
+    /// constraints, rejections or directives for the same file, so
+    /// `(diff_path, commit_hash)` alone leaves them in SQL row order.
+    pub(crate) fn tiebreak_key(&self) -> (u8, &str, &str) {
+        match self {
+            FindingKind::ConstraintViolation { content, .. } => (0, content, ""),
+            FindingKind::RejectionReimplemented {
+                alternative,
+                reason,
+                ..
+            } => (1, alternative, reason),
+            FindingKind::DirectiveRelevant { content, .. } => (2, content, ""),
+        }
+    }
 }
 
 /// A single finding from the review process.

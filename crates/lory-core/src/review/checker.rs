@@ -42,7 +42,26 @@ const MIN_KEYWORDS: usize = 2;
 /// hundreds of findings, overwhelming the consumer (human or AI agent) and
 /// bloating token budgets. 50 is chosen as a pragmatic limit — enough to
 /// surface all meaningful signals in practice, while keeping output readable.
+///
+/// The cap is applied after sorting, never while collecting: which findings
+/// survive must not depend on `HashMap` iteration order, and a violation in
+/// any file must outrank every warning (lory-z1vm).
 const MAX_FINDINGS: usize = 50;
+
+/// Total order for review findings: violations first, then higher score,
+/// then file path, source commit, finding kind and the record's text.
+///
+/// Every key comes from the finding itself, so the order (and with it the
+/// set that survives [`MAX_FINDINGS`]) is the same on every run, whatever
+/// order the diff's `HashMap` or the index's SQL rows yield (lory-z1vm).
+fn compare_findings(a: &ReviewFinding, b: &ReviewFinding) -> Ordering {
+    b.severity
+        .cmp(&a.severity)
+        .then_with(|| b.match_score.total_cmp(&a.match_score))
+        .then_with(|| a.diff_path.cmp(&b.diff_path))
+        .then_with(|| a.kind.commit_hash().cmp(b.kind.commit_hash()))
+        .then_with(|| a.kind.tiebreak_key().cmp(&b.kind.tiebreak_key()))
+}
 
 /// Check a diff against the decision context index and report findings.
 ///
@@ -51,7 +70,8 @@ const MAX_FINDINGS: usize = 50;
 /// 2. Query rejections — flag if keyword overlap on alternative >= 0.5
 /// 3. Query directives — surface all as warnings
 ///
-/// Returns findings sorted: violations first (desc), then by score (desc).
+/// Returns at most [`MAX_FINDINGS`] findings in [`compare_findings`] order:
+/// violations first, then by score (desc), with deterministic tiebreaks.
 #[allow(clippy::cast_precision_loss)]
 pub fn run_review(
     engine: &QueryEngine,
@@ -78,12 +98,12 @@ pub fn run_review(
     let rejections_by_file = engine.rejected_batch_grouped(&path_refs, None)?;
     let directives_by_file = engine.directives_batch_grouped(&path_refs)?;
 
-    for (path, added_lines) in &diff.file_diffs {
-        // Stop accumulating once we hit the cap (lory-ceyr).
-        if findings.len() >= MAX_FINDINGS {
-            break;
-        }
-
+    // Walk files in sorted order and collect every finding; the cap is
+    // applied after sorting (see MAX_FINDINGS). The batch queries above
+    // already hold all records in memory, so collecting them all adds no
+    // index work.
+    for path in &changed_files {
+        let added_lines = &diff.file_diffs[path];
         let corpus = added_lines.to_lowercase();
         let corpus_words = tokenize_corpus(&corpus);
 
@@ -91,9 +111,6 @@ pub fn run_review(
         let empty_constraints = Vec::new();
         let constraints = constraints_by_file.get(path).unwrap_or(&empty_constraints);
         for cr in constraints {
-            if findings.len() >= MAX_FINDINGS {
-                break;
-            }
             let keywords = keyword_cache
                 .entry(cr.record.content.clone())
                 .or_insert_with(|| extract_keywords(&cr.record.content));
@@ -142,9 +159,6 @@ pub fn run_review(
         let empty_rejections = Vec::new();
         let rejections = rejections_by_file.get(path).unwrap_or(&empty_rejections);
         for rr in rejections {
-            if findings.len() >= MAX_FINDINGS {
-                break;
-            }
             let keywords = keyword_cache
                 .entry(rr.record.alternative.clone())
                 .or_insert_with(|| extract_keywords(&rr.record.alternative));
@@ -185,9 +199,6 @@ pub fn run_review(
         let empty_directives = Vec::new();
         let directives = directives_by_file.get(path).unwrap_or(&empty_directives);
         for dr in directives {
-            if findings.len() >= MAX_FINDINGS {
-                break;
-            }
             let explanation = format!(
                 "Directive from {} applies to modified file {}",
                 short_hash(&dr.record.commit_hash, 7),
@@ -207,24 +218,10 @@ pub fn run_review(
         }
     }
 
-    // Sort: violations before warnings, then higher score first, then
-    // by (diff_path, commit_hash) for deterministic tiebreaking. Without
-    // the secondary keys, findings with equal severity+score could reorder
-    // across runs because upstream keyword lookups route through
-    // non-deterministically-ordered HashSet/HashMap iteration — a real
-    // risk for byte-identical output assertions and snapshot tests
-    // (lory-ze0b).
-    findings.sort_by(|a, b| {
-        b.severity
-            .cmp(&a.severity)
-            .then(
-                b.match_score
-                    .partial_cmp(&a.match_score)
-                    .unwrap_or(Ordering::Equal),
-            )
-            .then_with(|| a.diff_path.cmp(&b.diff_path))
-            .then_with(|| a.kind.commit_hash().cmp(b.kind.commit_hash()))
-    });
+    // Sort before capping so the output is byte-stable across runs
+    // (lory-ze0b, lory-z1vm).
+    findings.sort_by(compare_findings);
+    findings.truncate(MAX_FINDINGS);
 
     let violation_count = findings
         .iter()
@@ -840,6 +837,129 @@ mod tests {
             report.findings[0].explanation.contains("may be outdated"),
             "stale constraint should be annotated: {}",
             report.findings[0].explanation,
+        );
+    }
+
+    // ── Determinism and capping (lory-z1vm) ─────────────────────────
+
+    /// 20 files that each carry `MAX_FINDINGS` directive warnings, plus one
+    /// file whose diff violates a constraint. Its name sorts last, so
+    /// iterating files in any order other than sorted order reaches it after
+    /// the cap was already full.
+    fn crowded_review() -> (QueryEngine, Vec<(String, String)>) {
+        let warn_files: Vec<String> = (0..20).map(|i| format!("src/w{i:02}.rs")).collect();
+        let directive_texts: Vec<String> = (0..MAX_FINDINGS)
+            .map(|i| format!("Directive number {i:02} for every warned file"))
+            .collect();
+        let warn_atom = TestAtomBuilder::new()
+            .commit_hash("eee5555eee5555")
+            .files(&warn_files.iter().map(String::as_str).collect::<Vec<_>>())
+            .directives(
+                &directive_texts
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+            )
+            .days_ago(1)
+            .build();
+        let violation_atom = make_atom(
+            "fff6666fff6666",
+            &["src/zz_auth.rs"],
+            &["Token introspection is not supported"],
+            &[],
+            &[],
+            1,
+        );
+        let engine = engine_with_atoms(&[warn_atom, violation_atom]);
+
+        let mut entries: Vec<(String, String)> = warn_files
+            .into_iter()
+            .map(|f| (f, "some change".to_string()))
+            .collect();
+        entries.push((
+            "src/zz_auth.rs".to_string(),
+            "fn token_introspection_handler() { introspection_enabled = true }".to_string(),
+        ));
+        (engine, entries)
+    }
+
+    fn diff_from(entries: &[(String, String)]) -> DiffContent {
+        DiffContent {
+            file_diffs: entries.iter().cloned().collect(),
+        }
+    }
+
+    #[test]
+    fn cap_keeps_violation_from_any_file_over_warnings() {
+        let (engine, entries) = crowded_review();
+        let report = run_review(&engine, &diff_from(&entries), "base", "HEAD").unwrap();
+
+        assert_eq!(report.findings.len(), MAX_FINDINGS);
+        assert_eq!(
+            report.violation_count, 1,
+            "the violation must survive the cap"
+        );
+        assert_eq!(report.findings[0].diff_path, "src/zz_auth.rs");
+        assert_eq!(report.findings[0].severity, ReviewSeverity::Violation);
+        // The remaining slots go to the warnings that sort first: the
+        // alphabetically first file, in directive-text order.
+        for (i, f) in report.findings[1..].iter().enumerate() {
+            assert_eq!(f.diff_path, "src/w00.rs");
+            let FindingKind::DirectiveRelevant { content, .. } = &f.kind else {
+                panic!("expected a directive warning, got {:?}", f.kind);
+            };
+            assert_eq!(
+                content,
+                &format!("Directive number {i:02} for every warned file")
+            );
+        }
+    }
+
+    #[test]
+    fn review_output_is_byte_identical_across_runs() {
+        let (engine, entries) = crowded_review();
+        let mut reversed = entries.clone();
+        reversed.reverse();
+
+        // Each DiffContent gets a fresh HashMap with its own random seed,
+        // so the file iteration order differs between these runs.
+        let outputs: Vec<String> = (0..6)
+            .map(|i| {
+                let source = if i % 2 == 0 { &entries } else { &reversed };
+                let report = run_review(&engine, &diff_from(source), "base", "HEAD").unwrap();
+                serde_json::to_string(&report).unwrap()
+            })
+            .collect();
+        for (i, out) in outputs.iter().enumerate().skip(1) {
+            assert_eq!(out, &outputs[0], "run {i} differs from run 0");
+        }
+    }
+
+    #[test]
+    fn findings_from_one_commit_on_one_file_are_ordered_by_text() {
+        let atom = make_atom(
+            "ggg7777ggg7777",
+            &["src/lib.rs"],
+            &[],
+            &[],
+            &["Zeta directive comes last", "Alpha directive comes first"],
+            1,
+        );
+        let engine = engine_with_atoms(&[atom]);
+        let diff = diff_with(&[("src/lib.rs", "some change")]);
+
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        let contents: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|f| match &f.kind {
+                FindingKind::DirectiveRelevant { content, .. } => content.as_str(),
+                other => panic!("unexpected finding {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            contents,
+            ["Alpha directive comes first", "Zeta directive comes last"]
         );
     }
 }
