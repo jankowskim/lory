@@ -115,16 +115,28 @@ impl QueryEngine {
 
         let config = crate::config::load_config(&lory_dir)?;
         let store = IndexStore::open_or_create(&lory_dir)?;
-        let mut sync = IndexSync::new(parser, store);
-        if config.index.auto_sync {
+        let mut engine = Self::new(store, config);
+        engine.sync(parser)?;
+        Ok((engine, repo_root))
+    }
+
+    /// Bring the index up to date with the repository `parser` reads:
+    /// [`IndexSync::ensure_current`], or only [`IndexSync::ensure_built`]
+    /// when `[index] auto_sync = false`, where the user refreshes the index
+    /// with `lory init` instead (lory-1o7v).
+    ///
+    /// [`from_repo`](Self::from_repo) calls this once. A long-lived engine,
+    /// like the MCP server's, calls it again before each query so it sees
+    /// commits and notes made since it started (lory-2m0u). When nothing
+    /// moved, that costs a sync-state read and two ref lookups.
+    pub fn sync(&mut self, parser: GitParser) -> Result<(), IndexError> {
+        let mut sync = IndexSync::new(parser, &mut self.store);
+        if self.config.index.auto_sync {
             sync.ensure_current()?;
         } else {
-            // The user refreshes the index with `lory init` instead
-            // (lory-1o7v). It is still built on first use.
             sync.ensure_built()?;
         }
-
-        Ok((Self::new(sync.into_store(), config), repo_root))
+        Ok(())
     }
 
     /// Full context query: retrieve all atom types, scored and budget-trimmed.
@@ -1766,6 +1778,47 @@ mod tests {
         // On, the default: the next query catches up.
         std::fs::remove_file(&config_path).unwrap();
         assert_eq!(atom_count(), 2);
+    }
+
+    #[test]
+    fn sync_catches_a_long_lived_engine_up_with_commits_and_notes() {
+        // The MCP server keeps one engine for a whole session (lory-2m0u).
+        let test_repo = crate::test_fixtures::TestRepo::new();
+        let first = test_repo.commit("First\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let (mut engine, _) = QueryEngine::from_repo(test_repo.path(), false).unwrap();
+
+        test_repo.commit("Second\n\nConstraint: c2", &[("src/b.rs", "b")]);
+        test_repo.add_note(&first, "Constraint: From a note");
+        let constraints = |engine: &QueryEngine| {
+            let mut texts: Vec<String> = engine
+                .constraints("src/", false, None)
+                .unwrap()
+                .into_iter()
+                .map(|c| c.record.content)
+                .collect();
+            texts.sort();
+            texts
+        };
+        assert_eq!(constraints(&engine), ["c1"], "nothing synced yet");
+
+        engine
+            .sync(GitParser::open(test_repo.path()).unwrap())
+            .unwrap();
+        assert_eq!(constraints(&engine), ["From a note", "c1", "c2"]);
+    }
+
+    #[test]
+    fn sync_leaves_the_index_alone_when_auto_sync_is_off() {
+        let test_repo = crate::test_fixtures::TestRepo::new();
+        test_repo.commit("First\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let (mut engine, _) = QueryEngine::from_repo(test_repo.path(), false).unwrap();
+        engine.config.index.auto_sync = false;
+
+        test_repo.commit("Second\n\nConstraint: c2", &[("src/b.rs", "b")]);
+        engine
+            .sync(GitParser::open(test_repo.path()).unwrap())
+            .unwrap();
+        assert_eq!(engine.store().atom_count().unwrap(), 1);
     }
 
     // ── context() — since filter boundary ───────────────────────────
