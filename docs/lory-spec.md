@@ -758,6 +758,10 @@ Check a diff against the decision context index and report findings:
 - Rejection re-implementations: diff re-implements a previously rejected approach
 - Directive warnings: directives that apply to modified files
 
+Records from the commits under review (those HEAD reaches and <ref> does not)
+are skipped: they belong to the change itself, so a commit's own Constraint:,
+Rejected: and Directive: trailers never count against it.
+
 --base <ref>    Compare HEAD against this ref (default: auto-detect merge base
                 with main/master, trying local then origin/remote)
 --staged        Review only staged changes (index vs HEAD). Mutually exclusive

@@ -896,3 +896,38 @@ fn lifecycle_auto_sync_off_waits_for_lory_init() {
         .success()
         .stdout(predicate::str::contains("At most eight workers"));
 }
+
+/// A commit's own `Rejected:` trailer is not a finding against that commit,
+/// even when its diff repeats the rejected alternative's words, as when
+/// a TODO names the deferred approach (lory-r4m7).
+#[test]
+fn lifecycle_review_skips_records_of_the_reviewed_commit() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+    std::fs::write(
+        repo.path().join("deny.toml"),
+        "# TODO: migrate chrono to jiff once the release is out\n",
+    )
+    .unwrap();
+    run_git(repo.path(), &["add", "deny.toml"]);
+    run_git(
+        repo.path(),
+        &[
+            "commit",
+            "-m",
+            "Ignore the chrono advisory for now\n\nRejected: Migrating chrono to jiff in this change | too large for a security fix",
+        ],
+    );
+
+    let output = lory_cmd(&repo)
+        .args(["review", "--base", "HEAD~1", "--format", "json"])
+        .output()
+        .expect("spawn lory");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
+        panic!(
+            "invalid JSON ({e}): {}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    });
+    assert_eq!(report["violation_count"], 0, "{report}");
+    assert!(output.status.success(), "{report}");
+}

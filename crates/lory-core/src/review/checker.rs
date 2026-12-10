@@ -70,6 +70,9 @@ fn compare_findings(a: &ReviewFinding, b: &ReviewFinding) -> Ordering {
 /// 2. Query rejections — flag if keyword overlap on alternative >= 0.5
 /// 3. Query directives — surface all as warnings
 ///
+/// Records from the commits in [`DiffContent::commits`] are skipped: they
+/// are part of the change under review, not context it must respect.
+///
 /// Returns at most [`MAX_FINDINGS`] findings in [`compare_findings`] order:
 /// violations first, then by score (desc), with deterministic tiebreaks.
 #[allow(clippy::cast_precision_loss)]
@@ -107,10 +110,19 @@ pub fn run_review(
         let corpus = added_lines.to_lowercase();
         let corpus_words = tokenize_corpus(&corpus);
 
+        // Records from commits inside the reviewed range belong to the
+        // change itself: a commit cannot violate the constraint or re-do the
+        // rejection it records, and its own directives are not news to its
+        // author (lory-r4m7).
+        let in_change = |hash: &str| diff.commits.contains(hash);
+
         // 1. Constraints
         let empty_constraints = Vec::new();
         let constraints = constraints_by_file.get(path).unwrap_or(&empty_constraints);
         for cr in constraints {
+            if in_change(&cr.record.commit_hash) {
+                continue;
+            }
             let keywords = keyword_cache
                 .entry(cr.record.content.clone())
                 .or_insert_with(|| extract_keywords(&cr.record.content));
@@ -159,6 +171,9 @@ pub fn run_review(
         let empty_rejections = Vec::new();
         let rejections = rejections_by_file.get(path).unwrap_or(&empty_rejections);
         for rr in rejections {
+            if in_change(&rr.record.commit_hash) {
+                continue;
+            }
             let keywords = keyword_cache
                 .entry(rr.record.alternative.clone())
                 .or_insert_with(|| extract_keywords(&rr.record.alternative));
@@ -199,6 +214,9 @@ pub fn run_review(
         let empty_directives = Vec::new();
         let directives = directives_by_file.get(path).unwrap_or(&empty_directives);
         for dr in directives {
+            if in_change(&dr.record.commit_hash) {
+                continue;
+            }
             let explanation = format!(
                 "Directive from {} applies to modified file {}",
                 short_hash(&dr.record.commit_hash, 7),
@@ -248,7 +266,6 @@ mod tests {
     use crate::config::LoryConfig;
     use crate::index::store::IndexStore;
     use crate::test_fixtures::TestAtomBuilder;
-    use std::collections::HashMap;
 
     /// Build a minimal `QueryEngine` from a set of atoms (in-memory index).
     fn engine_with_atoms(atoms: &[LoryAtom]) -> QueryEngine {
@@ -278,12 +295,63 @@ mod tests {
             .build()
     }
 
+    #[test]
+    fn records_from_commits_in_the_reviewed_change_are_skipped() {
+        // The commit under review records a constraint, a rejection and a
+        // directive whose words its own diff repeats. An older commit
+        // records the same rejection. Only the older one counts (lory-r4m7).
+        let own = make_atom(
+            "fff6666fff6666",
+            &["src/retry/handler.rs"],
+            &["Retries never exceed the gateway budget"],
+            &[(
+                "Exponential backoff with jitter",
+                "gateway rate-limits retries",
+            )],
+            &["Keep retries idempotent"],
+            0,
+        );
+        let older = make_atom(
+            "bbb2222bbb2222",
+            &["src/retry/handler.rs"],
+            &[],
+            &[("Exponential backoff with jitter", "tried in 2024")],
+            &[],
+            30,
+        );
+        let engine = engine_with_atoms(&[own, older]);
+        let mut diff = diff_with(&[(
+            "src/retry/handler.rs",
+            "fn exponential_backoff_with_jitter() { retries_never_exceed_gateway_budget() }",
+        )]);
+
+        let without_range = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        assert!(
+            without_range
+                .findings
+                .iter()
+                .any(|f| f.kind.commit_hash() == "fff6666fff6666"),
+            "precondition: the commit's own records match its diff"
+        );
+
+        diff.commits.insert("fff6666fff6666".to_string());
+        let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
+        let sources: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|f| f.kind.commit_hash())
+            .collect();
+        assert_eq!(sources, ["bbb2222bbb2222"]);
+        assert_eq!((report.violation_count, report.warning_count), (1, 0));
+    }
+
     fn diff_with(entries: &[(&str, &str)]) -> DiffContent {
         DiffContent {
             file_diffs: entries
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            ..DiffContent::default()
         }
     }
 
@@ -362,6 +430,7 @@ mod tests {
         }
         let diff = DiffContent {
             file_diffs: diff_entries.into_iter().collect(),
+            ..DiffContent::default()
         };
 
         let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
@@ -520,9 +589,7 @@ mod tests {
             30,
         );
         let engine = engine_with_atoms(&[atom]);
-        let diff = DiffContent {
-            file_diffs: HashMap::new(),
-        };
+        let diff = DiffContent::default();
 
         let report = run_review(&engine, &diff, "base", "HEAD").unwrap();
         assert!(report.findings.is_empty());
@@ -888,6 +955,7 @@ mod tests {
     fn diff_from(entries: &[(String, String)]) -> DiffContent {
         DiffContent {
             file_diffs: entries.iter().cloned().collect(),
+            ..DiffContent::default()
         }
     }
 

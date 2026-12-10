@@ -57,9 +57,14 @@ pub enum GitError {
 ///
 /// Produced by [`parser::GitParser::diff_between`] and [`parser::GitParser::diff_staged`].
 /// Consumed by [`crate::review::checker::run_review`].
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct DiffContent {
     /// Map from repo-relative file path to concatenated added lines
     /// (the `+` lines from the patch, without the leading `+`).
     pub file_diffs: std::collections::HashMap<String, String>,
+    /// Hashes of the commits the diff consists of: those `head` reaches and
+    /// `base` does not. Decision records from these commits belong to the
+    /// change under review, so review does not check the diff against them
+    /// (lory-r4m7). Empty for staged changes, which are not committed yet.
+    pub commits: std::collections::HashSet<String>,
 }

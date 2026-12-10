@@ -540,7 +540,15 @@ impl GitParser {
         let diff = self
             .repo
             .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)?;
-        Self::parse_diff_added_lines(&diff)
+        let mut content = Self::parse_diff_added_lines(&diff)?;
+
+        let mut revwalk = self.repo.revwalk()?;
+        revwalk.push(head_commit.id())?;
+        revwalk.hide(base_commit.id())?;
+        content.commits = revwalk
+            .map(|oid| oid.map(|o| o.to_string()))
+            .collect::<Result<_, _>>()?;
+        Ok(content)
     }
 
     /// Compute the diff of staged changes (index vs HEAD).
@@ -651,6 +659,7 @@ impl GitParser {
         })?;
         Ok(super::DiffContent {
             file_diffs: file_diffs.into_iter().map(|(k, (v, _))| (k, v)).collect(),
+            commits: std::collections::HashSet::new(),
         })
     }
 
@@ -1934,6 +1943,31 @@ Confidence: low";
             content.contains("modified"),
             "diff should contain the new content"
         );
+    }
+
+    // ── Test: DiffContent::commits (lory-r4m7) ─────────────────────────
+
+    #[test]
+    fn diff_between_lists_the_commits_the_diff_consists_of() {
+        let test_repo = TestRepo::new();
+        let base = test_repo.commit("Base", &[("a.txt", "a")]);
+        let second = test_repo.commit("Second", &[("b.txt", "b")]);
+        let third = test_repo.commit("Third", &[("c.txt", "c")]);
+        let parser = GitParser::open(test_repo.path()).unwrap();
+
+        let diff = parser.diff_between(&base, "HEAD").unwrap();
+        let expected: HashSet<String> = [second, third].into_iter().collect();
+        assert_eq!(diff.commits, expected);
+
+        assert!(
+            parser
+                .diff_between("HEAD", "HEAD")
+                .unwrap()
+                .commits
+                .is_empty()
+        );
+        test_repo.stage_file("d.txt", "d");
+        assert!(parser.diff_staged().unwrap().commits.is_empty());
     }
 
     // ── Test: resolve_review_diff ──────────────────────────────────────
