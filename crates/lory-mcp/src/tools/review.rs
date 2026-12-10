@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, Content};
+use rmcp::model::{CallToolResult, ContentBlock};
 
 use lory_core::git::parser::GitParser;
 use lory_core::query::engine::QueryEngine;
@@ -32,7 +32,7 @@ pub fn lory_review(
         .map_err(|e| super::internal_error("diff error", e))?;
 
     if diff.file_diffs.is_empty() {
-        return Ok(CallToolResult::success(vec![Content::text(
+        return Ok(CallToolResult::success(vec![ContentBlock::text(
             "No changes to review.",
         )]));
     }
@@ -43,8 +43,8 @@ pub fn lory_review(
     let out = lory_core::output::format_review_compact(&report);
 
     if report.violation_count > 0 || (strict && report.warning_count > 0) {
-        return Ok(CallToolResult::error(vec![Content::text(out)]));
+        return Ok(CallToolResult::error(vec![ContentBlock::text(out)]));
     }
 
-    Ok(CallToolResult::success(vec![Content::text(out)]))
+    Ok(CallToolResult::success(vec![ContentBlock::text(out)]))
 }

@@ -917,13 +917,19 @@ fn lory_commit_rejects_invalid_enum() {
     let call_msg = r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"lory_commit","arguments":{"intent":"Test","confidence":"super-high"}},"id":5}"#;
     let response = send_and_receive(&mut stdin, &stdout, call_msg);
 
-    // Should return an error, not a result
+    // rmcp 3 reports argument-deserialization failures in-band as a tool
+    // execution error (`isError: true`) rather than a JSON-RPC error, so the
+    // calling model sees the message and can correct its arguments. Errors
+    // raised by our own handlers via McpError::invalid_params are still
+    // JSON-RPC errors (see the security edge-case tests near the top).
     assert!(
-        response["error"].is_object(),
-        "expected error for invalid enum: {response}"
+        response["error"].is_null() && response["result"]["isError"] == true,
+        "expected an in-band tool error for invalid enum: {response}"
     );
-    let err_msg = response["error"]["message"].as_str().unwrap_or("");
-    // The error is raised at JSON deserialization time now (lory-245l). The
+    let err_msg = response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("");
+    // The error is raised at JSON deserialization time (lory-245l). The
     // message includes the invalid value and the list of accepted values.
     assert!(
         err_msg.contains("super-high") && err_msg.contains("low"),

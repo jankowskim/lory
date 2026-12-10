@@ -10,7 +10,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, Content};
+use rmcp::model::{CallToolResult, ContentBlock};
 
 use lory_core::author::CommitRequest;
 use lory_core::author::builder::CommitBuilder;
@@ -167,7 +167,7 @@ pub fn lory_commit(repo_root: &Path, req: CommitRequest) -> Result<CallToolResul
         .map_err(|e| super::internal_error("failed to create commit", e))?;
 
     let short_oid = short_hash(&oid, 7);
-    Ok(CallToolResult::success(vec![Content::text(format!(
+    Ok(CallToolResult::success(vec![ContentBlock::text(format!(
         "Commit created: {short_oid}\nIntent: {intent_clean}"
     ))]))
 }
@@ -196,7 +196,7 @@ pub fn lory_validate(
         .map_err(|e| super::internal_error("failed to walk commits", e))?;
 
     if atoms.is_empty() {
-        return Ok(CallToolResult::success(vec![Content::text(
+        return Ok(CallToolResult::success(vec![ContentBlock::text(
             "No commits found.",
         )]));
     }
@@ -209,7 +209,7 @@ pub fn lory_validate(
     let summary = ValidationSummary::from_validations(&validations, strict);
     let text = format_validation_compact(&validations, &summary, strict);
 
-    Ok(CallToolResult::success(vec![Content::text(
+    Ok(CallToolResult::success(vec![ContentBlock::text(
         text.trim_end(),
     )]))
 }
