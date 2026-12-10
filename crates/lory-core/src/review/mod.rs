@@ -102,10 +102,25 @@ pub struct ReviewReport {
     pub head_ref: String,
     /// List of files in the diff.
     pub changed_files: Vec<String>,
-    /// All findings, sorted by severity desc then match_score desc.
+    /// The most important findings, at most 50 (lory-ceyr): violations
+    /// first, then by score desc, with deterministic tiebreaks (lory-z1vm).
+    /// Compare with [`Self::total_findings`] to see whether any were dropped.
     pub findings: Vec<ReviewFinding>,
-    /// Count of findings with severity `Violation`.
+    /// Number of findings before the cap, so consumers can tell that
+    /// `findings` is a prefix (lory-ygj1).
+    pub total_findings: usize,
+    /// Count of all findings with severity `Violation`, including any the
+    /// cap dropped from `findings`.
     pub violation_count: usize,
-    /// Count of findings with severity `Warning`.
+    /// Count of all findings with severity `Warning`, including any the
+    /// cap dropped from `findings`.
     pub warning_count: usize,
+}
+
+impl ReviewReport {
+    /// Number of findings the cap dropped from [`Self::findings`].
+    #[must_use]
+    pub fn dropped_findings(&self) -> usize {
+        self.total_findings.saturating_sub(self.findings.len())
+    }
 }

@@ -50,6 +50,7 @@ pub fn run(args: &Args, no_index: bool) -> Result<CommandOutcome, lory_core::Lor
                     head_ref,
                     changed_files: vec![],
                     findings: vec![],
+                    total_findings: 0,
                     violation_count: 0,
                     warning_count: 0,
                 };

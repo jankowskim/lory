@@ -227,6 +227,10 @@ field naming each shortened list:
 The field is absent when nothing was dropped. Counts such as
 `violation_count` or `covered_files` always describe the full result.
 
+`lory review` lists at most 50 findings, most severe first. When there are
+more, `total_findings` and `truncated.findings` say so even without a token
+budget, and the text formats print `showing 50 of N`.
+
 ## Output Formats
 
 Three formats are available via `--format`:

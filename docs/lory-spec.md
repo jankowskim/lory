@@ -781,6 +781,15 @@ Matching algorithm:
   - Minimum 2 extractable keywords required to attempt matching
   - Stale constraints are still checked but annotated in the explanation
 
+Finding cap:
+  At most 50 findings are listed: violations first, then by score, with
+  deterministic tiebreaks. violation_count, warning_count and
+  total_findings count every finding, including those past the cap. When
+  findings were dropped, human output says "Review: 50 of N findings shown"
+  and ends with "... M more findings not shown", compact output appends
+  "(showing 50 of N)", and JSON reports
+  "truncated": {"findings": {"shown": 50, "total": N}}.
+
 Designed for CI enforcement: drop `lory review --base main` in GitHub Actions
 and every PR is automatically checked against the decision context.
 ```

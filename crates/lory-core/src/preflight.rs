@@ -7,7 +7,6 @@ use serde::Serialize;
 
 use crate::git::parser::GitParser;
 use crate::query::engine::{QueryEngine, QueryOpts};
-use crate::review::ReviewSeverity;
 
 /// Render a structured error plus its full `source()` chain as a single
 /// multi-line string, so JSON consumers of `CheckResult::detail` see the
@@ -211,12 +210,9 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
 
     match review_result {
         Some(Ok(report)) => {
-            let violations = report
-                .findings
-                .iter()
-                .filter(|f| f.severity == ReviewSeverity::Violation)
-                .count();
-            let violations = u32::try_from(violations).unwrap_or(u32::MAX);
+            // violation_count and total_findings include findings the
+            // review cap dropped from the list (lory-ygj1).
+            let violations = u32::try_from(report.violation_count).unwrap_or(u32::MAX);
             let status = if violations == 0 {
                 CheckStatus::Pass
             } else {
@@ -227,7 +223,7 @@ pub fn run_preflight(engine: &QueryEngine, parser: &GitParser) -> PreflightRepor
                 status,
                 detail: format!(
                     "{} findings ({violations} violations)",
-                    report.findings.len()
+                    report.total_findings
                 ),
                 issue_count: violations,
             });
