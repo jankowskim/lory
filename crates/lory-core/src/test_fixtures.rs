@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use crate::time::Timestamp;
 
 use crate::atom::{
     AtomSource, Author, Confidence, LoryAtom, Rejection, Relationship, RelationshipKind,
@@ -26,7 +26,7 @@ use crate::atom::{
 /// ```
 pub(crate) struct TestAtomBuilder {
     commit_hash: String,
-    timestamp: DateTime<Utc>,
+    timestamp: Timestamp,
     author: Author,
     files_changed: Vec<PathBuf>,
     intent: String,
@@ -48,9 +48,7 @@ impl Default for TestAtomBuilder {
     fn default() -> Self {
         Self {
             commit_hash: "abc123def456".to_string(),
-            timestamp: chrono::DateTime::parse_from_rfc3339("2024-03-15T10:30:00Z")
-                .unwrap()
-                .with_timezone(&Utc),
+            timestamp: crate::time::parse_rfc3339("2024-03-15T10:30:00Z").unwrap(),
             author: Author {
                 name: "Test".to_string(),
                 email: "test@example.com".to_string(),
@@ -83,13 +81,13 @@ impl TestAtomBuilder {
         self
     }
 
-    pub fn timestamp(mut self, ts: DateTime<Utc>) -> Self {
+    pub fn timestamp(mut self, ts: Timestamp) -> Self {
         self.timestamp = ts;
         self
     }
 
     pub fn days_ago(mut self, days: i64) -> Self {
-        self.timestamp = Utc::now() - chrono::Duration::days(days);
+        self.timestamp = crate::time::now() - crate::time::SignedDuration::from_hours(days * 24);
         self
     }
 

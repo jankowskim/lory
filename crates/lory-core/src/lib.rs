@@ -45,6 +45,7 @@ pub mod stale;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
 pub(crate) mod text;
+pub mod time;
 pub mod trailer;
 
 /// Re-export the core data types for convenience.

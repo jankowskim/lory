@@ -994,7 +994,7 @@ impl IndexStore {
         tx: &rusqlite::Transaction<'_>,
         atom: &LoryAtom,
     ) -> Result<(), super::IndexError> {
-        let timestamp = atom.timestamp.to_rfc3339();
+        let timestamp = crate::time::to_rfc3339(atom.timestamp);
         let confidence = atom.confidence.map(|c| c.to_string());
         let scope_risk = atom.scope_risk.map(|s| s.to_string());
         let reversibility = atom.reversibility.map(|r| r.to_string());
@@ -1120,8 +1120,8 @@ impl IndexStore {
             extensions,
         } = children;
 
-        let timestamp = match chrono::DateTime::parse_from_rfc3339(&row.timestamp) {
-            Ok(dt) => dt.with_timezone(&chrono::Utc),
+        let timestamp = match crate::time::parse_rfc3339(&row.timestamp) {
+            Ok(ts) => ts,
             Err(e) => {
                 tracing::error!(
                     timestamp = %row.timestamp,
@@ -1847,14 +1847,10 @@ mod tests {
         let mut store = IndexStore::open_in_memory().unwrap();
 
         let mut atom_old = test_atom("aaa1111aaa1111", &["src/auth/mod.rs"]);
-        atom_old.timestamp = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        atom_old.timestamp = crate::time::parse_rfc3339("2024-01-01T00:00:00Z").unwrap();
 
         let mut atom_new = test_atom("bbb2222bbb2222", &["src/auth/login.rs"]);
-        atom_new.timestamp = chrono::DateTime::parse_from_rfc3339("2024-06-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        atom_new.timestamp = crate::time::parse_rfc3339("2024-06-01T00:00:00Z").unwrap();
 
         store.insert_atom(&atom_old).unwrap();
         store.insert_atom(&atom_new).unwrap();

@@ -7,12 +7,6 @@
 [advisories]
 version = 2
 unmaintained = "all"
-ignore = [
-    # TODO(lory-sdhz): chrono is flagged unmaintained (no vulnerability). It is
-    # used across ~23 files, so replacing it is tracked as its own migration to
-    # jiff. Remove this entry when that lands.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; jiff migration tracked in lory-sdhz" },
-]
 
 [licenses]
 allow = [

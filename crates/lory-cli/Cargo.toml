@@ -28,7 +28,7 @@ clap_complete = "4"
 serde = { workspace = true }
 serde_json = { workspace = true }
 # Date parsing for --since flag
-chrono = { workspace = true }
+jiff = { workspace = true }
 # Async runtime for backfill engine
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 # Structured logging (surface warnings from lory-core)

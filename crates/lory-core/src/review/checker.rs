@@ -63,9 +63,9 @@ pub fn run_review(
     let mut changed_files: Vec<String> = diff.file_diffs.keys().cloned().collect();
     changed_files.sort();
 
-    // Snapshot today's date once, outside the loop, so we don't call
-    // Utc::now() on every constraint in every file.
-    let today = chrono::Utc::now().date_naive();
+    // Snapshot today's date once, outside the loop, so we don't read
+    // the clock for every constraint in every file.
+    let today = crate::time::today_utc();
 
     // Pre-compute keyword extraction results to avoid redundant calls when the
     // same constraint or rejection content appears for multiple files (lory-c2qz).
@@ -114,12 +114,10 @@ pub fn run_review(
                     path,
                 );
                 if cr.is_stale
-                    && let Ok(ts) = chrono::NaiveDate::parse_from_str(
-                        extract_date(&cr.record.timestamp),
-                        "%Y-%m-%d",
-                    )
+                    && let Ok(ts) =
+                        crate::time::Date::strptime("%Y-%m-%d", extract_date(&cr.record.timestamp))
                 {
-                    let days = (today - ts).num_days();
+                    let days = today.duration_since(ts).as_secs() / 86_400;
                     let _ = write!(
                         explanation,
                         " (note: this constraint is {days} days old and may be outdated)"

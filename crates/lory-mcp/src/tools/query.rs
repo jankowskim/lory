@@ -19,11 +19,11 @@ use rmcp::model::{CallToolResult, ContentBlock};
 
 use lory_core::query::engine::{ConstraintResult, DirectiveResult, QueryResult, RejectionResult};
 
-/// Parse an optional date string into a `chrono::DateTime<Utc>`.
+/// Parse an optional date string into a UTC [`lory_core::time::Timestamp`].
 ///
 /// Delegates to `lory_core::date::parse_since` for unified date parsing
 /// (supports ISO 8601 and natural language like "yesterday", "2 weeks ago").
-pub fn parse_since(since: Option<&str>) -> Result<Option<chrono::DateTime<chrono::Utc>>, McpError> {
+pub fn parse_since(since: Option<&str>) -> Result<Option<lory_core::time::Timestamp>, McpError> {
     lory_core::date::parse_since(since).map_err(|e| McpError::invalid_params(e.to_string(), None))
 }
 

@@ -21,7 +21,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use chrono::TimeZone;
 use git2::{Oid, Sort};
 use tracing::warn;
 
@@ -683,7 +682,7 @@ impl GitParser {
         // git2 returns None only for invalid UTF-8, which is rare.
         let message = commit.message().unwrap_or("");
         let hash = commit.id().to_string();
-        let timestamp = git_time_to_chrono(&commit.time());
+        let timestamp = git_time_to_timestamp(&commit.time());
         let author = Author {
             name: commit.author().name().unwrap_or("").to_string(),
             email: commit.author().email().unwrap_or("").to_string(),
@@ -846,15 +845,15 @@ fn files_touch_path(files: &[PathBuf], dir_path: &Path) -> bool {
     files.iter().any(|f| f.starts_with(dir_path))
 }
 
-/// Convert a [`git2::Time`] to a [`chrono::DateTime<Utc>`].
-fn git_time_to_chrono(time: &git2::Time) -> chrono::DateTime<chrono::Utc> {
-    chrono::Utc
-        .timestamp_opt(time.seconds(), 0)
-        .single()
-        .unwrap_or_else(|| {
-            tracing::warn!("out-of-range git timestamp {}; using epoch", time.seconds());
-            chrono::DateTime::UNIX_EPOCH
-        })
+/// Convert a [`git2::Time`] to a UTC [`Timestamp`](crate::time::Timestamp).
+///
+/// Git's offset is ignored: the instant is what matters, and lory renders
+/// every timestamp in UTC.
+fn git_time_to_timestamp(time: &git2::Time) -> crate::time::Timestamp {
+    crate::time::Timestamp::from_second(time.seconds()).unwrap_or_else(|_| {
+        tracing::warn!("out-of-range git timestamp {}; using epoch", time.seconds());
+        crate::time::Timestamp::UNIX_EPOCH
+    })
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -1398,10 +1397,9 @@ Confidence: low";
         let atoms = parser.walk_all().unwrap();
 
         // Timestamp should be recent (within the last minute)
-        let now = chrono::Utc::now();
-        let diff = now - atoms[0].timestamp;
+        let now = crate::time::now();
         assert!(
-            diff.num_seconds() < 60,
+            crate::time::seconds_between(atoms[0].timestamp, now) < 60,
             "timestamp should be recent, got {:?}",
             atoms[0].timestamp
         );

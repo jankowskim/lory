@@ -14,15 +14,23 @@ path = "src/main.rs"
 [dependencies]
 # Core business logic
 lory-core = { path = "../lory-core", default-features = false }
-# MCP SDK
-rmcp = { version = "3.13", features = ["server", "transport-io"] }
+# MCP SDK. Default features minus "chrono": that feature only adds chrono
+# constructors for Annotated::last_modified, which lory does not use, and it
+# would keep the unmaintained chrono crate (RUSTSEC-2026-0543) in the tree
+# via rmcp and schemars (lory-sdhz).
+rmcp = { version = "3.13", default-features = false, features = [
+    "base64",
+    "macros",
+    "server",
+    "transport-io",
+] }
 # Async runtime
 tokio = { workspace = true, features = ["rt-multi-thread", "io-std"] }
 # Serialization
 serde = { workspace = true }
 serde_json = { workspace = true }
 # Date handling
-chrono = { workspace = true }
+jiff = { workspace = true }
 # Structured logging. tracing-subscriber is installed in main.rs to
 # route tracing::error!/warn!/info! from lory-core and the tool handlers
 # to stderr (stdout is reserved for the JSON-RPC protocol). Without a

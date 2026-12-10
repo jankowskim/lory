@@ -30,7 +30,7 @@ serde_json = { workspace = true }
 # TOML config parsing
 toml = { workspace = true }
 # Date/time handling
-chrono = { workspace = true }
+jiff = { workspace = true }
 # Error handling
 thiserror = { workspace = true }
 # Structured logging
