@@ -80,6 +80,22 @@ pub struct SyncState {
     pub last_commit: String,
     pub last_sync: String,
     pub total_atoms: usize,
+    /// The commit `refs/notes/lory` pointed to when the index was synced,
+    /// `""` if the ref did not exist. `None` means unknown: the row was
+    /// written by a lory that did not record notes (before lory-zoz6), so a
+    /// sync cannot tell which notes changed and rebuilds instead.
+    pub notes_commit: Option<String>,
+}
+
+/// What [`IndexStore::apply_sync`] changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedSync {
+    /// Atoms deleted for the `removed` commits.
+    pub removed: usize,
+    /// Added atoms that replaced an atom of the same commit.
+    pub replaced: usize,
+    /// Atoms in the index afterwards.
+    pub total_atoms: usize,
 }
 
 // ── Schema SQL ───────────────────────────────────────────────────────────
@@ -158,7 +174,8 @@ CREATE TABLE IF NOT EXISTS sync_state (
     id              INTEGER PRIMARY KEY CHECK (id = 1),
     last_commit     TEXT NOT NULL,
     last_sync       TEXT NOT NULL,
-    total_atoms     INTEGER NOT NULL DEFAULT 0
+    total_atoms     INTEGER NOT NULL DEFAULT 0,
+    notes_commit    TEXT
 );
 
 -- Indices on atom_id for child table JOINs and load queries.
@@ -495,6 +512,7 @@ impl IndexStore {
         Self::migrate_related_commits_kind(conn)?;
         Self::migrate_content_hash(conn)?;
         Self::migrate_compacted_summary(conn)?;
+        Self::migrate_sync_state_notes_commit(conn)?;
         Ok(())
     }
 
@@ -561,6 +579,23 @@ impl IndexStore {
         Ok(())
     }
 
+    /// Add `notes_commit` to `sync_state` if it doesn't exist (lory-zoz6).
+    ///
+    /// Existing rows get NULL, which [`SyncState::notes_commit`] reads as
+    /// unknown, so the next sync rebuilds the index once.
+    fn migrate_sync_state_notes_commit(
+        conn: &rusqlite::Connection,
+    ) -> Result<(), super::IndexError> {
+        let has_col = conn
+            .prepare("PRAGMA table_info(sync_state)")?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .any(|c| c.as_deref() == Ok("notes_commit"));
+        if !has_col {
+            conn.execute_batch("ALTER TABLE sync_state ADD COLUMN notes_commit TEXT;")?;
+        }
+        Ok(())
+    }
+
     /// Insert a single [`LoryAtom`] into the index.
     ///
     /// If a row with the same `commit_hash` already exists, this is a
@@ -584,20 +619,21 @@ impl IndexStore {
         Ok(())
     }
 
-    /// Move the index from one commit's history to another's in a single
-    /// transaction: delete the atoms of the `removed` commits, insert
-    /// `added`, and record `last_commit` with the resulting atom count.
+    /// Move the index to a new sync state in a single transaction: delete
+    /// the atoms of the `removed` commits, insert `added`, and record
+    /// `state` with `total_atoms` set to the resulting atom count.
     ///
-    /// Deleting an atom cascades to its files, constraints, rejections and
-    /// other child rows. Returns the number of atoms deleted and the total
-    /// afterwards (lory-mzs6).
+    /// An added atom replaces the atom already indexed for its commit, so a
+    /// commit whose note changed can be read again (lory-zoz6). `removed`
+    /// and the commits of `added` are expected to be disjoint. Deleting an
+    /// atom cascades to its files, constraints, rejections and other child
+    /// rows (lory-mzs6).
     pub fn apply_sync(
         &mut self,
         removed: &[String],
         added: &[LoryAtom],
-        last_commit: &str,
-        last_sync: &str,
-    ) -> Result<(usize, usize), super::IndexError> {
+        state: &SyncState,
+    ) -> Result<AppliedSync, super::IndexError> {
         let tx = self.conn.transaction()?;
         let mut deleted = 0;
         for chunk in removed.chunks(Self::BATCH_CHUNK_SIZE) {
@@ -608,17 +644,28 @@ impl IndexStore {
                 rusqlite::params_from_iter(chunk),
             )?;
         }
-        for atom in added {
-            Self::insert_atom_in_tx(&tx, atom)?;
+        let mut replaced = 0;
+        {
+            let mut delete_one = tx.prepare_cached("DELETE FROM atoms WHERE commit_hash = ?1")?;
+            for atom in added {
+                replaced += delete_one.execute([&atom.commit_hash])?;
+                Self::insert_atom_in_tx(&tx, atom)?;
+            }
         }
         let total: i64 = tx.query_row("SELECT COUNT(*) FROM atoms", [], |row| row.get(0))?;
-        tx.execute(
-            "INSERT OR REPLACE INTO sync_state (id, last_commit, last_sync, total_atoms)
-             VALUES (1, ?1, ?2, ?3)",
-            (last_commit, last_sync, total),
+        Self::write_sync_state(
+            &tx,
+            &SyncState {
+                total_atoms: usize_from_i64(total),
+                ..state.clone()
+            },
         )?;
         tx.commit()?;
-        Ok((deleted, usize_from_i64(total)))
+        Ok(AppliedSync {
+            removed: deleted,
+            replaced,
+            total_atoms: usize_from_i64(total),
+        })
     }
 
     /// Delete every atom, keeping the schema and the sync state.
@@ -655,13 +702,15 @@ impl IndexStore {
         let result = self
             .conn
             .query_row(
-                "SELECT last_commit, last_sync, total_atoms FROM sync_state WHERE id = 1",
+                "SELECT last_commit, last_sync, total_atoms, notes_commit
+                 FROM sync_state WHERE id = 1",
                 [],
                 |row| {
                     Ok(SyncState {
                         last_commit: row.get(0)?,
                         last_sync: row.get(1)?,
                         total_atoms: usize_from_i64(row.get::<_, i64>(2)?),
+                        notes_commit: row.get(3)?,
                     })
                 },
             )
@@ -671,13 +720,22 @@ impl IndexStore {
 
     /// Update (upsert) the sync state after a successful index operation.
     pub fn update_sync_state(&mut self, state: &SyncState) -> Result<(), super::IndexError> {
-        self.conn.execute(
-            "INSERT OR REPLACE INTO sync_state (id, last_commit, last_sync, total_atoms)
-             VALUES (1, ?1, ?2, ?3)",
+        Self::write_sync_state(&self.conn, state)
+    }
+
+    /// Upsert the `sync_state` row on `conn`, which may be a transaction.
+    fn write_sync_state(
+        conn: &rusqlite::Connection,
+        state: &SyncState,
+    ) -> Result<(), super::IndexError> {
+        conn.execute(
+            "INSERT OR REPLACE INTO sync_state (id, last_commit, last_sync, total_atoms, notes_commit)
+             VALUES (1, ?1, ?2, ?3, ?4)",
             (
                 &state.last_commit,
                 &state.last_sync,
                 i64_from_usize(state.total_atoms),
+                &state.notes_commit,
             ),
         )?;
         Ok(())
@@ -1709,11 +1767,14 @@ mod tests {
         removed.push("f".repeat(40));
         let added = TestAtomBuilder::new().commit_hash(&"e".repeat(40)).build();
 
-        let (deleted, total) = store
-            .apply_sync(&removed, &[added], "head", "2026-12-10T00:00:00+00:00")
+        let applied = store
+            .apply_sync(&removed, &[added], &sync_state_at("head"))
             .unwrap();
 
-        assert_eq!((deleted, total), (count - 10, 11));
+        assert_eq!(
+            (applied.removed, applied.replaced, applied.total_atoms),
+            (count - 10, 0, 11)
+        );
         assert_eq!(store.atom_count().unwrap(), 11);
         assert!(store.query_constraints("src/f0.rs").unwrap().is_empty());
         for table in ["atom_files", "constraints"] {
@@ -1734,6 +1795,112 @@ mod tests {
             (state.last_commit.as_str(), state.total_atoms),
             ("head", 11)
         );
+    }
+
+    /// A sync state at `last_commit` with notes at `"notes"`. apply_sync
+    /// replaces `total_atoms`.
+    fn sync_state_at(last_commit: &str) -> SyncState {
+        SyncState {
+            last_commit: last_commit.to_string(),
+            last_sync: "2026-12-10T00:00:00+00:00".to_string(),
+            total_atoms: 0,
+            notes_commit: Some("notes".to_string()),
+        }
+    }
+
+    #[test]
+    fn apply_sync_replaces_the_atom_of_a_commit_already_indexed() {
+        // A commit whose note changed is read again and its new atom takes
+        // the old one's place (lory-zoz6).
+        let mut store = IndexStore::open_in_memory().unwrap();
+        let hash = "a".repeat(40);
+        let before = TestAtomBuilder::new()
+            .commit_hash(&hash)
+            .files(&["src/a.rs"])
+            .constraints(&["From the old note"])
+            .build();
+        let other = TestAtomBuilder::new()
+            .commit_hash(&"b".repeat(40))
+            .files(&["src/b.rs"])
+            .build();
+        store.insert_atoms(&[before, other]).unwrap();
+
+        let after = TestAtomBuilder::new()
+            .commit_hash(&hash)
+            .files(&["src/a.rs"])
+            .constraints(&["From the new note"])
+            .build();
+        let applied = store
+            .apply_sync(&[], &[after], &sync_state_at("head"))
+            .unwrap();
+
+        assert_eq!(
+            (applied.removed, applied.replaced, applied.total_atoms),
+            (0, 1, 2)
+        );
+        let constraints: Vec<String> = store
+            .query_constraints("src/a.rs")
+            .unwrap()
+            .into_iter()
+            .map(|c| c.content)
+            .collect();
+        assert_eq!(constraints, ["From the new note"]);
+        let state = store.get_sync_state().unwrap().unwrap();
+        assert_eq!(state.notes_commit.as_deref(), Some("notes"));
+        assert_eq!(state.total_atoms, 2);
+    }
+
+    #[test]
+    fn sync_state_without_notes_commit_reads_as_unknown() {
+        // A lory from before lory-zoz6 rewrites the row without the column,
+        // which must read as unknown so the next sync rebuilds.
+        let mut store = IndexStore::open_in_memory().unwrap();
+        store.update_sync_state(&sync_state_at("head")).unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT OR REPLACE INTO sync_state (id, last_commit, last_sync, total_atoms)
+                 VALUES (1, 'newer', '2026-12-11T00:00:00+00:00', 3)",
+                [],
+            )
+            .unwrap();
+
+        let state = store.get_sync_state().unwrap().unwrap();
+        assert_eq!(state.last_commit, "newer");
+        assert_eq!(state.notes_commit, None);
+    }
+
+    #[test]
+    fn open_adds_notes_commit_to_an_existing_sync_state() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let conn = rusqlite::Connection::open(dir.path().join("index.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE sync_state (
+                     id INTEGER PRIMARY KEY CHECK (id = 1),
+                     last_commit TEXT NOT NULL,
+                     last_sync TEXT NOT NULL,
+                     total_atoms INTEGER NOT NULL DEFAULT 0
+                 );
+                 INSERT INTO sync_state VALUES (1, 'abc', '2026-01-01T00:00:00+00:00', 7);",
+            )
+            .unwrap();
+        }
+
+        let mut store = IndexStore::open_or_create(dir.path()).unwrap();
+        let state = store.get_sync_state().unwrap().unwrap();
+        assert_eq!(
+            (
+                state.last_commit.as_str(),
+                state.total_atoms,
+                state.notes_commit
+            ),
+            ("abc", 7, None)
+        );
+
+        store.update_sync_state(&sync_state_at("def")).unwrap();
+        let state = store.get_sync_state().unwrap().unwrap();
+        assert_eq!(state.notes_commit.as_deref(), Some("notes"));
     }
 
     #[test]
@@ -2011,6 +2178,7 @@ mod tests {
             last_commit: "abc123def456".to_string(),
             last_sync: "2024-03-15T10:30:00Z".to_string(),
             total_atoms: 42,
+            notes_commit: Some("0123456789abcdef0123456789abcdef01234567".to_string()),
         };
         store.update_sync_state(&state).unwrap();
 
@@ -2026,6 +2194,7 @@ mod tests {
             last_commit: "aaa111".to_string(),
             last_sync: "2024-01-01T00:00:00Z".to_string(),
             total_atoms: 10,
+            notes_commit: Some("notes1".to_string()),
         };
         store.update_sync_state(&state1).unwrap();
 
@@ -2033,6 +2202,7 @@ mod tests {
             last_commit: "bbb222".to_string(),
             last_sync: "2024-06-01T00:00:00Z".to_string(),
             total_atoms: 20,
+            notes_commit: Some(String::new()),
         };
         store.update_sync_state(&state2).unwrap();
 
@@ -2054,6 +2224,7 @@ mod tests {
                 last_commit: "abc123def456".to_string(),
                 last_sync: "2024-03-15T10:30:00Z".to_string(),
                 total_atoms: 1,
+                notes_commit: None,
             })
             .unwrap();
 

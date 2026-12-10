@@ -6,7 +6,10 @@
 //!
 //! See spec Section 5.2 (Index Lifecycle).
 
+use std::collections::HashSet;
+
 use super::store::{IndexStore, SyncState};
+use crate::atom::LoryAtom;
 use crate::git::parser::GitParser;
 
 /// Sentinel value written to `sync_state.last_commit` before a full scan begins.
@@ -27,10 +30,15 @@ pub const SYNC_VERSION: u32 = 1;
 pub struct SyncReport {
     /// Number of new atoms added during this sync.
     pub atoms_added: usize,
-    /// Number of atoms an incremental sync deleted because HEAD no longer
-    /// reaches their commits (amend, rebase, reset, branch switch). Always 0
-    /// for a full scan, which starts from an empty index.
+    /// Number of atoms an incremental sync deleted: HEAD no longer reaches
+    /// their commits (amend, rebase, reset, branch switch), or the commit
+    /// lost its lory note and has no trailers. Always 0 for a full scan,
+    /// which starts from an empty index.
     pub atoms_removed: usize,
+    /// Number of indexed atoms an incremental sync read again because their
+    /// lory note was added, changed or removed (lory-zoz6). Always 0 for a
+    /// full scan.
+    pub atoms_updated: usize,
     /// Total atoms in the index after this sync.
     pub total_atoms: usize,
     /// Hash of the latest indexed commit (HEAD at sync time).
@@ -98,17 +106,22 @@ impl IndexSync {
             return Ok(SyncReport {
                 atoms_added: 0,
                 atoms_removed: 0,
+                atoms_updated: 0,
                 total_atoms: 0,
                 head_commit: String::new(),
                 full_scan: true,
             });
         };
+        // Read before any note is, so a note written during the scan makes
+        // the next sync read its commit again rather than miss it.
+        let notes_commit = self.parser.notes_commit()?.unwrap_or_default();
 
         // Mark scan as in-progress so recovery can detect incomplete scans.
         self.store.update_sync_state(&SyncState {
             last_commit: SCAN_IN_PROGRESS_MARKER.to_string(),
             last_sync: crate::time::to_rfc3339(crate::time::now()),
             total_atoms: 0,
+            notes_commit: None,
         })?;
         self.store.clear_atoms()?;
 
@@ -136,22 +149,28 @@ impl IndexSync {
             last_commit: head_commit.clone(),
             last_sync: crate::time::to_rfc3339(crate::time::now()),
             total_atoms,
+            notes_commit: Some(notes_commit),
         })?;
         self.store.set_sync_version(SYNC_VERSION)?;
 
         Ok(SyncReport {
             atoms_added,
             atoms_removed: 0,
+            atoms_updated: 0,
             total_atoms,
             head_commit,
             full_scan: true,
         })
     }
 
-    /// Perform an incremental sync, indexing only commits newer than
-    /// the last indexed commit.
+    /// Perform an incremental sync: index the commits HEAD gained, drop the
+    /// ones it no longer reaches, and read the commits whose lory note
+    /// changed again.
     ///
-    /// Requires a prior `full_scan` (sync state must exist).
+    /// Requires a prior `full_scan` (sync state must exist). Falls back to a
+    /// full scan when the recorded state cannot be followed: the last
+    /// indexed commit or notes commit no longer exists, or the index does
+    /// not record which notes it holds.
     pub fn incremental_sync(&mut self) -> Result<SyncReport, super::IndexError> {
         let state = self.store.get_sync_state()?.ok_or_else(|| {
             super::IndexError::sync(
@@ -164,68 +183,125 @@ impl IndexSync {
             return Ok(SyncReport {
                 atoms_added: 0,
                 atoms_removed: 0,
+                atoms_updated: 0,
                 total_atoms: state.total_atoms,
                 head_commit: state.last_commit,
                 full_scan: false,
             });
         };
 
-        // If HEAD hasn't moved, nothing to do.
-        if head_commit == state.last_commit {
+        let Some(indexed_notes) = state.notes_commit else {
+            // Written, or rewritten since, by a lory that did not record the
+            // notes ref, so which notes the index holds is unknown
+            // (lory-zoz6).
+            tracing::info!("index does not record its lory notes, rebuilding");
+            return self.full_scan();
+        };
+        // Read before any note is, as in full_scan.
+        let notes_commit = self.parser.notes_commit()?.unwrap_or_default();
+
+        // Nothing to do unless HEAD moved or a lory note was written. HEAD
+        // alone misses `lory backfill`, which only writes notes (lory-zoz6).
+        if head_commit == state.last_commit && notes_commit == indexed_notes {
             return Ok(SyncReport {
                 atoms_added: 0,
                 atoms_removed: 0,
+                atoms_updated: 0,
                 total_atoms: state.total_atoms,
                 head_commit,
                 full_scan: false,
             });
         }
 
-        // Move the index from last_commit's history to HEAD's: drop the
-        // commits only the old history had (amended, rebased away, reset,
-        // or on another branch) and add the ones only HEAD has. Checking
-        // only for new commits kept atoms of rewritten commits forever,
-        // because the reflog keeps the old commit alive (lory-mzs6).
-        let diverged = self
-            .parser
-            .commits_left_behind(&state.last_commit)
-            .and_then(|removed| Ok((removed, self.parser.walk_since(&state.last_commit)?)));
-        let (removed, atoms) = match diverged {
-            Ok(diverged) => diverged,
-            Err(crate::git::GitError::CommitNotFound(_)) => {
-                // The last indexed commit no longer exists (garbage
-                // collected after a force-push or rebase), so the old
-                // history cannot be walked. Rebuild from scratch.
-                tracing::warn!(
-                    "last indexed commit {} no longer exists, performing full rescan",
-                    state.last_commit
-                );
-                self.store.drop_and_rebuild()?;
-                return self.full_scan();
-            }
-            Err(e) => return Err(e.into()),
-        };
+        let (removed, added) =
+            match self.changes_since(&state.last_commit, &indexed_notes, &notes_commit) {
+                Ok(changes) => changes,
+                Err(crate::git::GitError::CommitNotFound(missing)) => {
+                    // The last indexed commit or notes commit no longer exists
+                    // (garbage collected after a force-push, a rebase or a
+                    // rewritten notes ref), so the change cannot be followed.
+                    // Rebuild from scratch.
+                    tracing::warn!(
+                        "{missing} recorded in the index no longer exists, performing full rescan"
+                    );
+                    self.store.drop_and_rebuild()?;
+                    return self.full_scan();
+                }
+                Err(e) => return Err(e.into()),
+            };
 
-        let (atoms_removed, total_atoms) = self.store.apply_sync(
+        let applied = self.store.apply_sync(
             &removed,
-            &atoms,
-            &head_commit,
-            &crate::time::to_rfc3339(crate::time::now()),
+            &added,
+            &SyncState {
+                last_commit: head_commit.clone(),
+                last_sync: crate::time::to_rfc3339(crate::time::now()),
+                total_atoms: 0,
+                notes_commit: Some(notes_commit),
+            },
         )?;
-        if atoms_removed > 0 {
+        if applied.removed > 0 {
             tracing::info!(
-                atoms_removed,
-                "dropped atoms of commits HEAD no longer reaches"
+                atoms_removed = applied.removed,
+                "dropped atoms of commits HEAD no longer reaches or that lost their note"
             );
         }
 
         Ok(SyncReport {
-            atoms_added: atoms.len(),
-            atoms_removed,
-            total_atoms,
+            atoms_added: added.len() - applied.replaced,
+            atoms_removed: applied.removed,
+            atoms_updated: applied.replaced,
+            total_atoms: applied.total_atoms,
             head_commit,
             full_scan: false,
         })
+    }
+
+    /// The commits whose atoms to delete and the atoms to insert to move
+    /// the index from `last_commit` and the notes at `indexed_notes` to HEAD
+    /// and the notes at `notes_commit` (`""` for no notes).
+    ///
+    /// History first (lory-mzs6): drop the commits only the old history had
+    /// (amended, rebased away, reset, or on another branch) and add the ones
+    /// only HEAD has. Checking only for new commits kept atoms of rewritten
+    /// commits forever, because the reflog keeps the old commit alive.
+    ///
+    /// Then notes (lory-zoz6): read every commit of HEAD's history whose
+    /// note was added, changed or removed again, so its atom replaces the
+    /// indexed one. A commit left without an atom (its note is gone and it
+    /// has no trailers, or HEAD does not reach it) is deleted instead.
+    fn changes_since(
+        &self,
+        last_commit: &str,
+        indexed_notes: &str,
+        notes_commit: &str,
+    ) -> Result<(Vec<String>, Vec<LoryAtom>), crate::git::GitError> {
+        let mut removed = self.parser.commits_left_behind(last_commit)?;
+        let mut added = self.parser.walk_since(last_commit)?;
+        if indexed_notes == notes_commit {
+            return Ok((removed, added));
+        }
+
+        let changed = self.parser.notes_changed_between(
+            Some(indexed_notes).filter(|n| !n.is_empty()),
+            Some(notes_commit).filter(|n| !n.is_empty()),
+        )?;
+        // walk_since already read the new commits with their current notes.
+        let fresh: HashSet<&str> = added.iter().map(|a| a.commit_hash.as_str()).collect();
+        let stale: Vec<String> = changed
+            .into_iter()
+            .filter(|hash| !fresh.contains(hash.as_str()))
+            .collect();
+        let reread = self.parser.head_atoms_for(&stale)?;
+        let kept: HashSet<&str> = reread.iter().map(|a| a.commit_hash.as_str()).collect();
+        removed.extend(
+            stale
+                .iter()
+                .filter(|hash| !kept.contains(hash.as_str()))
+                .cloned(),
+        );
+        added.extend(reread);
+        Ok((removed, added))
     }
 
     /// Auto-detect whether to perform a full scan or incremental sync.
@@ -414,6 +490,9 @@ Related: b2c3d4e";
                 last_commit: "0000000000000000000000000000000000000000".to_string(),
                 last_sync: "2024-01-01T00:00:00Z".to_string(),
                 total_atoms: 2,
+                // Known (no notes), so the missing commit is what triggers
+                // the rescan.
+                notes_commit: Some(String::new()),
             })
             .unwrap();
 
@@ -707,6 +786,245 @@ Related: b2c3d4e";
         assert_eq!(results[2].intent, "Old");
     }
 
+    // ── Test: notes written after a sync (lory-zoz6) ─────────────────
+
+    /// Assert that `sync`'s index holds exactly the atoms a fresh full scan
+    /// of `test_repo` produces, with all their data.
+    fn assert_matches_full_scan(sync: &IndexSync, test_repo: &TestRepo) {
+        let sorted = |store: &IndexStore| {
+            let mut atoms = store.all_atoms(None).unwrap();
+            atoms.sort_by(|a, b| a.commit_hash.cmp(&b.commit_hash));
+            atoms
+        };
+        let parser = GitParser::open(test_repo.path()).unwrap();
+        let mut fresh = IndexSync::new(parser, IndexStore::open_in_memory().unwrap());
+        fresh.full_scan().unwrap();
+        assert_eq!(sorted(sync.store()), sorted(fresh.store()));
+    }
+
+    /// Constraint texts the index holds for `path`, sorted.
+    fn constraints_for(sync: &IndexSync, path: &str) -> Vec<String> {
+        let mut texts: Vec<String> = sync
+            .store()
+            .query_constraints(path)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.content)
+            .collect();
+        texts.sort();
+        texts
+    }
+
+    /// (added, removed, updated, total) of a sync report.
+    fn counts(report: &SyncReport) -> (usize, usize, usize, usize) {
+        (
+            report.atoms_added,
+            report.atoms_removed,
+            report.atoms_updated,
+            report.total_atoms,
+        )
+    }
+
+    #[test]
+    fn ensure_current_indexes_a_note_added_to_an_indexed_commit() {
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit(
+            "Add a\n\nConstraint: From the message",
+            &[("src/a.rs", "a")],
+        );
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+
+        test_repo.add_note(&hash, "Constraint: From the note");
+        let report = resync(&mut sync, &test_repo);
+
+        assert!(!report.full_scan, "a new note must not force a rebuild");
+        assert_eq!(counts(&report), (0, 0, 1, 1));
+        assert_eq!(
+            constraints_for(&sync, "src/a.rs"),
+            ["From the message", "From the note"]
+        );
+        assert_matches_full_scan(&sync, &test_repo);
+    }
+
+    #[test]
+    fn ensure_current_indexes_a_backfilled_commit_without_trailers() {
+        // lory backfill notes commits that have no trailers, which the
+        // index skipped until now.
+        let test_repo = TestRepo::new();
+        test_repo.commit("Annotated\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let plain = test_repo.commit("Plain", &[("src/b.rs", "b")]);
+        let mut sync = make_sync(&test_repo);
+        assert_eq!(sync.ensure_current().unwrap().total_atoms, 1);
+
+        test_repo.add_note(&plain, "Constraint: Backfilled\nBackfilled-by: lory test");
+        let report = resync(&mut sync, &test_repo);
+
+        assert_eq!(counts(&report), (1, 0, 0, 2));
+        assert_eq!(constraints_for(&sync, "src/b.rs"), ["Backfilled"]);
+        assert_matches_full_scan(&sync, &test_repo);
+    }
+
+    #[test]
+    fn ensure_current_reads_an_overwritten_note_again() {
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit("Plain", &[("src/a.rs", "a")]);
+        test_repo.add_note(&hash, "Constraint: First guess");
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+        assert_eq!(constraints_for(&sync, "src/a.rs"), ["First guess"]);
+
+        test_repo.overwrite_note(&hash, "Constraint: Second guess");
+        let report = resync(&mut sync, &test_repo);
+
+        assert_eq!(counts(&report), (0, 0, 1, 1));
+        assert_eq!(constraints_for(&sync, "src/a.rs"), ["Second guess"]);
+        assert_matches_full_scan(&sync, &test_repo);
+    }
+
+    #[test]
+    fn ensure_current_drops_the_data_of_a_removed_note() {
+        let test_repo = TestRepo::new();
+        let annotated = test_repo.commit("Annotated\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let plain = test_repo.commit("Plain", &[("src/b.rs", "b")]);
+        test_repo.add_note(&annotated, "Constraint: Noted on a");
+        test_repo.add_note(&plain, "Constraint: Noted on b");
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+
+        test_repo.remove_note(&annotated);
+        test_repo.remove_note(&plain);
+        let report = resync(&mut sync, &test_repo);
+
+        // The annotated commit keeps its atom without the note's data; the
+        // plain one has nothing left to index.
+        assert_eq!(counts(&report), (0, 1, 1, 1));
+        assert_eq!(constraints_for(&sync, "src/"), ["c1"]);
+        let atoms = sync.store().query_by_path("src/a.rs", None).unwrap();
+        assert_eq!(atoms[0].source, crate::atom::AtomSource::Trailer);
+        assert_matches_full_scan(&sync, &test_repo);
+    }
+
+    #[test]
+    fn ensure_current_ignores_notes_on_commits_head_does_not_reach() {
+        let test_repo = TestRepo::new();
+        let kept = test_repo.commit("Kept\n\nConstraint: c1", &[("src/a.rs", "a")]);
+        let dropped = test_repo.commit("Dropped", &[("src/b.rs", "b")]);
+        test_repo.reset_hard(&kept);
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+
+        test_repo.add_note(&dropped, "Constraint: Off HEAD's history");
+        let report = resync(&mut sync, &test_repo);
+
+        assert_eq!(counts(&report), (0, 0, 0, 1));
+        assert!(constraints_for(&sync, "src/b.rs").is_empty());
+        assert_matches_full_scan(&sync, &test_repo);
+    }
+
+    #[test]
+    fn ensure_current_follows_new_commits_and_notes_together() {
+        let test_repo = TestRepo::new();
+        let old = test_repo.commit("Old", &[("src/a.rs", "a")]);
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+
+        let new = test_repo.commit("New", &[("src/b.rs", "b")]);
+        test_repo.add_note(&old, "Constraint: Noted on old");
+        test_repo.add_note(&new, "Constraint: Noted on new");
+        let report = resync(&mut sync, &test_repo);
+
+        assert!(!report.full_scan);
+        assert_eq!(counts(&report), (2, 0, 0, 2));
+        assert_eq!(
+            constraints_for(&sync, "src/"),
+            ["Noted on new", "Noted on old"]
+        );
+        assert_matches_full_scan(&sync, &test_repo);
+    }
+
+    #[test]
+    fn ensure_current_rebuilds_an_index_that_does_not_record_notes() {
+        // An index written before lory-zoz6, or rewritten by such a lory
+        // since, may have missed notes; nothing tells which.
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit("Plain", &[("src/a.rs", "a")]);
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+        test_repo.add_note(&hash, "Constraint: Missed by an older lory");
+        let state = sync.store().get_sync_state().unwrap().unwrap();
+        sync.store_mut()
+            .update_sync_state(&SyncState {
+                notes_commit: None,
+                ..state
+            })
+            .unwrap();
+
+        let report = resync(&mut sync, &test_repo);
+
+        assert!(report.full_scan);
+        assert_eq!(
+            constraints_for(&sync, "src/a.rs"),
+            ["Missed by an older lory"]
+        );
+        let state = sync.store().get_sync_state().unwrap().unwrap();
+        assert_eq!(
+            state.notes_commit,
+            GitParser::open(test_repo.path())
+                .unwrap()
+                .notes_commit()
+                .unwrap()
+        );
+        assert!(
+            !resync(&mut sync, &test_repo).full_scan,
+            "the rebuild records the notes commit, so the next sync is incremental"
+        );
+    }
+
+    #[test]
+    fn ensure_current_rebuilds_when_the_indexed_notes_commit_is_gone() {
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit("Plain", &[("src/a.rs", "a")]);
+        let mut sync = make_sync(&test_repo);
+        sync.ensure_current().unwrap();
+        let state = sync.store().get_sync_state().unwrap().unwrap();
+        sync.store_mut()
+            .update_sync_state(&SyncState {
+                notes_commit: Some("1".repeat(40)),
+                ..state
+            })
+            .unwrap();
+        test_repo.add_note(&hash, "Constraint: After a rewritten notes ref");
+
+        let report = resync(&mut sync, &test_repo);
+
+        assert!(report.full_scan);
+        assert_eq!(
+            constraints_for(&sync, "src/a.rs"),
+            ["After a rewritten notes ref"]
+        );
+    }
+
+    #[test]
+    fn full_scan_records_the_notes_commit() {
+        let test_repo = TestRepo::new();
+        let hash = test_repo.commit("Plain", &[("src/a.rs", "a")]);
+        let mut sync = make_sync(&test_repo);
+        sync.full_scan().unwrap();
+        let state = sync.store().get_sync_state().unwrap().unwrap();
+        assert_eq!(state.notes_commit.as_deref(), Some(""), "no notes ref yet");
+
+        test_repo.add_note(&hash, "Constraint: c1");
+        sync.full_scan().unwrap();
+        let state = sync.store().get_sync_state().unwrap().unwrap();
+        let notes = GitParser::open(test_repo.path())
+            .unwrap()
+            .notes_commit()
+            .unwrap();
+        assert!(notes.is_some());
+        assert_eq!(state.notes_commit, notes);
+    }
+
     // ── Test: git notes integration ──────────────────────────────────
 
     #[test]
@@ -723,6 +1041,7 @@ Related: b2c3d4e";
                 last_commit: SCAN_IN_PROGRESS_MARKER.to_string(),
                 last_sync: "2024-01-01T00:00:00Z".to_string(),
                 total_atoms: 0,
+                notes_commit: None,
             })
             .unwrap();
 

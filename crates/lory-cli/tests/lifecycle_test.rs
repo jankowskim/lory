@@ -805,3 +805,59 @@ fn lifecycle_index_drops_rejection_of_amended_commit() {
         .stdout(predicate::str::contains("Pushing to subscribers"))
         .stdout(predicate::str::contains("Polling the inbox").not());
 }
+
+/// A lory note written after the index was built (what `lory backfill`
+/// does) reaches the index on the next run, and so does its replacement,
+/// although HEAD never moves (lory-zoz6).
+#[test]
+fn lifecycle_index_picks_up_notes_written_after_a_sync() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+    std::fs::write(repo.path().join("cache.rs"), "// cache\n").unwrap();
+    run_git(repo.path(), &["add", "cache.rs"]);
+    run_git(repo.path(), &["commit", "-m", "Add a cache"]);
+
+    // First run builds .lory/index.db; the commit has no trailers yet.
+    lory_cmd(&repo)
+        .args(["constraints", "cache.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Entries are bounded").not());
+
+    run_git(
+        repo.path(),
+        &[
+            "notes",
+            "--ref=lory",
+            "add",
+            "-m",
+            "Constraint: Entries are bounded by the heap budget",
+            "HEAD",
+        ],
+    );
+    lory_cmd(&repo)
+        .args(["constraints", "cache.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Entries are bounded by the heap budget",
+        ));
+
+    run_git(
+        repo.path(),
+        &[
+            "notes",
+            "--ref=lory",
+            "add",
+            "-f",
+            "-m",
+            "Constraint: Entries expire after an hour",
+            "HEAD",
+        ],
+    );
+    lory_cmd(&repo)
+        .args(["constraints", "cache.rs"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Entries expire after an hour"))
+        .stdout(predicate::str::contains("Entries are bounded").not());
+}
