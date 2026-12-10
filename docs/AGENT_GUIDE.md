@@ -132,6 +132,9 @@ found, or 2 on unexpected errors. It reports three types of findings:
 - **Rejection re-implementations** (exit 1): your diff re-implements a previously rejected approach
 - **Directive warnings** (exit 0, or exit 1 with `--strict`): directives that apply to files you modified
 
+Only decisions recorded before your change count. Trailers in the commits being
+reviewed describe the change itself and are not checked against it.
+
 When `--base` is omitted, lory auto-detects the merge base with `main` or `master`.
 
 ### Exporting Decision Context
