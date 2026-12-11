@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v0.2.0] — 2026-12-11
+
 ### Changed
 - MSRV raised from 1.88 to 1.89 (required by rusqlite 0.41+, which carries the SQLite fix below)
 - `lory-mcp` upgraded from rmcp 1.3 to rmcp 3.13
@@ -137,7 +139,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - Path traversal and absolute path rejection in commit operations
 - Git ref validation against injection patterns (`@{`, `:/`)
 
-[Unreleased]: https://github.com/jankowskim/lory/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/jankowskim/lory/compare/v0.2.0...HEAD
+[v0.2.0]: https://github.com/jankowskim/lory/compare/v0.1.1...v0.2.0
 [v0.1.1]: https://github.com/jankowskim/lory/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/jankowskim/lory/compare/v0.0.1...v0.1.0
 [v0.0.1]: https://github.com/jankowskim/lory/releases/tag/v0.0.1
