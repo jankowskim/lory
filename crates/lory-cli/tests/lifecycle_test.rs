@@ -968,3 +968,19 @@ fn lifecycle_review_skips_records_of_the_reviewed_commit() {
     assert_eq!(report["violation_count"], 0, "{report}");
     assert!(output.status.success(), "{report}");
 }
+
+/// Fixture repos must not run git's detached auto-maintenance: a background
+/// repack racing the fixture's rapid commits loses objects and breaks the
+/// nightly perf suite (lory-xg4m). The perf tests are `#[ignore]`d, so this
+/// check keeps the guard covered by the default test run.
+#[test]
+fn fixture_repo_disables_git_auto_maintenance() {
+    let repo = FixtureRepo::minimal().expect("failed to create minimal fixture");
+    let get = |key: &str| {
+        git_stdout(repo.path(), &["config", "--local", "--get", key])
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(get("maintenance.auto"), "false");
+    assert_eq!(get("gc.auto"), "0");
+}

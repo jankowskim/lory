@@ -214,6 +214,15 @@ impl FixtureRepo {
         git(repo_path, &["init"])?;
         git(repo_path, &["config", "user.name", "Fixture Bot"])?;
         git(repo_path, &["config", "user.email", "fixture@test.local"])?;
+        // Keep git's own housekeeping out of the fixture. After a commit,
+        // recent git starts `git maintenance run --auto` detached in the
+        // background (in a fresh repo after ~60 commits). That repack
+        // races the next `git add`/`git commit` of a 1000-commit fixture
+        // and loses objects: `git commit` fails with "invalid object" or
+        // `lory init` with "object not found" (lory-xg4m). A test repo
+        // that lives for seconds gains nothing from it.
+        git(repo_path, &["config", "maintenance.auto", "false"])?;
+        git(repo_path, &["config", "gc.auto", "0"])?;
 
         // -- create directory structure --
         let dirs_to_use = config.num_directories.min(DIRECTORY_NAMES.len());
